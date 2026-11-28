@@ -22,6 +22,15 @@ describe('sandbox API client', () => {
     await expect(api.get(s.id)).rejects.toMatchObject({ status: 404, code: 'not_found' })
   })
 
+  it('reports the owner limits and usage', async () => {
+    const api = createSandboxApi({ url: svc.url, key: svc.key, owner: 'alice' })
+    await api.create({ name: 'box', workspace_path: '/home/agent/work/sandbox-1', template: { image: 'python:3.13' } })
+    const l = await api.limits()
+    expect(l).toMatchObject({ sandboxes: { used: 1 }, running: { used: 1 }, creates_last_hour: { used: 1 } })
+    expect(l.sandboxes.max).toBeGreaterThan(0)
+    expect(l.max_cpus).toBeGreaterThan(0)
+  })
+
   it('reports the default image and what it ships', async () => {
     const [b] = await createSandboxApi({ url: svc.url, key: svc.key, owner: 'alice' }).backends()
     expect(b).toMatchObject({ available: true, default_image: { name: expect.any(String), runtimes: { python: '3.11' }, python_packages: ['pandas'] } })

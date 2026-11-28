@@ -124,6 +124,14 @@ export interface SnapshotInput {
   stopFirst?: boolean
 }
 
+export interface OwnerUsage {
+  sandboxes: { used: number; max: number }
+  running: { used: number; max: number }
+  creates_last_hour: { used: number; max: number }
+  max_cpus: number
+  max_memory_mb: number
+}
+
 export interface SandboxService {
   create(owner: string, input: CreateSandbox): Promise<SandboxRecord>
   list(owner: string): Promise<SandboxRecord[]>
@@ -144,6 +152,8 @@ export interface SandboxService {
   reconcile(): Promise<{ adopted: string[]; missing: string[]; unknown: string[] }>
   /** The limits in force: the environment's defaults with any saved overrides applied. */
   limits(): Limits
+  /** The owner's limits next to what they use now (the numbers the create checks use). */
+  ownerUsage(owner: string): Promise<OwnerUsage>
   /** The saved overrides (what the admin changed), or an empty object. */
   limitOverrides(): Partial<Limits>
   /** Saves overrides (validated, merged over the environment's defaults) and applies them at once; `null` clears them. */
@@ -880,6 +890,18 @@ export function createSandboxService(deps: {
         unknown.push(...managed.filter((m) => !known.has(m.id)).map((m) => m.id))
       }
       return { adopted, missing, unknown }
+    },
+
+    async ownerUsage(owner) {
+      const mine = await store.sandboxes.list(owner)
+      const t = now()
+      return {
+        sandboxes: { used: mine.length, max: ownerLimit(owner, 'maxPerOwner') },
+        running: { used: mine.filter(isRunning).length, max: ownerLimit(owner, 'maxRunningPerOwner') },
+        creates_last_hour: { used: (creations.get(owner) ?? []).filter((x) => x > t - 3_600_000).length, max: ownerLimit(owner, 'maxCreatesPerHour') },
+        max_cpus: limits.maxCpus,
+        max_memory_mb: limits.maxMemoryMb,
+      }
     },
 
     limits() {

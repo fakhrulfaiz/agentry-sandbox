@@ -222,6 +222,7 @@ interface Route {
 export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/health' },
   { method: 'GET', openapi: '/v1/backends' },
+  { method: 'GET', openapi: '/v1/limits' },
   { method: 'POST', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}' },
@@ -565,6 +566,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     const seg = path.split('/').filter(Boolean)
     if (seg[0] !== 'v1') throw new HttpError(404, 'not_found', 'route not found')
     const [, a, id, action, ...rest] = seg
+    if (a === 'limits' && !id && method === 'GET') return { status: 200, body: { object: 'limits', ...(await service.ownerUsage(ctx.owner)) } }
     if (a === 'backends' && !id && method === 'GET') {
       const out = await Promise.all(places.list().filter((p) => p.enabled).map(async (p) => {
         const probed = await p.probe()

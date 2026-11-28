@@ -109,7 +109,17 @@ export class SandboxApiError extends Error {
   }
 }
 
+export interface WireLimits {
+  sandboxes: { used: number; max: number }
+  running: { used: number; max: number }
+  creates_last_hour: { used: number; max: number }
+  max_cpus: number
+  max_memory_mb: number
+}
+
 export interface SandboxApi {
+  /** The owner's limits and what they use now. */
+  limits(): Promise<WireLimits>
   backends(): Promise<WireBackend[]>
   list(): Promise<WireSandbox[]>
   get(id: string): Promise<WireSandbox>
@@ -163,6 +173,7 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
   }
 
   return {
+    limits: async () => { const { object: _o, ...rest } = await call<WireLimits & { object: string }>('GET', '/v1/limits'); return rest },
     backends: async () => (await call<{ data: WireBackend[] }>('GET', '/v1/backends')).data,
     list: async () => (await call<{ data: WireSandbox[] }>('GET', '/v1/sandboxes')).data,
     get: (id) => call('GET', `/v1/sandboxes/${seg(id)}`),

@@ -22,6 +22,24 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { ok: { const: true } } }
+  /v1/limits:
+    get:
+      summary: The owner's limits and current usage
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200":
+          description: Counts used now against the maximums the create checks use.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: limits }
+                  sandboxes: { $ref: "#/components/schemas/LimitUsage" }
+                  running: { $ref: "#/components/schemas/LimitUsage" }
+                  creates_last_hour: { $ref: "#/components/schemas/LimitUsage" }
+                  max_cpus: { type: number }
+                  max_memory_mb: { type: integer }
   /v1/backends:
     get:
       summary: Places (enabled ones, default first) and their availability
@@ -513,6 +531,11 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    LimitUsage:
+      type: object
+      properties:
+        used: { type: integer }
+        max: { type: integer }
     TemplateSpec:
       type: object
       properties:
