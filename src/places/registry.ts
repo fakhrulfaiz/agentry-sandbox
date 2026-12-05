@@ -50,20 +50,35 @@ export async function createPlaceRegistry(deps: { store: Store; config: SandboxC
   const { store, config, local, drivers } = deps
   const ttl = deps.probeTtlMs ?? 0
   const timeout = deps.probeTimeoutMs ?? 5_000
-  const probes = new WeakMap<Driver, { at: number; result: Promise<ProbeResult> }>()
-  /** One cached probe per driver (shared by every Place object made from it, so reloads keep it). */
+  const probes = new WeakMap<Driver, { at: number; result: Promise<ProbeResult>; refreshing?: boolean }>()
+  /**
+   * One cached probe per driver (shared by every Place object made from it, so reloads keep it). Once a result is
+   * older than the TTL, callers still get it at once while a fresh probe runs in the background: an offline machine
+   * would otherwise make the first caller after every TTL wait the full timeout (5 s on every bots or places list).
+   */
   const probeOf = (driver: Driver) => (): Promise<ProbeResult> => {
     const hit = probes.get(driver)
     if (hit && Date.now() - hit.at < ttl) return hit.result
+    if (hit && ttl > 0) {
+      if (!hit.refreshing) {
+        hit.refreshing = true
+        const fresh = runProbe(driver)
+        void fresh.then(() => { probes.set(driver, { at: Date.now(), result: fresh }) })
+      }
+      return hit.result
+    }
+    const result = runProbe(driver)
+    if (ttl > 0) probes.set(driver, { at: Date.now(), result })
+    return result
+  }
+  const runProbe = (driver: Driver): Promise<ProbeResult> => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const result = Promise.race([
+    return Promise.race([
       driver.probe().catch((e: unknown): ProbeResult => ({ ok: false, reason: e instanceof Error ? e.message : String(e) })),
       new Promise<ProbeResult>((resolve) => {
         timer = setTimeout(() => resolve({ ok: false, reason: `no answer within ${String(timeout)} ms` }), timeout)
       }),
     ]).finally(() => clearTimeout(timer))
-    if (ttl > 0) probes.set(driver, { at: Date.now(), result })
-    return result
   }
   let places = new Map<string, Place>()
   /** Live drivers by place id, with the record version they were built from. */

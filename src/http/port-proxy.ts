@@ -4,6 +4,7 @@
  * app: only headers that describe the request itself are forwarded.
  */
 import http from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { Socket } from 'node:net'
 import { pipeline } from 'node:stream'
 import type { SandboxService } from '../sandboxes.ts'
@@ -58,4 +59,50 @@ export async function proxyPort(service: SandboxService, owner: string, id: stri
     })
     req.pipe(upstream)
   }).finally(done)
+}
+
+/** A plain HTTP error written to a socket that was never upgraded. */
+export function rejectUpgrade(socket: Duplex, status: number, code: string, message: string): void {
+  const body = JSON.stringify({ error: { code, message } })
+  socket.end(`HTTP/1.1 ${String(status)} ${http.STATUS_CODES[status] ?? 'Error'}\r\ncontent-type: application/json\r\ncontent-length: ${String(Buffer.byteLength(body))}\r\nconnection: close\r\n\r\n${body}`)
+}
+
+/**
+ * A WebSocket (or any upgrade) through the port proxy: the caller is already authenticated and the owner known.
+ * Writes the request line and the request's own headers (no credentials) to the port, then pipes both ways.
+ */
+export async function upgradePort(service: SandboxService, owner: string, id: string, port: number, req: http.IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
+  await service.touch(owner, id)
+  const socket = await service.portConnect(owner, id, port)
+  socket.on('error', () => client.destroy())
+  client.on('error', () => socket.destroy())
+  if (client.destroyed) {
+    socket.destroy()
+    return
+  }
+  const endUse = service.beginUse(id)
+  let ended = false
+  const done = () => {
+    if (ended) return
+    ended = true
+    endUse()
+    socket.destroy()
+    client.destroy()
+  }
+  socket.on('close', done)
+  client.on('close', done)
+  const raw = req.url ?? ''
+  const search = raw.includes('?') ? raw.slice(raw.indexOf('?')) : ''
+  const path = /\/ports\/\d+\/([^?]*)/.exec(raw)?.[1] ?? ''
+  const lines = [`GET /${path}${search} HTTP/1.1`, `host: localhost:${String(port)}`]
+  // Keep upgrade, connection and sec-websocket-*; drop credentials and routing headers.
+  const UPGRADE_DROP = new Set(['host', 'authorization', 'cookie', 'x-agentry-owner', 'x-envd-user', 'x-access-token', 'expect', 'content-length', 'transfer-encoding'])
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (v === undefined || UPGRADE_DROP.has(k)) continue
+    for (const one of Array.isArray(v) ? v : [v]) lines.push(`${k}: ${one.replace(/[\r\n]/g, ' ')}`)
+  }
+  socket.write(`${lines.join('\r\n')}\r\n\r\n`)
+  if (head.length > 0) socket.write(head)
+  socket.pipe(client)
+  client.pipe(socket)
 }

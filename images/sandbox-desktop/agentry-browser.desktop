@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Browser
+Exec=chromium-agentry %U
+Icon=web-browser
+Categories=Network;WebBrowser;

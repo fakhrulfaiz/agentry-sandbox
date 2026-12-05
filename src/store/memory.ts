@@ -1,5 +1,5 @@
 /** In-memory Store for tests; same contract as the Postgres store. */
-import type { PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
+import type { NetworkLogEntry, PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
 
 const copy = <T>(v: T): T => structuredClone(v)
 
@@ -9,6 +9,7 @@ export function createMemoryStore(): Store {
   const places = new Map<string, PlaceRecord>()
   const snapshots = new Map<string, SnapshotRecord>()
   const settings = new Map<string, unknown>()
+  const netlog = new Map<string, NetworkLogEntry & { owner: string }>()
   const owned = <T extends { owner: string }>(m: Map<string, T>, id: string, owner: string) => {
     const r = m.get(id)
     return r && r.owner === owner ? r : undefined
@@ -63,6 +64,29 @@ export function createMemoryStore(): Store {
       },
       async delete(id, owner) {
         return owned(templates, id, owner) ? templates.delete(id) : false
+      },
+    },
+    networkLog: {
+      async append(entries) {
+        for (const { key, ...e } of entries) if (!netlog.has(key)) netlog.set(key, copy(e))
+      },
+      async list(sandboxId, owner, { limit, since }) {
+        return [...netlog.values()]
+          .filter((e) => e.sandboxId === sandboxId && e.owner === owner && (since === undefined || e.at > since))
+          .sort((a, b) => b.at - a.at)
+          .slice(0, limit)
+          .map(({ owner: _o, ...e }) => copy(e))
+      },
+      async prune(before, perSandbox) {
+        const kept = new Map<string, number>()
+        for (const [key, e] of [...netlog.entries()].sort((a, b) => b[1].at - a[1].at)) {
+          const n = (kept.get(e.sandboxId) ?? 0) + 1
+          kept.set(e.sandboxId, n)
+          if (e.at < before || n > perSandbox) netlog.delete(key)
+        }
+      },
+      async deleteFor(sandboxId) {
+        for (const [key, e] of [...netlog.entries()]) if (e.sandboxId === sandboxId) netlog.delete(key)
       },
     },
     snapshots: {

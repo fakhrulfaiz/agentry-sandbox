@@ -22,6 +22,7 @@ import type { Readable } from 'node:stream'
 import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.ts'
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
+import { networkModeOf, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
 import { bootstrap } from './places/bootstrap.ts'
 import { assignGpus } from './places/gpus.ts'
 import { HostKeyChangedError, TransientPlaceError, type Driver, type Handle, type SnapshotRef } from './places/driver.ts'
@@ -105,6 +106,10 @@ export class PortPreviewUnsupportedError extends Error {
   }
 }
 
+/** The owner of warm pool sandboxes (ready-made, not yet claimed). No caller can use this owner name. */
+export const POOL_OWNER = '__agentry_pool__'
+const isPool = (r: { owner: string }) => r.owner === POOL_OWNER
+
 export interface CreateSandbox {
   name: string
   templateId?: string
@@ -149,6 +154,8 @@ export interface SandboxService {
   /** Marks a connection to the sandbox as open; the idle sweep skips it until the returned function is called. */
   beginUse(id: string): () => void
   sweepIdle(): Promise<string[]>
+  /** Brings the warm pool to the configured size (builds missing entries, removes stale ones); resolves when done. Failures are logged, not thrown. */
+  refillPool(): Promise<void>
   reconcile(): Promise<{ adopted: string[]; missing: string[]; unknown: string[] }>
   /** The limits in force: the environment's defaults with any saved overrides applied. */
   limits(): Limits
@@ -158,6 +165,11 @@ export interface SandboxService {
   limitOverrides(): Partial<Limits>
   /** Saves overrides (validated, merged over the environment's defaults) and applies them at once; `null` clears them. */
   setLimits(overrides: Partial<Limits> | null): Promise<Limits>
+  /** The vendor browsers the admin allows on desktops (a subset of chrome, edge, brave, firefox; default none; Chromium is always allowed). */
+  allowedBrowsers(): AllowedBrowser[]
+  setAllowedBrowsers(list: unknown): Promise<AllowedBrowser[]>
+  /** Records a desktop's own choice in its stored template (env AGENTRY_DESKTOP_BROWSER, AGENTRY_DESKTOP_FIREFOX); it applies at the next start. */
+  chooseDesktopBrowser(owner: string, id: string, choice: { browser?: DesktopBrowser; firefox?: boolean }): Promise<SandboxRecord>
   /** Reads saved overrides from the store; call once at startup. */
   loadSettings(): Promise<void>
   /** Every owner's sandboxes, newest first (admin). */
@@ -186,9 +198,19 @@ export interface SandboxService {
   listEverySnapshot(): Promise<SnapshotRecord[]>
   /** The owner of a snapshot (admin). */
   snapshotOwnerOf(snapId: string): Promise<string | undefined>
+  /** What a sandbox reached through the egress proxy, newest first; `group: 'host'` sums it up per host. `logged` is false unless the sandbox is on "only these sites". Times are ISO strings. */
+  networkLog(owner: string, id: string, opts: { limit: number; since?: number; group?: 'host' }): Promise<{ logged: boolean; data: Record<string, unknown>[] }>
+  /** A template's list of allowed sites changed: sandboxes made from it that are on "only these sites" take the new list now. */
+  templateChanged(owner: string, templateId: string, spec: TemplateSpec): Promise<void>
+  /** Reads what the places' egress proxies logged into the store and prunes old entries; returns how many were new. */
+  collectNetworkLog(): Promise<number>
   /** Test hook: replaces the limits in place. */
   setLimitsForTest?(limits: Partial<Limits>): void
 }
+
+/** How long and how much of what a sandbox reached through the egress proxy is kept. */
+const NET_LOG_DAYS = 7
+const NET_LOG_PER_SANDBOX = 5000
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -219,7 +241,7 @@ export function createSandboxService(deps: {
   const { store, places, config } = deps
   const RUNTIME_REF = config.dshRuntimeImage || 'dsh'
   const provision: Provision =
-    deps.provision ?? ((driver, id, handle, spec, progress) => bootstrap(driver, id, handle, spec, { secret: config.secret, dshRuntime: deps.dshRuntime ?? null, startTimeoutMs: config.startTimeoutMs, dshRef: RUNTIME_REF, ...(progress ? { progress } : {}) }))
+    deps.provision ?? ((driver, id, handle, spec, progress) => bootstrap(driver, id, handle, spec, { secret: config.secret, dshRuntime: deps.dshRuntime ?? null, startTimeoutMs: config.startTimeoutMs, dshRef: RUNTIME_REF, allowedBrowsers: () => allowed, ...(progress ? { progress } : {}) }))
   const now = deps.now ?? Date.now
   const makeEnvd = deps.envdClient ?? createEnvdClient
   const snaps = config.snapshots
@@ -228,6 +250,8 @@ export function createSandboxService(deps: {
   let limits: Limits = { ...config.limits }
   let overrides: Partial<Limits> = {}
   const LIMITS_KEY = 'limits'
+  const DESKTOP_KEY = 'desktop'
+  let allowed: AllowedBrowser[] = []
   const locks = new Map<string, Promise<unknown>>()
   const inUse = new Map<string, number>()
   const creations = new Map<string, number[]>()
@@ -279,7 +303,7 @@ export function createSandboxService(deps: {
   const heldBy = (r: SandboxRecord): string[] => (r.handle.gpuIds ? r.handle.gpuIds.split(',').filter(Boolean) : [])
   /** A handle with the GPU assignment released; the GPUs it had are remembered so the next start prefers them. */
   const withoutGpus = (h: Handle): Handle => {
-    const { gpuIds, lastGpuIds, ...rest } = h
+    const { gpuIds, lastGpuIds, paused: _paused, ...rest } = h
     const last = gpuIds ?? lastGpuIds
     return last ? { ...rest, lastGpuIds: last } : rest
   }
@@ -373,7 +397,7 @@ export function createSandboxService(deps: {
 
   /** One more running sandbox for `owner`, besides `except`. */
   async function checkRunning(owner: string, place: Place, except?: string): Promise<void> {
-    const all = await store.sandboxes.listAll()
+    const all = (await store.sandboxes.listAll()).filter((r) => !isPool(r))
     const running = all.filter((r) => isRunning(r) && r.id !== except)
     const onPlace = running.filter((r) => r.backend === place.id).length
     if (place.maxRunning !== null && onPlace >= place.maxRunning) throw new QuotaExceededError(`Place '${place.name}' is running its maximum of ${String(place.maxRunning)} sandboxes. Try again later.`)
@@ -393,7 +417,7 @@ export function createSandboxService(deps: {
   }
 
   async function checkCreate(owner: string, place: Place): Promise<void> {
-    const all = await store.sandboxes.listAll()
+    const all = (await store.sandboxes.listAll()).filter((r) => !isPool(r))
     const mine = all.filter((r) => r.owner === owner).length
     const maxMine = ownerLimit(owner, 'maxPerOwner')
     if (mine >= maxMine) throw new QuotaExceededError(`You already have ${String(mine)} sandboxes (limit ${String(maxMine)}). Delete one first.`)
@@ -440,11 +464,20 @@ export function createSandboxService(deps: {
     }
   }
 
+  /** Thaws a frozen sandbox (callers hold its lock); a sandbox that is not frozen is returned as is. */
+  async function thaw(r: SandboxRecord): Promise<SandboxRecord> {
+    if (r.handle.paused !== 'true') return r
+    const place = placeOf(r)
+    if (place.driver.resume) await call(place, () => place.driver.resume!(dh(r)))
+    const { paused: _p, ...rest } = r.handle
+    return save(r, { handle: rest })
+  }
+
   async function doStart(owner: string, id: string): Promise<SandboxRecord> {
     const r = await load(owner, id)
     if (r.state === 'deleting') throw new NotFoundError('sandbox')
     const place = placeOf(r)
-    if (r.state === 'running' && (await call(place, () => place.driver.status(dh(r)))) === 'running') return r
+    if (r.state === 'running' && (await call(place, () => place.driver.status(dh(r)))) === 'running') return thaw(r)
     await mustAvailable(place)
     await checkRunning(owner, place, id)
     if (noMachine(r.handle)) return build(await save(r, { state: 'provisioning', error: null }))
@@ -518,6 +551,8 @@ export function createSandboxService(deps: {
     const r = await load(owner, id)
     if (!noMachine(r.handle)) {
       const place = placeOf(r)
+      // A frozen machine is thawed first (the driver also does, for places where stopping a frozen one fails).
+      if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
       await call(place, () => place.driver.stop(dh(r)))
     }
     return save(r, { state: 'stopped', handle: withoutGpus(r.handle) })
@@ -596,6 +631,7 @@ export function createSandboxService(deps: {
     }
     const end = service.beginUse(sandboxId)
     try {
+      await locked(sandboxId, async () => { await thaw(await load(owner, sandboxId)) })
       return await run()
     } finally {
       end()
@@ -662,6 +698,142 @@ export function createSandboxService(deps: {
     console.warn(`[agentry-sandbox] forgot sandbox ${r.id} on place ${r.backend} without cleaning it up (${why}); it may have left behind: ${left || 'nothing recorded'}`)
   }
 
+  // ---- warm pool ----
+
+  /** Pool entries are ready-made sandboxes (created, provisioned, stopped) with no owner yet; a create that matches claims one. */
+  const imageOfSpec = (t: TemplateSpec) => t.image ?? config.defaultImage
+
+  /** Whether a create's template could be served by a pool entry made from `imageOfSpec(template)`: only env and network differ from a plain one. */
+  function poolable(template: TemplateSpec, place: Place, hasSnapshot: boolean): boolean {
+    if (hasSnapshot || config.warmPool.length === 0 || !place.driver.claim || place.id !== places.default().id) return false
+    if (!config.warmPool.some((w) => w.image === imageOfSpec(template))) return false
+    if ((template.packages ?? []).length > 0 || (template.setupCommands ?? []).length > 0 || (template.files ?? []).length > 0) return false
+    if (template.gpus !== undefined && template.gpus !== 0) return false
+    if (template.resources !== undefined && Object.keys(template.resources).length > 0) return false
+    // A profile volume can only be mounted when the container is made, so a create that wants one never claims.
+    if (template.profileKey !== undefined) return false
+    if (template.isolation !== undefined) return false
+    return template.workspacePath === undefined || template.workspacePath === '/workspace'
+  }
+
+  /**
+   * Moves a pool entry to `owner` and starts it with the owner's env and network. The record is the source of truth for
+   * the owner (Docker labels cannot change); the driver moves the machine onto the owner's network. A failure removes the
+   * entry and answers undefined, so the caller creates normally.
+   */
+  async function claimFromPool(owner: string, name: string, template: TemplateSpec, templateId: string | null, place: Place): Promise<SandboxRecord | undefined> {
+    const image = imageOfSpec(template)
+    const current = await place.driver.currentImageId?.(image).catch(() => undefined)
+    const candidates = (await store.sandboxes.listAll()).filter((r) => isPool(r) && r.state === 'stopped' && r.backend === place.id && imageOfSpec(r.template) === image && !(current && r.handle.imageId && r.handle.imageId !== current))
+    for (const c of candidates) {
+      const claimed = await locked(c.id, async () => {
+        const r = await store.sandboxes.getAny(c.id)
+        if (!r || !isPool(r) || r.state !== 'stopped') return undefined
+        try {
+          const handle = await call(place, () => place.driver.claim!(r.id, dh(r), owner))
+          const moved = await store.sandboxes.update(r.id, POOL_OWNER, { owner, name, template: structuredClone(template), templateId, handle, state: 'provisioning', error: null })
+          if (!moved) return undefined
+          return await doStart(owner, r.id)
+        } catch (e) {
+          console.warn(`[agentry-sandbox] could not claim pooled sandbox ${r.id}, creating a new one: ${message(e)}`)
+          await place.driver.destroy(r.id, {}, { keepWorkspace: false }).catch(() => {})
+          const holder = (await store.sandboxes.getAny(r.id))?.owner
+          if (holder) await store.sandboxes.delete(r.id, holder).catch(() => {})
+          return undefined
+        }
+      })
+      if (claimed) {
+        void refillPool()
+        return claimed
+      }
+    }
+    return undefined
+  }
+
+  async function dropPoolEntry(id: string): Promise<void> {
+    await locked(id, async () => {
+      const r = await store.sandboxes.getAny(id)
+      if (!r || !isPool(r)) return
+      const place = places.get(r.backend)
+      if (place) await place.driver.destroy(r.id, dh(r), { keepWorkspace: false }).catch(() => {})
+      await store.sandboxes.delete(id, POOL_OWNER).catch(() => {})
+    })
+  }
+
+  /** Makes one pool entry: the same create and bootstrap as any sandbox, owned by nobody, then stopped. */
+  async function buildPoolEntry(place: Place, image: string): Promise<boolean> {
+    const record: SandboxRecord = {
+      id: `sbx_${randomBytes(16).toString('hex')}`,
+      owner: POOL_OWNER,
+      name: 'warm pool',
+      backend: place.id,
+      template: { image, place: place.id },
+      templateId: null,
+      state: 'provisioning',
+      handle: {},
+      handleSecrets: null,
+      error: null,
+      progress: null,
+      createdAt: now(),
+      startedAt: null,
+      lastUsedAt: null,
+    }
+    await store.sandboxes.insert(record)
+    return locked(record.id, async () => {
+      try {
+        await build(record)
+        await stopNow(POOL_OWNER, record.id)
+        return true
+      } catch (e) {
+        console.warn(`[agentry-sandbox] could not make a warm pool sandbox from ${image}: ${message(e)}`)
+        await place.driver.destroy(record.id, {}, { keepWorkspace: false }).catch(() => {})
+        await store.sandboxes.delete(record.id, POOL_OWNER).catch(() => {})
+        return false
+      }
+    })
+  }
+
+  async function refillOnce(): Promise<void> {
+    const entries = (await store.sandboxes.listAll()).filter(isPool)
+    if (entries.length === 0 && config.warmPool.length === 0) return
+    const place = places.default()
+    const wanted = new Map(config.warmPool.map((w) => [w.image, w.count]))
+    const usable = place.enabled && place.driver.claim !== undefined && (await place.probe()).ok
+    const fresh = new Map<string, number>()
+    for (const e of entries) {
+      const image = imageOfSpec(e.template)
+      const current = e.backend === place.id ? await place.driver.currentImageId?.(image).catch(() => undefined) : undefined
+      const old = current !== undefined && e.handle.imageId !== undefined && e.handle.imageId !== current
+      const left = (fresh.get(image) ?? 0) >= (wanted.get(image) ?? 0)
+      // Failed entries, images no longer wanted, a rebuilt image, a changed place and surplus entries go; machines being made (or claimed) stay.
+      const gone = e.state === 'failed' || ((e.state === 'stopped') && (!wanted.has(image) || old || left || e.backend !== place.id))
+      if (gone) await dropPoolEntry(e.id)
+      else if (e.state === 'stopped' || e.state === 'provisioning') fresh.set(image, (fresh.get(image) ?? 0) + 1)
+    }
+    if (!usable) return
+    for (const [image, count] of wanted) {
+      for (let have = fresh.get(image) ?? 0; have < count; have++) {
+        if (!(await buildPoolEntry(place, image))) return
+      }
+    }
+  }
+
+  let refilling: Promise<void> | undefined
+  let refillAgain = false
+  function refillPool(): Promise<void> {
+    if (refilling) {
+      refillAgain = true
+      return refilling
+    }
+    refilling = (async () => {
+      do {
+        refillAgain = false
+        await refillOnce().catch((e: unknown) => console.warn(`[agentry-sandbox] warm pool refill failed: ${message(e)}`))
+      } while (refillAgain)
+    })().finally(() => { refilling = undefined })
+    return refilling
+  }
+
   let sweeping: Promise<string[]> | undefined
   const sweepOnce = async (): Promise<string[]> => {
     const stopped: string[] = []
@@ -677,6 +849,7 @@ export function createSandboxService(deps: {
         if (!inUse.has(r.id) && last <= now() - config.idleStopMinutes * 60_000) {
           try {
             const place = placeOf(r)
+            if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
             await call(place, () => place.driver.stop(dh(r)))
             await save(r, { state: 'stopped', handle: withoutGpus(r.handle) })
             stopped.push(r.id)
@@ -687,11 +860,26 @@ export function createSandboxService(deps: {
         }
         // Still running: keep its network rules in place (a host firewall reload drops them).
         const place = places.get(r.backend)
+        // Idle long enough: freeze it in place (memory, windows and half-filled forms kept); any use thaws it.
+        if (place?.driver.pause && config.pauseMinutes > 0 && r.handle.paused !== 'true' && !inUse.has(r.id) && last <= now() - config.pauseMinutes * 60_000) {
+          try {
+            await call(place, () => place.driver.pause!(dh(r)))
+            await save(r, { handle: { ...r.handle, paused: 'true' } })
+          } catch (e) {
+            console.warn(`[agentry-sandbox] could not freeze sandbox ${r.id}: ${message(e)}`)
+          }
+          return
+        }
         if (place?.driver.maintain) await place.driver.maintain(r.id, dh(r), r.template).catch(() => {})
       })
     }
+    void refillPool()
     return stopped
   }
+
+  /** Per place: the time of the newest proxy log line read (the next read starts just before it; the store ignores repeats). */
+  const netLogSeen = new Map<string, number>()
+  let lastNetLogPrune = 0
 
   const service: SandboxService = {
     async create(owner, input) {
@@ -724,14 +912,30 @@ export function createSandboxService(deps: {
       template = { ...template, place: placeId, ...(gpus !== undefined ? { gpus } : {}) }
       const allowed = place.driver.capabilities.templateFields
       for (const field of Object.keys(template) as (keyof TemplateSpec)[]) {
-        if (template[field] === undefined || field === 'place' || field === 'workspacePath') continue
-        if (field === 'gpus') continue
+        if (template[field] === undefined || field === 'place' || field === 'workspacePath' || field === 'profileKey') continue
+        if (field === 'gpus' || field === 'allowedSites' || field === 'isolation') continue
         if (!allowed.includes(field)) throw new LimitError(`place '${place.name}' does not support '${field}'${place.driver.fieldHints?.[field] ? `: ${place.driver.fieldHints[field]}` : ''}`)
       }
       checkResources(template)
+      const mode = networkModeOf(template)
+      if (!place.driver.capabilities.networkModes.includes(mode)) {
+        throw new LimitError(`place '${place.name}' does not offer the network mode '${mode}'${mode === 'sites' ? ' (only these sites needs a Docker place)' : ''}`)
+      }
+      if (template.isolation === 'strong') {
+        if (gpus !== undefined && gpus !== 0) throw new LimitError('GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
+        if (!place.driver.capabilities.isolation.includes('strong')) throw new LimitError(`place '${place.name}' does not offer strong isolation`)
+      }
       await mustAvailable(place)
+      if (template.isolation === 'strong') {
+        const probed = await place.probe()
+        if (probed.ok && probed.runsc === false) throw new LimitError(NO_RUNSC_MESSAGE)
+      }
       if (gpus !== undefined && gpus !== 0 && (await gpusOf(place)).length === 0) throw new LimitError(`place '${place.name}' has no GPUs`)
       await checkCreate(owner, place)
+      if (poolable(template, place, input.snapshot !== undefined)) {
+        const claimed = await claimFromPool(owner, input.name, template, templateId, place)
+        if (claimed) return claimed
+      }
       const record: SandboxRecord = {
         id: `sbx_${randomBytes(16).toString('hex')}`,
         owner,
@@ -786,6 +990,7 @@ export function createSandboxService(deps: {
         await mustAvailable(place)
         await checkRunning(owner, place, id)
         checkRate(owner)
+        if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
         await call(place, () => place.driver.destroy(r.id, dh(r), { keepWorkspace }))
         return build(await save(r, { state: 'provisioning', handle: {}, error: null }))
       })
@@ -802,21 +1007,79 @@ export function createSandboxService(deps: {
           return undefined
         }
         try {
+          if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
           await call(place, () => place.driver.destroy(r.id, dh(r), { keepWorkspace: false }))
         } catch (e) {
           if (!opts.force) throw e
           forgotten(r, message(e))
         }
         await store.sandboxes.delete(id, owner)
+        await store.networkLog.deleteFor(id).catch(() => {})
         return place
       }).then(async (place) => {
         if (place && (await store.sandboxes.list(owner)).length === 0 && place.driver.releaseOwner) await place.driver.releaseOwner(owner).catch(() => {})
       })
     },
 
+    async networkLog(owner, id, { limit, since, group }) {
+      const r = await load(owner, id)
+      const entries = await store.networkLog.list(id, owner, { limit: group ? 5000 : limit, ...(since !== undefined ? { since } : {}) })
+      const logged = networkModeOf(r.template) === 'sites'
+      if (!group) return { logged, data: entries.map((e) => ({ at: new Date(e.at).toISOString(), sandbox_id: e.sandboxId, host: e.host, port: e.port, allowed: e.allowed, bytes_in: e.bytesIn, bytes_out: e.bytesOut })) }
+      // Newest first, so the first entry of a host is its latest.
+      const hosts = new Map<string, { host: string; count: number; last_at: string; allowed: boolean }>()
+      for (const e of entries) {
+        const h = hosts.get(e.host)
+        if (h) h.count += 1
+        else hosts.set(e.host, { host: e.host, count: 1, last_at: new Date(e.at).toISOString(), allowed: e.allowed })
+      }
+      return { logged, data: [...hosts.values()].slice(0, limit) }
+    },
+
+    async templateChanged(owner, templateId, spec) {
+      if (networkModeOf(spec) !== 'sites') return
+      for (const mine of await store.sandboxes.list(owner)) {
+        if (mine.templateId !== templateId || networkModeOf(mine.template) !== 'sites') continue
+        await locked(mine.id, async () => {
+          const r = await load(owner, mine.id)
+          const next: TemplateSpec = { ...r.template, allowedSites: spec.allowedSites ?? [] }
+          await save(r, { template: next })
+          const place = places.get(r.backend)
+          if (r.state === 'running' && place?.driver.maintain) await call(place, () => place.driver.maintain!(r.id, dh(r), next))
+        }).catch(() => {})
+      }
+    },
+
+    async collectNetworkLog() {
+      let added = 0
+      for (const place of places.list()) {
+        if (!place.driver.collectNetworkLog || !place.enabled || !(await place.probe()).ok) continue
+        try {
+          const lines = await place.driver.collectNetworkLog(netLogSeen.get(place.id) ?? now() - 10 * 60_000)
+          const rows: Parameters<Store['networkLog']['append']>[0] = []
+          for (const { id, ...line } of lines) {
+            const sandbox = line.sandboxId ? await store.sandboxes.getAny(line.sandboxId) : undefined
+            if (sandbox) rows.push({ ...line, owner: sandbox.owner, key: `${place.id}:${id}` })
+          }
+          if (rows.length > 0) await store.networkLog.append(rows)
+          added += rows.length
+          const newest = lines.reduce((m, l) => Math.max(m, l.at), 0)
+          if (newest > 0) netLogSeen.set(place.id, newest - 2000)
+        } catch (e) {
+          console.warn(`[agentry-sandbox] could not read the network log of ${place.name}: ${message(e)}`)
+        }
+      }
+      if (now() - lastNetLogPrune > 5 * 60_000) {
+        lastNetLogPrune = now()
+        await store.networkLog.prune(now() - NET_LOG_DAYS * 86_400_000, NET_LOG_PER_SANDBOX).catch(() => {})
+      }
+      return added
+    },
+
     async touch(owner, id) {
       const r = await load(owner, id)
       await save(r, { lastUsedAt: now() })
+      if (r.handle.paused === 'true') await locked(id, async () => { await thaw(await load(owner, id)) })
     },
 
     async endpoint(owner, id) {
@@ -845,6 +1108,8 @@ export function createSandboxService(deps: {
         void store.sandboxes.getAny(id).then((r) => r && store.sandboxes.update(id, r.owner, { lastUsedAt: now() })).catch(() => {})
       }
     },
+
+    refillPool,
 
     sweepIdle() {
       // One sweep at a time: a slow sweep and the next timer tick never stop the same sandbox twice.
@@ -880,9 +1145,11 @@ export function createSandboxService(deps: {
             continue
           }
           const status = await call(place, () => place.driver.status(m.handle))
-          const merged = { ...r.handle, ...m.handle, provisioned: r.handle.provisioned ?? m.handle.provisioned ?? 'true' }
-          // A machine that is not running holds no GPUs.
-          const handle = status === 'running' ? merged : withoutGpus(merged)
+          const merged: Handle = { ...r.handle, ...m.handle, provisioned: r.handle.provisioned ?? m.handle.provisioned ?? 'true' }
+          // A machine that is not running holds no GPUs. A frozen container keeps its flag; one found thawed (or stopped) drops it.
+          const { paused: _frozen, ...unfrozen } = merged
+          const frozen = status === 'running' && m.handle.paused === 'true'
+          const handle = status === 'running' ? { ...unfrozen, ...(frozen ? { paused: 'true' } : {}) } : withoutGpus(merged)
           await save(r, { handle, state: status === 'running' ? 'running' : r.state === 'deleting' ? 'deleting' : 'stopped' })
           adopted.push(r.id)
         }
@@ -920,7 +1187,44 @@ export function createSandboxService(deps: {
       return structuredClone(limits)
     },
 
+    allowedBrowsers() {
+      return [...allowed]
+    },
+
+    async setAllowedBrowsers(list) {
+      if (!Array.isArray(list) || list.some((b) => typeof b !== 'string' || !(b === 'chromium' || (ALLOWED_BROWSERS as readonly string[]).includes(b)))) {
+        throw new LimitError(`allowed_browsers must be a list of ${ALLOWED_BROWSERS.join(', ')}`)
+      }
+      const clean = ALLOWED_BROWSERS.filter((b) => list.includes(b))
+      await store.settings.set(DESKTOP_KEY, clean.length > 0 ? { allowed_browsers: clean } : undefined)
+      allowed = [...clean]
+      return [...allowed]
+    },
+
+    async chooseDesktopBrowser(owner, id, choice) {
+      if (choice.browser !== undefined && !DESKTOP_BROWSERS.includes(choice.browser)) throw new LimitError(`browser must be one of ${DESKTOP_BROWSERS.join(', ')}`)
+      return locked(id, async () => {
+        const r = await load(owner, id)
+        const env: Record<string, string> = { ...(r.template.env ?? {}) }
+        if (choice.browser !== undefined) {
+          if (choice.browser === 'chromium') delete env[DESKTOP_ENV]
+          else env[DESKTOP_ENV] = choice.browser
+        }
+        if (choice.firefox !== undefined) {
+          if (choice.firefox) env[DESKTOP_FIREFOX_ENV] = '1'
+          else delete env[DESKTOP_FIREFOX_ENV]
+        }
+        const { env: _e, ...rest } = r.template
+        return save(r, { template: Object.keys(env).length > 0 ? { ...rest, env } : rest })
+      })
+    },
+
     async loadSettings() {
+      // An older saved { browser: 'chrome' } or { allow_chrome: true } reads as ['chrome'].
+      const savedDesktop = (await store.settings.get(DESKTOP_KEY)) as { allowed_browsers?: unknown; allow_chrome?: unknown; browser?: unknown } | undefined
+      allowed = Array.isArray(savedDesktop?.allowed_browsers)
+        ? ALLOWED_BROWSERS.filter((b) => (savedDesktop.allowed_browsers as unknown[]).includes(b))
+        : savedDesktop?.allow_chrome === true || savedDesktop?.browser === 'chrome' ? ['chrome'] : []
       const saved = await store.settings.get(LIMITS_KEY)
       if (saved === undefined) return
       try {
@@ -1100,6 +1404,16 @@ export function createSandboxService(deps: {
 
 const COUNT_KEYS = ['maxPerOwner', 'maxRunningPerOwner', 'maxTotal', 'maxRunningTotal', 'maxCreatesPerHour'] as const
 const OWNER_KEYS = ['maxPerOwner', 'maxRunningPerOwner', 'maxCreatesPerHour'] as const
+
+/** The template env variable that holds a desktop's own browser choice. */
+export const DESKTOP_ENV = 'AGENTRY_DESKTOP_BROWSER'
+/** The template env variable that turns on the extra Firefox app (`1`). */
+export const DESKTOP_FIREFOX_ENV = 'AGENTRY_DESKTOP_FIREFOX'
+export type DesktopBrowser = 'chromium' | 'chrome' | 'edge' | 'brave'
+export const DESKTOP_BROWSERS: readonly DesktopBrowser[] = ['chromium', 'chrome', 'edge', 'brave']
+/** What an admin can allow: the vendor browsers a desktop may choose, and Firefox as an extra app. */
+export type AllowedBrowser = 'chrome' | 'edge' | 'brave' | 'firefox'
+export const ALLOWED_BROWSERS: readonly AllowedBrowser[] = ['chrome', 'edge', 'brave', 'firefox']
 
 /** Checks limit overrides from the admin page; throws LimitError naming the bad field. Unknown keys are refused. */
 export function validateLimits(raw: unknown): Partial<Limits> {

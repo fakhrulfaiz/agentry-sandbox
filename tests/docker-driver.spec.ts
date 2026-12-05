@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bootstrap } from '../src/places/bootstrap.ts'
 import { createPassthroughNetworkGuard, type Handle } from '../src/places/driver.ts'
-import { createDockerDriver, dockerDshRuntime } from '../src/places/drivers/docker.ts'
+import { createDockerDriver, dockerDshRuntime, PROFILES_PATH, profileVolumeName } from '../src/places/drivers/docker.ts'
 import type { TemplateSpec } from '../src/store/types.ts'
 import { loadConfig, type SandboxConfig } from '../src/config.ts'
 import { createEnvdClient } from '../src/envd/client.ts'
@@ -255,5 +255,33 @@ describe.skipIf(!dockerAvailable)('docker driver', () => {
     expect(r.stdout).toContain('/home/mffaiz/agentry-workspaces/dev/sandbox-x')
     expect(r.stdout).toContain('agent')
     expect(r.stdout).toContain('writable')
+  })
+
+  it('mounts a profile volume that survives destroy, and a frozen container thaws', async () => {
+    const cfg = config()
+    const backend = createDockerBackend(cfg)
+    const owner = `alice-${randomBytes(4).toString('hex')}`
+    const volume = profileVolumeName(owner, 'bot-1')
+    try {
+      const id = newId()
+      const handle = await backend.create(id, owner, { profileKey: 'bot-1' })
+      const { baseUrl } = await backend.endpoint(handle)
+      const envd = createEnvdClient({ baseUrl, accessToken: envdToken(cfg.secret, id) })
+      await runInEnvd(envd, 'root', `echo kept > ${PROFILES_PATH}/note`)
+      const driver = createDockerDriver(cfg, createPassthroughNetworkGuard())
+      await driver.pause!(handle)
+      expect((await docker().getContainer(handle.containerId!).inspect()).State.Paused).toBe(true)
+      await driver.resume!(handle)
+      expect((await docker().getContainer(handle.containerId!).inspect()).State.Paused).toBe(false)
+      await backend.destroy(id, handle, { keepWorkspace: false })
+      const again = newId()
+      const h2 = await backend.create(again, owner, { profileKey: 'bot-1' })
+      const ep = await backend.endpoint(h2)
+      const r = await runInEnvd(createEnvdClient({ baseUrl: ep.baseUrl, accessToken: envdToken(cfg.secret, again) }), 'root', `cat ${PROFILES_PATH}/note`)
+      expect(r.stdout.trim()).toBe('kept')
+    } finally {
+      await cleanup()
+      await docker().getVolume(volume).remove().catch(() => {})
+    }
   })
 })

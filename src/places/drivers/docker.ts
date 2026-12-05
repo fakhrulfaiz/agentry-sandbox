@@ -3,12 +3,14 @@
  * (injected, so any image works), with the workspace on a named volume.
  * It places envd and gets it reachable; provisioning is the shared bootstrap.
  */
+import { createHash } from 'node:crypto'
 import { Duplex, PassThrough } from 'node:stream'
 import Docker from 'dockerode'
 import type { SandboxConfig } from '../../config.ts'
 import { createEnvdClient } from '../../envd/client.ts'
 import { envdArchive, treeArchive } from '../../backends/envd-binary.ts'
 import type { GpuInfo, SnapshotLevel, TemplateSpec } from '../../store/types.ts'
+import { networkModeOf, runtimeFor } from '../../backends/network-mode.ts'
 import { parseNvidiaSmi } from '../gpus.ts'
 import { createEnsureImage, type EnsureImage } from '../images.ts'
 import type { Driver, Handle, ImageInfo, NetworkGuard, StartContext } from '../driver.ts'
@@ -20,8 +22,17 @@ const workspaceOf = (spec: TemplateSpec) => spec.workspacePath ?? DEFAULT_WORKSP
 /** Docker's default capability set minus NET_RAW: enough for sudo, package managers and chown. */
 const CAP_ADD = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'MKNOD']
 
+/** The variables that make a program use the egress proxy (curl, npm, pip and git read these; the desktop browser scripts do too). */
+export function proxyEnv(url: string): Record<string, string> {
+  return { HTTP_PROXY: url, HTTPS_PROXY: url, http_proxy: url, https_proxy: url, NO_PROXY: 'localhost,127.0.0.1', no_proxy: 'localhost,127.0.0.1' }
+}
+
 export const containerName = (id: string) => `agentry-sbx-${id}`
 export const volumeName = (id: string) => `agentry-sbx-${id}-workspace`
+/** The named volume holding an owner's browser profiles for one key: the same owner and key always give the same one. */
+export const profileVolumeName = (owner: string, key: string) => `agentry-profile-${createHash('sha256').update(`${owner}:${key}`).digest('hex').slice(0, 16)}`
+/** Where a profile volume is mounted inside the container. */
+export const PROFILES_PATH = '/home/agent/.agentry-profiles'
 export const snapshotVolumeName = (snapId: string) => `agentry-snap-${snapId}`
 export const snapshotImageName = (snapId: string) => `agentry-snap:${snapId}`
 
@@ -150,6 +161,12 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     return duplex
   }
 
+  /** What the network guard is told about a sandbox: whether it may go out at all, and for "only these sites" the list. */
+  function netOpts(id: string, spec: TemplateSpec) {
+    const mode = networkModeOf(spec)
+    return { network: mode !== 'off', ...(mode === 'sites' ? { sites: { sandboxId: id, allowed: spec.allowedSites ?? [] } } : {}) }
+  }
+
   /** Ends a container's shared reach when the machine is stopped, removed or replaced. */
   function forgetEndpoint(containerId: string | undefined): void {
     if (!containerId) return
@@ -185,15 +202,24 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
    * `/init` envd accepts any caller, so a boot that fails must not leave the
    * container running: `start` stops it and `create` removes it.
    */
-  async function boot(handle: Handle, spec: TemplateSpec): Promise<Handle> {
+  async function boot(id: string, handle: Handle, spec: TemplateSpec): Promise<Handle> {
     const container = client.getContainer(handle.containerId!)
     if (!(await container.inspect()).State.Running) await container.start()
-    await network.applyFor(handle.containerId!, { network: spec.network !== false })
-    await waitHealthy(handle)
-    return handle
+    const { proxy: _old, ...rest } = handle
+    const applied = await network.applyFor(handle.containerId!, netOpts(id, spec))
+    // A sandbox on "only these sites" remembers where its proxy is: the bootstrap hands it to every process as HTTP(S)_PROXY.
+    const next = applied && applied.proxy ? { ...rest, proxy: applied.proxy } : rest
+    await waitHealthy(next)
+    return next
   }
 
   async function stopContainer(containerId: string): Promise<void> {
+    try {
+      // A frozen container cannot act on the stop signal.
+      if ((await client.getContainer(containerId).inspect()).State?.Paused) await client.getContainer(containerId).unpause()
+    } catch (e) {
+      if (!isNotFound(e)) throw e
+    }
     try {
       await client.getContainer(containerId).stop({ t: 10 })
     } catch (e) {
@@ -301,6 +327,9 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     progress?.({ stage: 'starting' })
     const cache = await cacheLookup(spec, ctx)
     const net = await network.networkFor(owner)
+    const profileVolume = spec.profileKey ? profileVolumeName(owner, spec.profileKey) : undefined
+    if (profileVolume) await client.createVolume({ Name: profileVolume, Labels: { 'agentry.profile': 'true', 'agentry.sandbox.owner': owner } })
+    const imageId = (await client.getImage(image).inspect().catch(() => undefined))?.Id
     const cpus = spec.resources?.cpus ?? config.resources.cpus
     const memory = spec.resources?.memoryMb ? spec.resources.memoryMb * 1024 * 1024 : config.resources.memoryBytes
     const createFrom = (from: string) => client.createContainer({
@@ -320,9 +349,9 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         PidsLimit: config.resources.pids,
         NanoCpus: Math.round(cpus * 1e9),
         Memory: memory,
-        Runtime: config.runtime,
+        Runtime: runtimeFor(spec, config.runtime),
         NetworkMode: net,
-        Mounts: [{ Type: 'volume', Source: volume, Target: workspaceOf(spec) }],
+        Mounts: [{ Type: 'volume', Source: volume, Target: workspaceOf(spec) }, ...(profileVolume ? [{ Type: 'volume' as const, Source: profileVolume, Target: PROFILES_PATH }] : [])],
         ...(gpuIds.length > 0 ? { DeviceRequests: [{ Driver: 'nvidia', DeviceIDs: gpuIds, Capabilities: [['gpu', 'utility', 'compute']] }] } : {}),
         ...(config.envdReach === 'loopback' ? { PortBindings: { [ENVD_PORT]: [{ HostIp: '127.0.0.1', HostPort: '' }] } } : {}),
       },
@@ -343,7 +372,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     const cacheHandle: Handle = cache ? { cacheKey: cache.key, cacheBase: cache.base, cache: hit ? 'hit' : 'miss' } : {}
     try {
       await container.putArchive(await envdArchive(client, config.envdImage, ensureImage), { path: '/' })
-      return await boot({ containerId: container.id, volume, network: net, provisioned, ...cacheHandle, ...(recreated ? { recreated: 'true' } : {}) }, spec)
+      return await boot(id, { containerId: container.id, volume, network: net, provisioned, ...(imageId ? { imageId } : {}), ...cacheHandle, ...(recreated ? { recreated: 'true' } : {}) }, spec)
     } catch (e) {
       // Fail closed: nothing half-made stays behind, running or not.
       await removeAll(container.id, ownsVolume ? volume : undefined).catch(() => {})
@@ -407,12 +436,20 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
   return {
     kind: options.kind ?? 'docker',
-    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'files', 'resources'] },
+    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong'], resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] },
+
+    envdEnv: (handle) => (handle.proxy ? proxyEnv(handle.proxy) : {}),
+
+    async collectNetworkLog(sinceMs) {
+      return (await network.collectLog?.(sinceMs)) ?? []
+    },
 
     async probe() {
       try {
         const v = await client.version()
-        return { ok: true as const, version: v.Version, gpus: gpuCache }
+        // gVisor is installed when the daemon lists the `runsc` runtime.
+        const runtimes = Object.keys(((await client.info().catch(() => ({}))) as { Runtimes?: Record<string, unknown> }).Runtimes ?? {})
+        return { ok: true as const, version: v.Version, gpus: gpuCache, runsc: runtimes.includes('runsc') }
       } catch (e) {
         return { ok: false as const, reason: `Docker is not reachable: ${(e as Error).message}` }
       }
@@ -449,7 +486,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
     async snapshot(id, handle, spec, { snapId, level }) {
       const volume = snapshotVolumeName(snapId)
-      const owner = (await client.getContainer(handle.containerId!).inspect()).Config.Labels['agentry.sandbox.owner'] ?? ''
+      const owner = handle.owner ?? (await client.getContainer(handle.containerId!).inspect()).Config.Labels['agentry.sandbox.owner'] ?? ''
       const out: Handle = { volume }
       try {
         await client.createVolume({ Name: volume, Labels: { 'agentry.snapshot.id': snapId, 'agentry.sandbox.owner': owner } })
@@ -476,7 +513,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
     async restoreSnapshot(id, handle, spec, snap, ctx) {
       const info = await client.getContainer(handle.containerId!).inspect().catch((e: unknown) => { if (isNotFound(e)) return undefined; throw e })
-      const owner = info?.Config.Labels['agentry.sandbox.owner'] ?? ''
+      const owner = handle.owner ?? info?.Config.Labels['agentry.sandbox.owner'] ?? ''
       const volume = handle.volume ?? volumeName(id)
       await removeAll(handle.containerId ?? containerName(id), undefined)
       forgetEndpoint(handle.containerId)
@@ -507,17 +544,44 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         const info = await client.getContainer(handle.containerId!).inspect()
         const current = (info.HostConfig.DeviceRequests ?? []).flatMap((d) => d.DeviceIDs ?? []).sort()
         const wanted = [...ctx.gpuIds].sort()
-        if (current.join(',') !== wanted.join(',')) {
-          // Devices are fixed at container create: recreate on the same volume (the workspace survives).
-          const owner = info.Config.Labels['agentry.sandbox.owner'] ?? ''
+        const runtime = (info.HostConfig.Runtime || 'runc') === 'runsc' ? 'runsc' : 'runc'
+        if (current.join(',') !== wanted.join(',') || runtime !== runtimeFor(spec, config.runtime)) {
+          // Devices and the runtime are fixed at container create: recreate on the same volume (the workspace survives).
+          const owner = handle.owner ?? info.Config.Labels['agentry.sandbox.owner'] ?? ''
           await removeAll(handle.containerId!, undefined)
           return await makeContainer(id, owner, spec, ctx.gpuIds, handle.volume ?? volumeName(id), false, 'false', true)
         }
-        return await boot(handle, spec)
+        return await boot(id, handle, spec)
       } catch (e) {
         await stopContainer(handle.containerId!).catch(() => {})
         throw e
       }
+    },
+
+    async pause(handle) {
+      await client.getContainer(handle.containerId!).pause()
+    },
+
+    async resume(handle) {
+      try {
+        await client.getContainer(handle.containerId!).unpause()
+      } catch (e) {
+        // 409: not paused (already thawed).
+        if ((e as { statusCode?: number }).statusCode !== 409) throw e
+      }
+    },
+
+    async claim(_id, handle, owner) {
+      const to = await network.networkFor(owner)
+      if (handle.network !== to) {
+        if (handle.network) await client.getNetwork(handle.network).disconnect({ Container: handle.containerId!, Force: true }).catch((e: unknown) => { if (!isNotFound(e)) throw e })
+        await client.getNetwork(to).connect({ Container: handle.containerId! })
+      }
+      return { ...handle, network: to, owner }
+    },
+
+    async currentImageId(image) {
+      return (await client.getImage(image).inspect().catch(() => undefined))?.Id
     },
 
     async stop(handle) {
@@ -537,8 +601,8 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
       }
     },
 
-    async maintain(_id, handle, spec) {
-      if (handle.containerId) await network.applyFor(handle.containerId, { network: spec.network !== false })
+    async maintain(id, handle, spec) {
+      if (handle.containerId) await network.applyFor(handle.containerId, netOpts(id, spec))
     },
 
     async releaseOwner(owner) {
@@ -574,7 +638,8 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
       return list.map((c) => ({
         id: c.Labels['agentry.sandbox.id'] ?? '',
         owner: c.Labels['agentry.sandbox.owner'] ?? '',
-        handle: { containerId: c.Id, volume: volumeName(c.Labels['agentry.sandbox.id'] ?? ''), network: c.HostConfig?.NetworkMode ?? '', provisioned: 'true' },
+        // The network a pool entry was moved to is not its label-time `NetworkMode`: read the one it is on now.
+        handle: { containerId: c.Id, volume: volumeName(c.Labels['agentry.sandbox.id'] ?? ''), network: Object.keys(c.NetworkSettings?.Networks ?? {})[0] ?? c.HostConfig?.NetworkMode ?? '', provisioned: 'true', ...(c.State === 'paused' ? { paused: 'true' } : {}) },
       }))
     },
   }

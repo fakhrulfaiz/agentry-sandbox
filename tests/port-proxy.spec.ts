@@ -63,3 +63,39 @@ describe('port proxy', () => {
     expect(((await r.json()) as { error: { code: string } }).error.code).toBe('port_unreachable')
   })
 })
+
+describe('port proxy upgrade', () => {
+  it('pipes an upgraded connection to the port without credentials, and rejects bad auth before upgrading', async () => {
+    const net = await import('node:net')
+    const raw: string[] = []
+    const echo = net.createServer((c) => {
+      c.on('data', (d) => {
+        raw.push(String(d))
+        if (raw.length === 1) c.write('HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n')
+        else c.write(d)
+      })
+    })
+    await new Promise<void>((r) => echo.listen(0, '127.0.0.1', r))
+    s.backend.setEndpoint(`http://127.0.0.1:${String((echo.address() as AddressInfo).port)}`)
+    const id = await create()
+    const port = Number(new URL(s.url).port)
+    const open = (headers: string) => new Promise<{ text: string; sock: import('node:net').Socket }>((resolve) => {
+      const sock = net.connect(port, '127.0.0.1', () => sock.write(`GET /v1/sandboxes/${id}/ports/6080/x/y?z=1 HTTP/1.1\r\nhost: a\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: abc\r\n${headers}\r\n`))
+      sock.once('data', (d) => resolve({ text: String(d), sock }))
+    })
+    const bad = await open('')
+    expect(bad.text).toMatch(/^HTTP\/1\.1 401/)
+    bad.sock.destroy()
+    const ok = await open('authorization: Bearer test-key-123\r\nx-agentry-owner: alice\r\ncookie: sid=1\r\n')
+    expect(ok.text).toMatch(/^HTTP\/1\.1 101/)
+    expect(raw[0]).toMatch(/^GET \/x\/y\?z=1 HTTP\/1\.1/)
+    expect(raw[0]).toContain('host: localhost:6080')
+    expect(raw[0]).toContain('sec-websocket-key: abc')
+    expect(raw[0]).not.toMatch(/authorization|cookie|x-agentry-owner/i)
+    const back = new Promise<string>((r) => ok.sock.once('data', (d) => r(String(d))))
+    ok.sock.write('ping')
+    expect(await back).toBe('ping')
+    ok.sock.destroy()
+    echo.close()
+  })
+})

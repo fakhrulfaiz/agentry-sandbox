@@ -49,6 +49,9 @@ async function main(): Promise<void> {
     await guard.prune(active).catch((e: unknown) => log('rule prune failed', String(e)))
   }
 
+  // Fills the warm pool in the background (when AGENTRY_SANDBOX_WARM_POOL is set).
+  void service.refillPool()
+
   const server = createServer({ config, service, store, places })
   await new Promise<void>((resolve) => server.listen(config.port, host, resolve))
   if (config.adminKeyHashes.length > 0) log(`admin page on http://${host}:${String(config.port)}/admin`)
@@ -69,9 +72,15 @@ async function main(): Promise<void> {
       .catch((e: unknown) => log('snapshot sweep failed', String(e)))
   }, 60_000)
 
+  // What "only these sites" sandboxes reached: read from the egress proxies into the store.
+  const netLog = setInterval(() => {
+    void service.collectNetworkLog().catch((e: unknown) => log('network log read failed', String(e)))
+  }, 15_000)
+
   const shutdown = () => {
     log('shutting down')
     clearInterval(sweep)
+    clearInterval(netLog)
     server.close(() => void store.close().then(() => process.exit(0)))
     setTimeout(() => process.exit(0), 10_000).unref()
   }

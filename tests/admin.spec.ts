@@ -79,6 +79,33 @@ describe('admin surface', () => {
     expect(await svc.store.settings.get('limits')).toBeUndefined()
   })
 
+  it('keeps the browsers the admin allows (default none), reads old settings as chrome, and refuses anything else', async () => {
+    svc = await startTestService(ADMIN)
+    expect(await (await admin(svc, '/v1/admin/desktop')).json()).toEqual({ allowed_browsers: [] })
+    const s = svc
+    const put = (allowed_browsers: unknown) => admin(s, '/v1/admin/desktop', { method: 'PUT', body: JSON.stringify({ allowed_browsers }) })
+    expect(await (await put(['brave', 'chrome', 'chromium'])).json()).toEqual({ allowed_browsers: ['chrome', 'brave'] })
+    expect((await put(['safari'])).status).toBe(400)
+    expect((await put('chrome')).status).toBe(400)
+    const reload = async () => { const x = createSandboxService({ store: s.store, places: s.places, config: s.config, provision: async (_d, _i, h) => h }); await x.loadSettings(); return x.allowedBrowsers() }
+    expect(await reload()).toEqual(['chrome', 'brave'])
+    await svc.store.settings.set('desktop', { browser: 'chrome' })
+    expect(await reload()).toEqual(['chrome'])
+    await svc.store.settings.set('desktop', { allow_chrome: true })
+    expect(await reload()).toEqual(['chrome'])
+  })
+
+  it('stores a sandbox\'s own browser and Firefox choice in its template env, owner-scoped', async () => {
+    svc = await startTestService()
+    const made = await (await asOwner(svc, 'alice', '/v1/sandboxes', { method: 'POST', body: JSON.stringify({ name: 'd', template: { env: { DISPLAY: ':99' } } }) })).json() as { id: string }
+    const choose = (owner: string, body: unknown) => asOwner(svc!, owner, `/v1/sandboxes/${made.id}/desktop-browser`, { method: 'PUT', body: JSON.stringify(body) })
+    expect(await (await choose('alice', { browser: 'edge', firefox: true })).json()).toMatchObject({ template: { env: { DISPLAY: ':99', AGENTRY_DESKTOP_BROWSER: 'edge', AGENTRY_DESKTOP_FIREFOX: '1' } } })
+    expect(((await (await choose('alice', { browser: 'chromium', firefox: false })).json()) as { template: { env: Record<string, string> } }).template.env).toEqual({ DISPLAY: ':99' })
+    expect((await choose('alice', { browser: 'firefox' })).status).toBe(400)
+    expect((await choose('alice', {})).status).toBe(400)
+    expect((await choose('bob', { browser: 'chrome' })).status).toBe(404)
+  })
+
   it('refuses bad limits with the field named', async () => {
     svc = await startTestService(ADMIN)
     const bad = await admin(svc, '/v1/admin/limits', { method: 'PUT', body: JSON.stringify({ overrides: { maxPerOwner: -1 } }) })

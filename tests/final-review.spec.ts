@@ -153,6 +153,22 @@ describe('I2: probing is cheap', () => {
     const reg2 = await createPlaceRegistry({ store: createMemoryStore(), config, local: hang, drivers: {}, probeTimeoutMs: 20 })
     expect(await reg2.default().probe()).toMatchObject({ ok: false, reason: expect.stringContaining('no answer') })
   })
+
+  it('an expired probe answers at once with the last result while a fresh one runs', async () => {
+    const local = createFakeDriver()
+    let slow = false
+    let probes = 0
+    const probe = local.probe.bind(local)
+    local.probe = async () => { probes++; if (slow) await new Promise((r) => setTimeout(r, 200)); return probe() }
+    const places = await createPlaceRegistry({ store: createMemoryStore(), config, local, drivers: {}, probeTtlMs: 10 })
+    expect(await places.default().probe()).toMatchObject({ ok: true })
+    slow = true
+    await new Promise((r) => setTimeout(r, 20))
+    const started = Date.now()
+    expect(await places.default().probe()).toMatchObject({ ok: true })
+    expect(Date.now() - started).toBeLessThan(100)
+    expect(probes).toBe(2)
+  })
 })
 
 describe('places with the fake driver', () => {

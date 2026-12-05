@@ -62,7 +62,7 @@ describe('docker envd endpoint reuse', () => {
     await driver.stop(handle)
     await driver.envdEndpoint(handle)
 
-    expect(inspects).toBe(2)
+    expect(inspects).toBe(3) // endpoint, the stop's frozen check, endpoint again
   })
 
   it('drops the cached endpoint when its container is destroyed', async () => {

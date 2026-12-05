@@ -1,0 +1,25 @@
+#!/bin/sh
+# Keeps the desktop's browser running: if it is closed it comes back a few seconds later. Only one browser at a
+# time: while one answers on 9222 (started here, from the taskbar or by the bot) this only waits.
+# After a start, once its DevTools answers: if the browser opened several windows and the extra ones are empty
+# (a blank or new-tab page), close them and keep one.
+tidy() {
+  i=0
+  until curl -sf -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -gt 40 ] && return; sleep 1; done
+  sleep 4
+  pages=$(curl -sf -m 3 http://127.0.0.1:9222/json/list | jq -r '.[] | select(.type == "page") | "\(.id) \(.url)"' 2>/dev/null)
+  [ "$(printf '%s\n' "$pages" | grep -c .)" -gt 1 ] || return
+  # Keep the first page; close the other blank ones.
+  printf '%s\n' "$pages" | tail -n +2 | while read -r id url; do
+    case "$url" in about:blank|chrome://newtab*|brave://newtab*|edge://newtab*|chrome://new-tab-page*) curl -sf -m 3 "http://127.0.0.1:9222/json/close/$id" >/dev/null 2>&1 ;; esac
+  done
+}
+while :; do
+  if ! curl -sf -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
+    chromium-agentry >/dev/null 2>&1 &
+    browser=$!
+    tidy &
+    wait "$browser"
+  fi
+  sleep 3
+done

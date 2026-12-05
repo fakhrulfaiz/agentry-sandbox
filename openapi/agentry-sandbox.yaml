@@ -72,6 +72,7 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 200 }
                 template_id: { type: string, description: "A stored template; `template` fields override it." }
                 place: { type: string, description: "Id of the place to run on (from /v1/backends); else the template's, else the default place." }
+                profile_key: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: "Names a browser-profile volume kept for this owner (Docker places mount it at /home/agent/.agentry-profiles; the same owner and key always get the same volume, which survives stop, reset, delete and a new sandbox). Other places ignore it. A create with a profile key never claims a warm pool sandbox." }
                 template: { $ref: "#/components/schemas/TemplateSpec" }
                 snapshot: { type: string, pattern: "^snap_[0-9a-f]{32}$", description: "One of the owner's ready snapshots to start from. A `workspace` snapshot is unpacked over the template's files (any place); a `disk` or `memory` snapshot makes the sandbox from the snapshot itself and runs only on the place that took it." }
       responses:
@@ -105,6 +106,31 @@ paths:
       summary: Delete a sandbox and its workspace
       responses:
         "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/network-log:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    get:
+      summary: What a sandbox on "only these sites" reached through the egress proxy
+      description: "Host, port, allowed or blocked and byte counts, newest first; no paths, bodies or headers. Kept 7 days and 5,000 entries per sandbox. `logged` is false for sandboxes that are not on `sites` (they reach the internet directly)."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 200 } }
+        - { name: since, in: query, description: "Only entries after this time: epoch seconds or an ISO time.", schema: { type: string } }
+        - { name: group, in: query, description: "`host`: one row per host { host, count, last_at, allowed } (allowed is the latest request's outcome).", schema: { enum: [host] } }
+      responses:
+        "200":
+          description: The log.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { enum: [list] }
+                  logged: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      description: "An entry { at, sandbox_id, host, port, allowed, bytes_in, bytes_out } or, with `group=host`, { host, count, last_at, allowed }. Times are ISO strings."
         "404": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/start:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
@@ -187,6 +213,27 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/desktop-browser:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    put:
+      summary: Choose a desktop's browser
+      description: >-
+        Stores the sandbox's own choice in its template env: `browser` as `AGENTRY_DESKTOP_BROWSER` (removed for
+        `chromium`) and `firefox` as `AGENTRY_DESKTOP_FIREFOX=1`. It applies at the next start, and only what the
+        admin allows (`GET/PUT /v1/admin/desktop` `{ allowed_browsers }`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                browser: { type: string, enum: [chromium, chrome, edge, brave] }
+                firefox: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/snapshots:
     get:
       summary: List snapshots
@@ -284,7 +331,7 @@ paths:
       - name: path
         in: path
         required: true
-        description: A path on the web app listening on that port inside the sandbox. Any method; GET and POST are listed. The app must listen on 0.0.0.0 (not only 127.0.0.1). Docker places only; others answer 501 `port_preview_unsupported`.
+        description: A path on the web app listening on that port inside the sandbox. Any method; GET and POST are listed. Docker places only (the image needs bash); others answer 501 `port_preview_unsupported`.
         schema: { type: string }
     get:
       summary: Proxy a request to a port inside the sandbox
@@ -543,7 +590,11 @@ components:
         packages: { type: array, items: { type: string }, description: Installed with apt-get or apk on first start. }
         setup_commands: { type: array, items: { type: string }, description: "Run as `agent` in /workspace on first start." }
         env: { type: object, additionalProperties: { type: string } }
-        network: { type: boolean, default: true, description: "false: no outbound connections." }
+        network:
+          description: "`open` (default): the internet directly. `sites`: only `allowed_sites`, through the service's egress proxy (Docker places; the sandbox gets HTTP(S)_PROXY and nothing else leaves it). `off`: no outbound connections. Both forms are accepted (true is `open`, false is `off`, or the words); answers give a boolean for `open` and `off` and `sites` for the third."
+          oneOf: [{ type: boolean }, { enum: [open, sites, off] }]
+        allowed_sites: { type: array, maxItems: 200, items: { type: string }, description: "For `sites`: `github.com`, `*.github.com` (subdomains, not the bare host), `api.example.com:8443` (default ports 80 and 443). Private ranges stay blocked whatever the list says. Changing a template's list applies to its running sandboxes within seconds." }
+        isolation: { enum: [standard, strong], description: "`strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
         files:
           type: array
           items:
@@ -572,6 +623,7 @@ components:
         state: { enum: [provisioning, running, stopped, failed, deleting] }
         template_id: { type: [string, "null"] }
         image: { type: string }
+        profile_key: { type: string, description: "Only when the sandbox was created with a profile key." }
         template: { $ref: "#/components/schemas/TemplateSpec" }
         error: { type: [string, "null"] }
         progress: { $ref: "#/components/schemas/Progress" }
@@ -659,6 +711,8 @@ components:
             envdBuiltIn: { type: boolean }
             runsAsRoot: { type: boolean }
             templateFields: { type: array, items: { type: string } }
+            network_modes: { type: array, items: { enum: [open, sites, off] }, description: "The network modes a template may use here (E2B: `open` and `off`)." }
+            isolation: { type: array, items: { enum: [standard, strong] }, description: "`strong` is listed only where gVisor (runsc) is installed." }
         snapshots:
           type: array
           items: { enum: [workspace, disk, memory] }

@@ -111,6 +111,8 @@ type Column = [string, (v: unknown) => unknown]
 
 /** Patchable sandbox fields → column and conversion. */
 const SANDBOX_COLUMNS: Record<keyof SandboxPatch, Column> = {
+  owner: ['owner', (v) => v],
+  templateId: ['template_id', (v) => v],
   name: ['name', (v) => v],
   template: ['template', (v) => JSON.stringify(v)],
   state: ['state', (v) => v],
@@ -231,6 +233,33 @@ export function createPostgresStore(pool: pg.Pool, opts: { ownsPool: boolean } =
       },
       async delete(id, owner) {
         return ((await pool.query('delete from templates where id = $1 and owner = $2', [id, owner])).rowCount ?? 0) > 0
+      },
+    },
+    networkLog: {
+      async append(entries) {
+        for (const e of entries) {
+          await pool.query(
+            'insert into network_log (key, sandbox_id, owner, at, host, port, allowed, bytes_in, bytes_out) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (key) do nothing',
+            [e.key, e.sandboxId, e.owner, ts(e.at), e.host, e.port, e.allowed, e.bytesIn, e.bytesOut],
+          )
+        }
+      },
+      async list(sandboxId, owner, { limit, since }) {
+        const rows = (await pool.query<{ at: Date; sandbox_id: string; host: string; port: number; allowed: boolean; bytes_in: string; bytes_out: string }>(
+          'select * from network_log where sandbox_id = $1 and owner = $2 and ($3::timestamptz is null or at > $3) order by at desc limit $4',
+          [sandboxId, owner, since === undefined ? null : ts(since), limit],
+        )).rows
+        return rows.map((r) => ({ at: r.at.getTime(), sandboxId: r.sandbox_id, host: r.host, port: r.port, allowed: r.allowed, bytesIn: Number(r.bytes_in), bytesOut: Number(r.bytes_out) }))
+      },
+      async prune(before, perSandbox) {
+        await pool.query('delete from network_log where at < $1', [ts(before)])
+        await pool.query(
+          'delete from network_log where key in (select key from (select key, row_number() over (partition by sandbox_id order by at desc) as n from network_log) t where n > $1)',
+          [perSandbox],
+        )
+      },
+      async deleteFor(sandboxId) {
+        await pool.query('delete from network_log where sandbox_id = $1', [sandboxId])
       },
     },
     snapshots: {

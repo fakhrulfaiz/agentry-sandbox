@@ -175,7 +175,7 @@ describe('ssh', () => {
     const target = `ssh://u@127.0.0.1:${String(server.port)}`
     const d = createDockerSshDriver(config, { target, privateKey: user.private, hostKey: fingerprint(blobOf(hostKeyA.public)) })
     cleanups.push(() => d.close?.())
-    await expect(d.probe()).resolves.toEqual({ ok: true, version: '29.7.2', gpus: [] })
+    await expect(d.probe()).resolves.toEqual({ ok: true, version: '29.7.2', gpus: [], runsc: false })
   })
 
   it('C1: the admin page\'s exact request body reaches the real docker-ssh driver and returns the host key', async () => {

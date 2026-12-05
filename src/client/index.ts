@@ -13,7 +13,12 @@ export interface WireTemplate {
   packages?: string[]
   setup_commands?: string[]
   env?: Record<string, string>
-  network?: boolean
+  /** `open` (default), `sites` (only `allowed_sites`, through the egress proxy) or `off`. A boolean is still accepted (true is `open`, false is `off`); answers give a boolean for open and off. */
+  network?: boolean | 'open' | 'sites' | 'off'
+  /** For `sites`: `host`, `*.host` (subdomains), optional `:port` (default 80 and 443); at most 200. */
+  allowed_sites?: string[]
+  /** `strong` runs under gVisor (runsc); not for templates with GPUs. */
+  isolation?: 'standard' | 'strong'
   files?: { path: string; content: string }[]
   resources?: { cpus?: number; memory_mb?: number }
   place?: string
@@ -41,6 +46,8 @@ export interface WireSandbox {
   template_id: string | null
   image: string
   workspace_path: string
+  /** Set when the sandbox was created with a profile key. */
+  profile_key?: string
   template: WireTemplate
   error: string | null
   /** Only while `state` is `provisioning`. */
@@ -50,12 +57,22 @@ export interface WireSandbox {
   last_used_at: number | null
 }
 
+export interface WireNetworkLog {
+  object: 'list'
+  /** False for sandboxes that are not on "only these sites" (they reach the internet directly and nothing is logged). */
+  logged: boolean
+  data: ({ at: string; sandbox_id: string; host: string; port: number; allowed: boolean; bytes_in: number; bytes_out: number } | { host: string; count: number; last_at: string; allowed: boolean })[]
+}
+
 export interface WireCapabilities {
   persistent: boolean
   reset: boolean
   keepFilesOnReset: boolean
   isolated: boolean
   network: boolean
+  /** The network modes a template may use here, and the isolation levels (`strong` is listed only where gVisor is installed). */
+  network_modes?: ('open' | 'sites' | 'off')[]
+  isolation?: ('standard' | 'strong')[]
   resources: boolean
   gpu: boolean
   envdBuiltIn: boolean
@@ -123,7 +140,7 @@ export interface SandboxApi {
   backends(): Promise<WireBackend[]>
   list(): Promise<WireSandbox[]>
   get(id: string): Promise<WireSandbox>
-  create(body: { name: string; template_id?: string; template?: WireTemplate; workspace_path?: string; place?: string; snapshot?: string }): Promise<WireSandbox>
+  create(body: { name: string; template_id?: string; template?: WireTemplate; workspace_path?: string; profile_key?: string; place?: string; snapshot?: string }): Promise<WireSandbox>
   start(id: string): Promise<WireSandbox>
   stop(id: string): Promise<WireSandbox>
   reset(id: string, opts: { keepWorkspace: boolean }): Promise<WireSandbox>
@@ -135,6 +152,10 @@ export interface SandboxApi {
   deleteSnapshot(snapId: string): Promise<void>
   /** Puts a snapshot back into a sandbox (workspace files in place; disk and memory rebuild it). */
   restore(id: string, snapId: string): Promise<WireSandbox>
+  /** What a "only these sites" sandbox reached, newest first (`group: 'host'` sums it up per host). */
+  networkLog(id: string, opts?: { limit?: number; since?: number; group?: 'host' }): Promise<WireNetworkLog>
+  /** Records the desktop's own choice: `browser` (`chromium`, `chrome`, `edge` or `brave`) and/or the extra `firefox` app; it applies at the next start, and only what the admin allows. */
+  desktopBrowser(id: string, choice: { browser?: 'chromium' | 'chrome' | 'edge' | 'brave'; firefox?: boolean }): Promise<WireSandbox>
   /** envd for one sandbox, through the relay; calls choose their user with `userHeaders(user)`. */
   envd(id: string): EnvdClient
 }
@@ -187,6 +208,8 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     getSnapshot: (snapId) => call('GET', `/v1/snapshots/${seg(snapId)}`),
     deleteSnapshot: (snapId) => call('DELETE', `/v1/snapshots/${seg(snapId)}`),
     restore: (id, snapId) => call('POST', `/v1/sandboxes/${seg(id)}/restore`, { snapshot: snapId }),
+    networkLog: (id, o = {}) => call('GET', `/v1/sandboxes/${seg(id)}/network-log${o.limit !== undefined || o.since !== undefined || o.group ? `?${new URLSearchParams({ ...(o.limit !== undefined ? { limit: String(o.limit) } : {}), ...(o.since !== undefined ? { since: String(o.since) } : {}), ...(o.group ? { group: o.group } : {}) }).toString()}` : ''}`),
+    desktopBrowser: (id, choice) => call('PUT', `/v1/sandboxes/${seg(id)}/desktop-browser`, choice),
     envd: (id) => createEnvdClient({ baseUrl: `${base}/v1/sandboxes/${seg(id)}/envd`, accessToken: '', headers: auth, userVia: 'header', fetch: doFetch }),
   }
 }

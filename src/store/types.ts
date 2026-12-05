@@ -1,5 +1,8 @@
 /** Records the service keeps, and the store contract both backends implement. */
 
+export type NetworkMode = 'open' | 'sites' | 'off'
+export type Isolation = 'standard' | 'strong'
+
 export type SandboxState = 'provisioning' | 'running' | 'stopped' | 'failed' | 'deleting'
 
 export interface TemplateSpec {
@@ -7,12 +10,21 @@ export interface TemplateSpec {
   packages?: string[]
   setupCommands?: string[]
   env?: Record<string, string>
-  /** false: no egress at all. Default true. */
-  network?: boolean
+  /**
+   * `open` (default): the public internet directly. `sites`: only through the egress proxy, to `allowedSites`.
+   * `off`: no egress at all. Older stored templates hold a boolean (true is `open`, false is `off`): read it with `networkModeOf`.
+   */
+  network?: NetworkMode | boolean
+  /** The hosts a `sites` sandbox may reach: `host`, `*.host`, optional `:port` (default 80 and 443). */
+  allowedSites?: string[]
+  /** `strong` runs the container under gVisor (`runsc`); `standard` under `runc`. Absent: the service's default runtime. */
+  isolation?: Isolation
   files?: { path: string; content: string }[]
   resources?: Partial<{ cpus: number; memoryMb: number }>
   /** Where the workspace is mounted inside the sandbox (set per sandbox at create; default /workspace). */
   workspacePath?: string
+  /** Names a browser-profile volume kept per owner (Docker places mount it at /home/agent/.agentry-profiles; other places ignore it). Set per sandbox at create. */
+  profileKey?: string
   /** Id of the place to run in (default place when absent). */
   place?: string
   /** GPUs to give the sandbox: a count, or every GPU of the place. */
@@ -33,6 +45,18 @@ export interface ProgressUpdate {
 export interface Progress extends ProgressUpdate {
   /** Epoch milliseconds. */
   updatedAt: number
+}
+
+/** One request the egress proxy saw for a `sites` sandbox. No paths, bodies or headers. */
+export interface NetworkLogEntry {
+  /** Epoch milliseconds. */
+  at: number
+  sandboxId: string
+  host: string
+  port: number
+  allowed: boolean
+  bytesIn: number
+  bytesOut: number
 }
 
 export interface SandboxRecord {
@@ -116,7 +140,7 @@ export interface SnapshotRecord {
 
 export type SnapshotPatch = Partial<Pick<SnapshotRecord, 'name' | 'state' | 'handle' | 'handleSecrets' | 'sizeBytes' | 'error' | 'expiresAt'>>
 
-export type SandboxPatch = Partial<Pick<SandboxRecord, 'name' | 'template' | 'state' | 'handle' | 'handleSecrets' | 'error' | 'progress' | 'startedAt' | 'lastUsedAt'>>
+export type SandboxPatch = Partial<Pick<SandboxRecord, 'owner' | 'name' | 'template' | 'templateId' | 'state' | 'handle' | 'handleSecrets' | 'error' | 'progress' | 'startedAt' | 'lastUsedAt'>>
 export type TemplatePatch = Partial<Pick<TemplateRecord, 'name' | 'spec' | 'updatedAt'>>
 
 export interface Store {
@@ -150,6 +174,17 @@ export interface Store {
     listAll(): Promise<SnapshotRecord[]>
     /** Snapshots whose `expiresAt` is at or before `at`, any owner. */
     listExpired(at: number): Promise<SnapshotRecord[]>
+  }
+  /** What `sites` sandboxes reached (7 days, 5,000 entries per sandbox). */
+  networkLog: {
+    /** Adds entries, each stored with its sandbox's owner. */
+    append(entries: (NetworkLogEntry & { owner: string; key: string })[]): Promise<void>
+    /** One sandbox's entries, newest first; `since` (epoch ms) keeps only newer ones. */
+    list(sandboxId: string, owner: string, opts: { limit: number; since?: number }): Promise<NetworkLogEntry[]>
+    /** Deletes entries older than `before` and all but the newest `perSandbox` of every sandbox. */
+    prune(before: number, perSandbox: number): Promise<void>
+    /** Deletes a sandbox's entries. */
+    deleteFor(sandboxId: string): Promise<void>
   }
   places: {
     list(): Promise<PlaceRecord[]>
