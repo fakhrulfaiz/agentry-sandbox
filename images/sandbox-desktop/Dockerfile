@@ -53,7 +53,7 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
     fi
 
 COPY screen-server.mjs /usr/local/lib/agentry/screen-server.mjs
-COPY desktop-mcp.mjs secret-typing.mjs /usr/local/lib/agentry/
+COPY desktop-mcp.mjs secret-typing.mjs recording.mjs /usr/local/lib/agentry/
 COPY tint2rc /usr/local/lib/agentry/tint2rc
 COPY chromium-agentry firefox-agentry chromium-keep vnc-keep /usr/local/bin/
 COPY agentry-browser.desktop agentry-firefox.desktop /usr/local/share/applications/

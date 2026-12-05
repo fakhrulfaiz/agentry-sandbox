@@ -3,6 +3,7 @@
 // never on a command line, and never into a result, an error or a log. Only the name and the length are reported.
 import { readdir, readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { recordStep } from './recording.mjs'
 
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 
@@ -81,5 +82,6 @@ export async function typeSecret(args, deps) {
   if (value === undefined || value === '') return { ok: false, text: `Could not read ${name}${field === 'username' ? ' username' : ''}.` }
   const label = login ? `${name} ${field}` : name
   try { await deps.type(value) } catch (e) { return { ok: false, text: `Typing ${label} failed: ${e instanceof Error ? e.message : 'error'}` } }
+  recordStep({ kind: 'secret', text: 'Typed a saved secret' })
   return { ok: true, text: `Typed ${label} (${String(value.length)} characters).${note}` }
 }

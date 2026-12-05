@@ -8,9 +8,12 @@
 //                      | { type: 'move', x, y } | { type: 'down' | 'up', x, y, button? }
 //                      | { type: 'type', text } | { type: 'key', key }   (xdotool, no shell; 204 when done;
 //                      409 { error: 'not_in_control' } unless the person holds control)
+//   POST /record/start?id=<id>   start a screen recording (409 if one runs) -> { id }   (127.0.0.1 only: the API runs curl here)
+//   POST /record/stop             stop it -> { id, duration_seconds, size_bytes } (404 if none); pauses while a person has control
 // Reached only through Agentry Sandbox's authenticated port relay (the API checks the sandbox is the caller's).
 import { createServer } from 'node:http'
 import { execFile, spawn } from 'node:child_process'
+import { ID, createRecorder, isLoopback } from './recording.mjs'
 
 const WIDTH = 1280
 const HEIGHT = 800
@@ -76,6 +79,22 @@ function addViewer(res, fps) {
   })
 }
 
+const recorder = createRecorder({ isControlled: () => controlState().holder !== null, display: env.DISPLAY, size: `${WIDTH}x${HEIGHT}` })
+const jsonOut = (res, code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body))
+async function record(req, res, path) {
+  if (!isLoopback(req.socket.remoteAddress)) { res.writeHead(404).end(); return }
+  if (req.method !== 'POST') { res.writeHead(405).end(); return }
+  if (path === '/record/start') {
+    const id = new URL(req.url, 'http://x').searchParams.get('id') ?? ''
+    if (!ID.test(id)) { jsonOut(res, 400, { error: 'bad_id' }); return }
+    if (!recorder.start(id)) { jsonOut(res, 409, { error: 'recording_running' }); return }
+    jsonOut(res, 200, { id })
+    return
+  }
+  const done = await recorder.stop()
+  if (done) jsonOut(res, 200, done); else jsonOut(res, 404, { error: 'not_recording' })
+}
+
 const coord = (v, max) => (Number.isInteger(v) && v >= 0 && v < max ? v : null)
 
 async function input(a) {
@@ -126,6 +145,7 @@ function readBody(req, res, next) {
 
 const server = createServer((req, res) => {
   const path = (req.url ?? '/').split('?')[0]
+  if (path === '/record/start' || path === '/record/stop') { record(req, res, path).catch(() => { if (!res.headersSent) res.writeHead(500).end() }); return }
   if (path === '/control') {
     const json = () => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(controlState()))
     if (req.method === 'GET') { json(); return }

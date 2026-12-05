@@ -3,6 +3,7 @@
 // Every action returns a fresh screenshot. Actions refuse while the person holds control (GET /control on 6081).
 import { createInterface } from 'node:readline'
 import { execFile, spawn } from 'node:child_process'
+import { recordStep, openedText } from './recording.mjs'
 import { typeSecret, xdotoolTypeStdin } from './secret-typing.mjs'
 
 const WIDTH = 1280
@@ -40,7 +41,7 @@ const num = (d) => ({ type: 'integer', description: d })
 const tools = [
   { name: 'screenshot', description: 'Take a screenshot of the whole screen (1280x800). Coordinates for the other tools are pixels in this image.', inputSchema: { type: 'object', properties: {} } },
   { name: 'click', description: 'Click at a screen position.', inputSchema: { type: 'object', properties: { x: num('x pixel'), y: num('y pixel'), button: { type: 'integer', enum: [1, 2, 3], description: '1 left (default), 2 middle, 3 right' }, double: { type: 'boolean' } }, required: ['x', 'y'] },
-    run: async (a) => { const b = a.button ?? 1; if (!xy(a) || ![1, 2, 3].includes(b)) return false; await xdo(['mousemove', ...pt(a), 'click', ...(a.double === true ? ['--repeat', '2'] : []), String(b)]); return true } },
+    run: async (a) => { const b = a.button ?? 1; if (!xy(a) || ![1, 2, 3].includes(b)) return false; await xdo(['mousemove', ...pt(a), 'click', ...(a.double === true ? ['--repeat', '2'] : []), String(b)]); recordStep({ kind: 'click', text: `Clicked at (${a.x}, ${a.y})`, x: a.x, y: a.y }); return true } },
   { name: 'move', description: 'Move the mouse pointer (hover).', inputSchema: { type: 'object', properties: { x: num('x pixel'), y: num('y pixel') }, required: ['x', 'y'] },
     run: async (a) => { if (!xy(a)) return false; await xdo(['mousemove', ...pt(a)]); return true } },
   { name: 'drag', description: 'Press at one position, drag, and release at another.', inputSchema: { type: 'object', properties: { from_x: num('start x'), from_y: num('start y'), to_x: num('end x'), to_y: num('end y') }, required: ['from_x', 'from_y', 'to_x', 'to_y'] },
@@ -53,18 +54,19 @@ const tools = [
       await xdo(['mouseup', '1']); return true
     } },
   { name: 'scroll', description: 'Scroll at a position. dy > 0 scrolls down, dy < 0 up (1-20 notches).', inputSchema: { type: 'object', properties: { x: num('x pixel'), y: num('y pixel'), dy: num('notches, negative is up') }, required: ['x', 'y', 'dy'] },
-    run: async (a) => { if (!xy(a) || !int(a.dy, -20, 20) || a.dy === 0) return false; await xdo(['mousemove', ...pt(a), 'click', '--repeat', String(Math.abs(a.dy)), a.dy > 0 ? '5' : '4']); return true } },
+    run: async (a) => { if (!xy(a) || !int(a.dy, -20, 20) || a.dy === 0) return false; await xdo(['mousemove', ...pt(a), 'click', '--repeat', String(Math.abs(a.dy)), a.dy > 0 ? '5' : '4']); recordStep({ kind: 'scroll', text: a.dy > 0 ? 'Scrolled down' : 'Scrolled up', x: a.x, y: a.y }); return true } },
   { name: 'type', description: 'Type text into the focused window. Never use this for a password; use type_secret.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
-    run: async (a) => { if (typeof a.text !== 'string' || a.text.length === 0 || a.text.length > 1000) return false; await xdo(['type', '--delay', '5', '--', a.text]); return true } },
+    run: async (a) => { if (typeof a.text !== 'string' || a.text.length === 0 || a.text.length > 1000) return false; await xdo(['type', '--delay', '5', '--', a.text]); recordStep({ kind: 'type', text: `Typed ${a.text.length} characters` }); return true } },
   { name: 'type_secret', description: 'Type the value of a Vault secret granted to you (for example a password) into the focused field, without ever seeing it. Click the field first, then call this. For a Vault login: click the username field and call with field "username", then click the password field and call again (password is the default); it refuses when the page is not the login\'s site. Use request_sign_in when no secret fits or a code or captcha is needed. If a site needs a login and none is listed, ask with secret_request kind login. You get only the name and length back.', inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The secret name, such as SITE_PASSWORD or HN_LOGIN.' }, field: { type: 'string', enum: ['password', 'username'], description: 'Default password. username is only for a login.' } }, required: ['name'] },
     secret: true },
   { name: 'key', description: 'Press a key or chord, with xdotool names, such as Return, Tab, ctrl+l, ctrl+shift+Tab.', inputSchema: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
-    run: async (a) => { if (typeof a.key !== 'string' || !KEY.test(a.key)) return false; await xdo(['key', '--', a.key]); return true } },
+    run: async (a) => { if (typeof a.key !== 'string' || !KEY.test(a.key)) return false; await xdo(['key', '--', a.key]); recordStep({ kind: 'key', text: `Pressed ${a.key}` }); return true } },
   { name: 'open_app', description: 'Open an app on the desktop: browser, terminal, files, editor or firefox (only on a desktop that has it).', inputSchema: { type: 'object', properties: { app: { type: 'string', enum: Object.keys(APPS) } }, required: ['app'] },
     run: async (a) => {
       if (typeof a.app !== 'string' || !Object.hasOwn(APPS, a.app)) return false
       const [cmd, ...args] = APPS[a.app]
       spawn('setsid', [cmd, ...args], { env, detached: true, stdio: 'ignore' }).unref()
+      recordStep({ kind: 'open', text: `Opened ${a.app}` })
       await sleep(1500); return true
     } },
 ]

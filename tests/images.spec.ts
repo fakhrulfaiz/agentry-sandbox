@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import { dockerAvailable, fileSizeInImage, runOnce } from './support/docker.ts'
@@ -94,6 +95,37 @@ describe('desktop image', () => {
     expect(read('images/sandbox-desktop/desktop-mcp.mjs')).toContain('open_app')
     expect(read('images/sandbox-desktop/on-start.sh')).toContain('chromium-keep')
     expect(read('src/places/bootstrap.ts')).toContain('/etc/agentry/on-start')
+  })
+})
+
+describe('desktop recording', () => {
+  it('writes steps without typed text, only while a recording is active, and answers record calls only to loopback', async () => {
+    const { mkdtempSync, writeFileSync, readFileSync: rf, existsSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    // @ts-expect-error plain .mjs shipped in the desktop image
+    const rec = await import('../images/sandbox-desktop/recording.mjs') as { recordStep(s: object, o: object): void; isLoopback(a: string): boolean; openedText(u: string): string | undefined; ID: RegExp }
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'))
+    const active = join(dir, 'active.json')
+    const o = { active, dir, now: () => 13_000 }
+    rec.recordStep({ kind: 'click', text: 'x' }, o)
+    expect(existsSync(join(dir, 'a1.steps.jsonl'))).toBe(false)
+    writeFileSync(active, JSON.stringify({ id: 'a1', startedAt: 10_000, pausedMs: 1000 }))
+    rec.recordStep({ kind: 'type', text: 'Typed 6 characters' }, o)
+    rec.recordStep({ kind: 'click', text: 'Clicked at (3, 4)', x: 3, y: 4 }, o)
+    const lines = rf(join(dir, 'a1.steps.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    expect(lines).toEqual([{ t: 2, kind: 'type', text: 'Typed 6 characters' }, { t: 2, kind: 'click', text: 'Clicked at (3, 4)', x: 3, y: 4 }])
+    expect(rec.isLoopback('127.0.0.1')).toBe(true)
+    expect(rec.isLoopback('::ffff:127.0.0.1')).toBe(true)
+    expect(rec.isLoopback('172.18.0.1')).toBe(false)
+    expect(rec.openedText('https://github.com/login?next=/secret#x')).toBe('Opened github.com/login')
+    expect(rec.ID.test('../x')).toBe(false)
+    const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+    const mcp = read('images/sandbox-desktop/desktop-mcp.mjs')
+    expect(mcp).not.toMatch(/recordStep\([^)]*a\.text\s*[,}]/) // only its length
+    expect(mcp).toContain('`Typed ${a.text.length} characters`')
+    expect(read('images/sandbox-desktop/secret-typing.mjs')).toContain("text: 'Typed a saved secret'")
+    expect(read('images/sandbox-desktop/screen-server.mjs')).toContain('isLoopback(req.socket.remoteAddress)')
+    expect(read('images/sandbox-desktop/Dockerfile')).toContain('recording.mjs')
   })
 })
 
