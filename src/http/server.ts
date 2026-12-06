@@ -421,6 +421,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const cfg = { ...objectField(b.config, 'config') }
       if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
       if ((b.kind === 'docker-ssh' || b.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
+      if (b.kind === 'docker-sbx') {
+        const mode = cfg.mode ?? 'local'
+        if (mode !== 'local') throw invalid("mode must be 'local'")
+        cfg.mode = 'local'
+      }
       const secrets = secretsField(b.secrets)
       const driver = buildDriver(b.kind, cfg, secrets)
       let gpus: GpuInfo[] | null = null
@@ -475,6 +480,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         // A save that leaves the key out keeps the pinned one; a remote place never ends up unpinned.
         if (cfg.host_key === undefined && rec.config.host_key !== undefined) cfg.host_key = rec.config.host_key
         if ((rec.kind === 'docker-ssh' || rec.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
+        if (rec.kind === 'docker-sbx') {
+          const mode = cfg.mode ?? 'local'
+          if (mode !== 'local') throw invalid("mode must be 'local'")
+          cfg.mode = 'local'
+        }
         const secrets = b.secrets !== undefined ? secretsField(b.secrets) : undefined
         // The E2B key is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
         if (rec.kind === 'e2b' && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')

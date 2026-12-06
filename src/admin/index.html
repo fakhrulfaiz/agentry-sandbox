@@ -262,6 +262,7 @@ td.actions button { padding: 3px 10px; font-size: 12px; margin-left: 4px; }
       <select id="place-kind">
         <option value="docker-ssh">Docker over SSH</option>
         <option value="ssh-machine">Machine over SSH</option>
+        <option value="docker-sbx">Docker Sandbox (microVM)</option>
         <option value="e2b">E2B (hosted)</option>
       </select>
       <div class="banner bad" id="place-kind-warning" role="note" hidden>Agents work directly on this machine as the SSH user, with its sudo. No isolation between sandboxes. Requires passwordless sudo and iptables.</div>
@@ -276,6 +277,11 @@ td.actions button { padding: 3px 10px; font-size: 12px; margin-left: 4px; }
         <label for="place-timeout">Pause after idle seconds (E2B timeout)</label>
         <input id="place-timeout" type="number" min="60" max="86400" step="1" placeholder="3600">
         <div class="help">When this runs out E2B pauses the sandbox (nothing is lost) and it resumes on the next request.</div>
+      </div>
+      <div id="place-sbx-fields" hidden>
+        <label for="place-docker-username">Docker username (needed with a PAT)</label>
+        <input id="place-docker-username" type="text" placeholder="username" spellcheck="false">
+        <div class="help">Local Docker Sandbox (microVM). Leave the token empty if this host is already logged in with <span class="mono">docker sandbox login</span>.</div>
       </div>
       <label for="place-key" id="place-key-label">Private key</label>
       <textarea id="place-key" rows="5" spellcheck="false" placeholder="Paste the private key"></textarea>
@@ -519,7 +525,7 @@ async function removeSnapshot(x) {
 }
 
 // ---------- places ----------
-const KIND_WORDS = { docker: 'Docker (this machine)', 'docker-ssh': 'Docker over SSH', 'ssh-machine': 'Machine over SSH', e2b: 'E2B (hosted)' }
+const KIND_WORDS = { docker: 'Docker (this machine)', 'docker-ssh': 'Docker over SSH', 'ssh-machine': 'Machine over SSH', 'docker-sbx': 'Docker Sandbox (microVM)', e2b: 'E2B (hosted)' }
 const HOST_KEY_CHANGED = 'Host key changed — test and confirm the new key'
 let placeList = []
 let editing = null // place being edited, or null when adding
@@ -561,13 +567,17 @@ function placeKind() { return $('place-kind').value }
 function showKindWarning() {
   $('place-kind-warning').hidden = placeKind() !== 'ssh-machine'
   const e2b = placeKind() === 'e2b'
-  $('place-url').hidden = e2b
-  $('place-url').required = !e2b
-  $('place-url-label').hidden = e2b
+  const sbx = placeKind() === 'docker-sbx'
+  $('place-url').hidden = e2b || sbx
+  $('place-url').required = !(e2b || sbx)
+  $('place-url-label').hidden = e2b || sbx
   $('place-e2b-fields').hidden = !e2b
-  $('place-key-label').textContent = e2b ? 'E2B API key' : 'Private key'
-  $('place-key').placeholder = e2b ? 'e2b_...' : 'Paste the private key'
-  $('place-key').rows = e2b ? 1 : 5
+  $('place-sbx-fields').hidden = !sbx
+  $('place-key-label').textContent = e2b ? 'E2B API key' : sbx ? 'Docker personal access token (optional)' : 'Private key'
+  $('place-key').placeholder = e2b ? 'e2b_...' : sbx ? 'dckr_pat_... (leave empty if the host is already logged in)' : 'Paste the private key'
+  $('place-key').rows = (e2b || sbx) ? 1 : 5
+  $('place-key').required = !(editing || sbx)
+  $('place-hostkey-confirm').closest('label').hidden = sbx
 }
 function placeFormError(message) { const b = $('place-form-error'); b.textContent = message ?? ''; b.hidden = !message }
 function e2bConfig() {
@@ -576,14 +586,13 @@ function e2bConfig() {
 }
 function connectionTouched() {
   if (!editing) return true
-  if (placeKind() === 'e2b') {
-    return $('place-key').value.trim() !== ''
-  }
+  if (placeKind() === 'e2b') return $('place-key').value.trim() !== ''
+  if (placeKind() === 'docker-sbx') return $('place-key').value.trim() !== '' || $('place-docker-username').value.trim() !== (editing.config.docker_username ?? '')
   return $('place-url').value.trim() !== editing.config.url || $('place-key').value.trim() !== ''
 }
 function updatePlaceSave() {
   // Saving needs a test of exactly these connection details and (for SSH) the host key confirmed, unless an edit leaves the connection alone.
-  const confirmed = placeKind() === 'e2b' ? !!tested : tested && $('place-hostkey-confirm').checked
+  const confirmed = (placeKind() === 'e2b' || placeKind() === 'docker-sbx') ? !!tested : tested && $('place-hostkey-confirm').checked
   $('place-save').disabled = connectionTouched() ? !confirmed : false
 }
 function resetPlaceTest() {
@@ -604,9 +613,10 @@ function openPlaceForm(p) {
   $('place-url').value = p?.config.url ?? ''
   $('place-template').value = p?.config.template ?? ''
   $('place-timeout').value = p?.config.timeout_s ?? ''
+  $('place-docker-username').value = p?.config.docker_username ?? ''
   $('place-key').value = ''
-  $('place-key').required = !p
-  $('place-key-help').textContent = p ? 'Leave empty to keep the stored key. Changing the connection needs a new test.' : 'The key is stored encrypted and is never shown again.'
+  $('place-key').required = !(p || placeKind() === 'docker-sbx')
+  $('place-key-help').textContent = p ? 'Leave empty to keep the stored key. Changing the connection needs a new test.' : (placeKind() === 'docker-sbx' ? 'Optional. Stored encrypted and never shown again.' : 'The key is stored encrypted and is never shown again.')
   $('place-max').value = p?.max_running ?? ''
   placeFormError('')
   resetPlaceTest()
@@ -616,16 +626,22 @@ function closePlaceForm() { $('place-form').hidden = true; editing = null; $('pl
 async function testPlace() {
   placeFormError('')
   const e2b = placeKind() === 'e2b'
+  const sbx = placeKind() === 'docker-sbx'
   const url = $('place-url').value.trim()
-  if (!e2b && !url) return placeFormError('Enter the address, like ssh://user@host.')
+  if (!e2b && !sbx && !url) return placeFormError('Enter the address, like ssh://user@host.')
   const key = $('place-key').value
-  if (!key.trim()) return placeFormError(e2b ? 'Paste the E2B API key.' : editing ? 'Paste the private key again to test the connection.' : 'Paste the private key.')
+  if (!sbx && !key.trim()) return placeFormError(e2b ? 'Paste the E2B API key.' : editing ? 'Paste the private key again to test the connection.' : 'Paste the private key.')
   $('place-test-status').textContent = 'Testing…'
   $('place-test').disabled = true
   try {
-    const r = await call('POST', '/v1/admin/places/test', e2b ? { kind: 'e2b', config: e2bConfig(), secrets: { api_key: key } } : { kind: placeKind(), config: { url }, secrets: { private_key: key } })
+    const body = e2b
+      ? { kind: 'e2b', config: e2bConfig(), secrets: { api_key: key } }
+      : sbx
+        ? { kind: 'docker-sbx', config: { mode: 'local', ...($('place-docker-username').value.trim() ? { docker_username: $('place-docker-username').value.trim() } : {}) }, ...(key.trim() ? { secrets: { docker_pat: key } } : {}) }
+        : { kind: placeKind(), config: { url }, secrets: { private_key: key } }
+    const r = await call('POST', '/v1/admin/places/test', body)
     if (!r.ok) { resetPlaceTest(); $('place-test-status').textContent = ''; return placeFormError(`Could not connect: ${r.reason ?? 'unknown error'}`) }
-    if (e2b) { tested = { host_key: null }; $('place-test-status').textContent = 'E2B accepted the key.'; updatePlaceSave(); return }
+    if (e2b || sbx) { tested = { host_key: null }; $('place-test-status').textContent = sbx ? 'Docker sandbox is ready.' : 'E2B accepted the key.'; updatePlaceSave(); return }
     if (!r.host_key) { resetPlaceTest(); return placeFormError('Connected, but the machine did not present a host key.') }
     tested = { host_key: r.host_key }
     $('place-hostkey').textContent = r.host_key
@@ -647,6 +663,10 @@ async function savePlace(ev) {
     if (connectionTouched() && !tested) return placeFormError('Test the connection first.')
     body.config = e2bConfig()
     if (key.trim() !== '') body.secrets = { api_key: key }
+  } else if (placeKind() === 'docker-sbx') {
+    if (connectionTouched() && !tested) return placeFormError('Test the connection first.')
+    body.config = { mode: 'local', ...($('place-docker-username').value.trim() ? { docker_username: $('place-docker-username').value.trim() } : {}) }
+    if (key.trim() !== '') body.secrets = { docker_pat: key }
   } else if (connectionTouched()) {
     if (!tested || !$('place-hostkey-confirm').checked) return placeFormError('Test the connection and confirm the host key first.')
     body.config = { url }
