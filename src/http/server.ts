@@ -544,6 +544,22 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       }
       if (action === 'start' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.start(owner, id), config.defaultImage), owner } }
       if (action === 'stop' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.stop(owner, id), config.defaultImage), owner } }
+      if (action === 'network-log' && method === 'GET') {
+        const number = (key: string): number | undefined => {
+          const v = query.get(key)
+          if (v === null || v === '') return undefined
+          if (!/^\d+$/.test(v)) throw invalid(`${key} must be a whole number`)
+          return Number(v)
+        }
+        const group = query.get('group')
+        if (group !== null && group !== 'host') throw invalid("group must be 'host'")
+        const limit = Math.min(Math.max(number('limit') ?? 200, 1), 5000)
+        const sinceRaw = query.get('since')
+        const since = sinceRaw === null || sinceRaw === '' ? undefined : /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : Date.parse(sinceRaw) / 1000
+        if (since !== undefined && Number.isNaN(since)) throw invalid('since must be epoch seconds or an ISO time')
+        const log = await service.networkLog(owner, id, { limit, ...(since !== undefined ? { since: since * 1000 } : {}), ...(group ? { group: 'host' as const } : {}) })
+        return { status: 200, body: { object: 'list', logged: log.logged, data: log.data } }
+      }
     }
     if (a === 'snapshots') {
       if (!id && method === 'GET') return { status: 200, body: list((await service.listEverySnapshot()).map((x) => ({ ...snapshotToWire(x), owner: x.owner }))) }

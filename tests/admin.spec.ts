@@ -116,6 +116,18 @@ describe('admin surface', () => {
     expect(() => validateLimits({ owners: { bob: { maxTotal: 3 } } })).toThrow(/not a per-owner limit/)
     expect(validateLimits({ maxCpus: 1.5, owners: { bob: { maxRunningPerOwner: 0 } } })).toEqual({ maxCpus: 1.5, owners: { bob: { maxRunningPerOwner: 0 } } })
   })
+
+  it('reads a sandbox network egress log (grouped by host) for admins', async () => {
+    svc = await startTestService(ADMIN)
+    const made = await (await asOwner(svc, 'alice', '/v1/sandboxes', { method: 'POST', body: JSON.stringify({ name: 'net' }) })).json() as { id: string }
+    const res = await admin(svc, `/v1/admin/sandboxes/${made.id}/network-log?group=host&limit=50`)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { object: string; logged: boolean; data: unknown[] }
+    expect(body.object).toBe('list')
+    expect(typeof body.logged).toBe('boolean')
+    expect(Array.isArray(body.data)).toBe(true)
+    expect((await admin(svc, '/v1/admin/sandboxes/sbx_nope/network-log')).status).toBe(404)
+  })
 })
 
 const KEY = 'SHA256:' + 'A'.repeat(43)

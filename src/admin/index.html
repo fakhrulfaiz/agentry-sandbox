@@ -198,6 +198,21 @@ td.actions button { padding: 3px 10px; font-size: 12px; margin-left: 4px; }
         <tbody id="rows"></tbody>
       </table>
     </div>
+    <div id="netlog" hidden style="margin-top:16px">
+      <div class="toolbar" style="margin-bottom:8px">
+        <strong id="netlog-title">Network log</strong>
+        <span class="grow"></span>
+        <button id="netlog-refresh" type="button">Refresh</button>
+        <button id="netlog-close" type="button">Close</button>
+      </div>
+      <p class="muted" id="netlog-note" style="margin:0 0 8px"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Site</th><th>Requests</th><th>Last</th><th>Result</th></tr></thead>
+          <tbody id="netlog-rows"></tbody>
+        </table>
+      </div>
+    </div>
   </section>
 
   <section data-view="snapshots" aria-labelledby="snapshots-h">
@@ -426,6 +441,7 @@ function renderSandboxes() {
     el('td', { class: 'actions' },
       s.state === 'stopped' ? el('button', { onclick: () => act(s, 'start') }, 'Start') : null,
       s.state === 'running' ? el('button', { onclick: () => act(s, 'stop') }, 'Stop') : null,
+      el('button', { onclick: () => showNetLog(s) }, 'Network log'),
       el('button', { class: 'danger', onclick: () => remove(s) }, 'Delete')),
   )))
 }
@@ -442,6 +458,41 @@ async function remove(s) {
     if (confirm(`"${s.name}" could not be removed from its place: ${e.message}\n\nForget it anyway? The record is deleted and users lose it, but its container or files may stay on that machine.`)) {
       try { await call('DELETE', `${url}?force=true`); showError(''); await refresh() } catch (e2) { showError(e2.message) }
     }
+  }
+}
+
+let netLogSandbox = null
+async function showNetLog(s) {
+  netLogSandbox = s
+  $('netlog').hidden = false
+  $('netlog-title').textContent = `Network log · ${s.name} (${s.owner})`
+  await loadNetLog()
+}
+async function loadNetLog() {
+  const s = netLogSandbox
+  if (!s) return
+  $('netlog-note').textContent = 'Loading…'
+  $('netlog-rows').replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'empty' }, 'Loading…')))
+  try {
+    const body = await call('GET', `/v1/admin/sandboxes/${encodeURIComponent(s.id)}/network-log?group=host&limit=500`)
+    const data = Array.isArray(body.data) ? body.data : []
+    const blocked = data.filter((h) => !h.allowed).length
+    $('netlog-note').textContent = body.logged === false
+      ? 'Egress is not logged for this sandbox (internet is off or open without the allowlist).'
+      : `${data.length} ${data.length === 1 ? 'site' : 'sites'}, ${blocked} blocked. Read-only.`
+    if (data.length === 0) {
+      $('netlog-rows').replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'empty' }, body.logged === false ? 'No log for this network mode.' : 'Nothing reached yet.')))
+      return
+    }
+    const rows = [...data].sort((a, b) => Number(a.allowed) - Number(b.allowed) || (Number(b.last_at) || 0) - (Number(a.last_at) || 0))
+    $('netlog-rows').replaceChildren(...rows.map((h) => el('tr', {},
+      el('td', { class: 'mono' }, String(h.host ?? '')),
+      el('td', {}, String(h.count ?? 0)),
+      el('td', {}, h.last_at ? ago(typeof h.last_at === 'number' ? h.last_at : Date.parse(h.last_at) / 1000) : ''),
+      el('td', {}, el('span', { class: 'pill' }, el('span', { class: `dot ${h.allowed ? 'running' : 'failed'}` }), h.allowed ? 'Allowed' : 'Blocked')))))
+  } catch (e) {
+    $('netlog-note').textContent = `Could not load the network log: ${e.message}`
+    $('netlog-rows').replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'empty' }, 'Could not load the network log.')))
   }
 }
 
@@ -738,6 +789,8 @@ $('signin-form').addEventListener('submit', (ev) => { ev.preventDefault(); store
 $('signout').addEventListener('click', () => signOut())
 $('filter').addEventListener('input', renderSandboxes)
 $('state-filter').addEventListener('change', renderSandboxes)
+$('netlog-refresh').addEventListener('click', () => void loadNetLog())
+$('netlog-close').addEventListener('click', () => { netLogSandbox = null; $('netlog').hidden = true })
 $('add-place').addEventListener('click', () => openPlaceForm(null))
 $('place-cancel').addEventListener('click', closePlaceForm)
 $('place-test').addEventListener('click', () => void testPlace())
