@@ -132,6 +132,29 @@ paths:
                       type: object
                       description: "An entry { at, sandbox_id, host, port, allowed, bytes_in, bytes_out } or, with `group=host`, { host, count, last_at, allowed }. Times are ISO strings."
         "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/network:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    put:
+      summary: Change a sandbox's network policy
+      description: >-
+        Sets this sandbox's own network mode (`open`, `sites` or `off`) and/or its allowed sites. A running sandbox
+        takes the new policy immediately; a stopped one at its next start. `sites` needs a place that offers it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                network: { type: string, enum: [open, sites, off] }
+                allowed_sites:
+                  type: array
+                  maxItems: 200
+                  items: { type: string, description: "`host`, `*.host`, optional `:port`." }
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/start:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
     post:

@@ -203,4 +203,18 @@ describe('strong isolation and the network log through the service', () => {
     await service.templateChanged('dave', 'tpl_y', { network: 'sites', allowedSites: ['y.com'] })
     expect((await service.get('dave', fromTpl.id)).template.allowedSites).toEqual(['y.com'])
   })
+
+  it('changes a sandbox network mode, normalizes its sites, reapplies it and refuses an unsupported mode', async () => {
+    const { driver, service } = await setup()
+    const s = await service.create('alice', { name: 'a', template: { network: 'sites', allowedSites: ['github.com'] } })
+    driver.calls.length = 0
+    const off = await service.setNetwork('alice', s.id, { network: 'off' })
+    expect(off.template).toMatchObject({ network: 'off', allowedSites: ['github.com'] })
+    expect(driver.calls).toContain(`maintain ${s.id}`)
+    const listed = await service.setNetwork('alice', s.id, { allowedSites: ['GitHub.com', 'api.example.com:8443'] })
+    expect(listed.template).toMatchObject({ network: 'off', allowedSites: ['github.com', 'api.example.com:8443'] })
+    driver.capabilities.networkModes = ['open', 'off']
+    await expect(service.setNetwork('alice', s.id, { network: 'sites' })).rejects.toThrow(/does not offer the network mode 'sites'/)
+    await expect(service.setNetwork('bob', s.id, { network: 'open' })).rejects.toThrow(/not found/)
+  })
 })

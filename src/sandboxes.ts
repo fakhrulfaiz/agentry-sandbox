@@ -23,11 +23,12 @@ import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.t
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
 import { networkModeOf, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
+import { normalizeSites } from '../images/egress/policy.ts'
 import { bootstrap } from './places/bootstrap.ts'
 import { assignGpus } from './places/gpus.ts'
 import { HostKeyChangedError, TransientPlaceError, type Driver, type Handle, type SnapshotRef } from './places/driver.ts'
 import type { Place, PlaceRegistry } from './places/registry.ts'
-import type { GpuInfo, ProgressUpdate, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateSpec } from './store/types.ts'
+import type { GpuInfo, NetworkMode, ProgressUpdate, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateSpec } from './store/types.ts'
 
 export class NotFoundError extends Error {
   constructor(what: string) {
@@ -200,6 +201,8 @@ export interface SandboxService {
   snapshotOwnerOf(snapId: string): Promise<string | undefined>
   /** What a sandbox reached through the egress proxy, newest first; `group: 'host'` sums it up per host. `logged` is false unless the sandbox is on "only these sites". Times are ISO strings. */
   networkLog(owner: string, id: string, opts: { limit: number; since?: number; group?: 'host' }): Promise<{ logged: boolean; data: Record<string, unknown>[] }>
+  /** Changes a sandbox's network mode / allowed sites and reapplies it to a running sandbox. */
+  setNetwork(owner: string, id: string, input: { network?: NetworkMode; allowedSites?: string[] }): Promise<SandboxRecord>
   /** A template's list of allowed sites changed: sandboxes made from it that are on "only these sites" take the new list now. */
   templateChanged(owner: string, templateId: string, spec: TemplateSpec): Promise<void>
   /** Reads what the places' egress proxies logged into the store and prunes old entries; returns how many were new. */
@@ -1034,6 +1037,23 @@ export function createSandboxService(deps: {
         else hosts.set(e.host, { host: e.host, count: 1, last_at: new Date(e.at).toISOString(), allowed: e.allowed })
       }
       return { logged, data: [...hosts.values()].slice(0, limit) }
+    },
+
+    async setNetwork(owner, id, input) {
+      return locked(id, async () => {
+        const r = await load(owner, id)
+        const place = places.get(r.backend)
+        if (!place) throw new LimitError('the place for this sandbox is no longer configured')
+        const network = input.network ?? networkModeOf(r.template)
+        if (!place.driver.capabilities.networkModes.includes(network)) {
+          throw new LimitError(`place '${place.name}' does not offer the network mode '${network}'${network === 'sites' ? ' (only these sites needs a supported place)' : ''}`)
+        }
+        const allowedSites = input.allowedSites !== undefined ? normalizeSites(input.allowedSites) : (r.template.allowedSites ?? [])
+        const next: TemplateSpec = { ...r.template, network, allowedSites }
+        const out = await save(r, { template: next })
+        if (r.state === 'running' && place.driver.maintain) await call(place, () => place.driver.maintain!(r.id, dh(r), next))
+        return out
+      })
     },
 
     async templateChanged(owner, templateId, spec) {

@@ -256,6 +256,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/sandboxes/{id}' },
   { method: 'DELETE', openapi: '/v1/sandboxes/{id}' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}/network-log' },
+  { method: 'PUT', openapi: '/v1/sandboxes/{id}/network' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/start' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/stop' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/reset' },
@@ -696,6 +697,17 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (b.firefox !== undefined && typeof b.firefox !== 'boolean') throw invalid('firefox must be true or false')
         if (b.browser === undefined && b.firefox === undefined) throw invalid('send browser or firefox')
         return { status: 200, body: sandboxToWire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) }), config.defaultImage) }
+      } else if (method === 'PUT' && action === 'network' && rest.length === 0) {
+        const b = await ctx.body()
+        const net = b.network
+        if (net !== undefined && net !== 'open' && net !== 'sites' && net !== 'off') throw invalid("network must be 'open', 'sites' or 'off'")
+        let allowedSites: string[] | undefined
+        if (b.allowed_sites !== undefined) {
+          if (!isStringArray(b.allowed_sites)) throw invalid('allowed_sites must be a list of strings')
+          try { allowedSites = normalizeSites(b.allowed_sites) } catch (e) { throw invalid(`allowed_sites ${e instanceof Error ? e.message : 'is not valid'}`) }
+        }
+        if (net === undefined && allowedSites === undefined) throw invalid('send network or allowed_sites')
+        return { status: 200, body: sandboxToWire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) }), config.defaultImage) }
       } else if (action === 'envd') {
         await relay(service, ctx.owner, id, rest.join('/'), ctx.req, ctx.res)
         return 'handled'
