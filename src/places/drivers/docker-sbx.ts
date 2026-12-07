@@ -1,11 +1,11 @@
 /**
- * Docker Sandboxes (`docker sandbox` / `sbx`) as a place: each sandbox is a
+ * Docker Sandboxes (`sbx`) as a place: each sandbox is a
  * Docker sbx microVM (its own Docker daemon, hypervisor isolation). We keep
  * agentry's envd control plane by installing/starting envd inside the microVM
  * (the ssh-machine pattern), so exec/files/PTY/DSH/bootstrap stay unchanged.
  *
  * Local-first. Auth: host pre-login, or a Docker PAT stored as a sealed place
- * secret and used with `docker sandbox login --username <id> --password-stdin`.
+ * secret and used with `sbx login --username <id> --password-stdin`.
  * Never log the PAT.
  */
 import { spawn } from 'node:child_process'
@@ -85,19 +85,19 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
     snapshots: [], // workspace snapshot is provided generically by the service via envd
   }
 
-  async function dockerSandbox(args: string[], opts?: { stdin?: string; timeoutMs?: number }): Promise<RunResult> {
-    // Prefer `docker sandbox` subcommand; callers treat non-zero as failure.
-    return run('docker', ['sandbox', ...args], opts)
+  async function sbx(args: string[], opts?: { stdin?: string; timeoutMs?: number }): Promise<RunResult> {
+    // Use the `sbx` CLI directly; callers treat non-zero as failure.
+    return run('sbx', args, opts)
   }
 
   async function ensureLogin(): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (!place.dockerPat) return { ok: true }
     const username = place.dockerUsername
     if (!username) return { ok: false, reason: 'docker_username is required when docker_pat is set' }
-    const r = await dockerSandbox(['login', '--username', username, '--password-stdin'], { stdin: `${place.dockerPat}\n`, timeoutMs: 30_000 })
+    const r = await sbx(['login', '--username', username, '--password-stdin'], { stdin: `${place.dockerPat}\n`, timeoutMs: 30_000 })
     if (r.code === 0) return { ok: true }
     const out = text(r)
-    return { ok: false, reason: `Docker sandbox login failed: ${out || `exit ${r.code}`}` }
+    return { ok: false, reason: `sbx login failed: ${out || `exit ${r.code}`}` }
   }
 
   const driver: Driver = {
@@ -105,23 +105,23 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
     capabilities,
     async probe(): Promise<Availability & { gpus?: GpuInfo[] }> {
       // 1) CLI present?
-      const ver = await dockerSandbox(['version'], { timeoutMs: 10_000 })
+      const ver = await sbx(['version'], { timeoutMs: 10_000 })
       if (ver.code !== 0) {
         const out = text(ver)
         if (/unknown command|is not a docker command|not found|No such file/i.test(out)) {
-          return { ok: false, reason: 'docker sandbox (sbx) is not installed on this host' }
+          return { ok: false, reason: 'sbx is not installed on this host' }
         }
-        return { ok: false, reason: `docker sandbox is not available: ${out || `exit ${ver.code}`}` }
+        return { ok: false, reason: `sbx is not available: ${out || `exit ${ver.code}`}` }
       }
       // 2) login if PAT configured
       const login = await ensureLogin()
       if (!login.ok) return { ok: false, reason: login.reason }
       // 3) authenticated / reachable?
-      const ls = await dockerSandbox(['ls'], { timeoutMs: 15_000 })
+      const ls = await sbx(['ls'], { timeoutMs: 15_000 })
       if (ls.code !== 0) {
         const out = text(ls)
-        if (looksUnauthed(out)) return { ok: false, reason: 'docker sandbox is not logged in (set a Docker PAT secret or run `docker sandbox login` on the host)' }
-        return { ok: false, reason: `docker sandbox is not ready: ${out || `exit ${ls.code}`}` }
+        if (looksUnauthed(out)) return { ok: false, reason: 'sbx is not logged in (set a Docker PAT secret or run `sbx login` on the host)' }
+        return { ok: false, reason: `sbx is not ready: ${out || `exit ${ls.code}`}` }
       }
       return { ok: true, version: parseVersion(text(ver)) ?? 'unknown' }
     },
@@ -134,8 +134,8 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
       // mountless by default (no workspace mount). template/image if provided.
       const tmpl = place.template ?? spec.image
       if (tmpl) args.push(tmpl)
-      const r = await dockerSandbox(args, { timeoutMs: 120_000 })
-      if (r.code !== 0) throw new Error(`docker sandbox create failed: ${text(r) || `exit ${r.code}`}`)
+      const r = await sbx(args, { timeoutMs: 120_000 })
+      if (r.code !== 0) throw new Error(`sbx create failed: ${text(r) || `exit ${r.code}`}`)
       // TODO(B1): install/start envd inside the microVM and record its endpoint.
       // For now we record the sandbox identity; envdEndpoint will fail clearly until wired.
       return { sandbox: name, id, owner, workspace: spec.workspacePath ?? '/workspace' }
@@ -143,30 +143,30 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
     async start(_id: string, handle: Handle, _spec: TemplateSpec, _ctx: StartContext): Promise<Handle> {
       const name = handle.sandbox
       if (!name) throw new Error('missing sbx handle')
-      const r = await dockerSandbox(['start', name], { timeoutMs: 60_000 })
-      if (r.code !== 0) throw new Error(`docker sandbox start failed: ${text(r) || `exit ${r.code}`}`)
+      const r = await sbx(['start', name], { timeoutMs: 60_000 })
+      if (r.code !== 0) throw new Error(`sbx start failed: ${text(r) || `exit ${r.code}`}`)
       return handle
     },
     async stop(handle: Handle): Promise<void> {
       const name = handle.sandbox
       if (!name) return
-      const r = await dockerSandbox(['stop', name], { timeoutMs: 60_000 })
-      if (r.code !== 0) throw new Error(`docker sandbox stop failed: ${text(r) || `exit ${r.code}`}`)
+      const r = await sbx(['stop', name], { timeoutMs: 60_000 })
+      if (r.code !== 0) throw new Error(`sbx stop failed: ${text(r) || `exit ${r.code}`}`)
     },
     async destroy(_id: string, handle: Handle): Promise<void> {
       const name = handle.sandbox
       if (!name) return
-      const r = await dockerSandbox(['rm', '-f', name], { timeoutMs: 60_000 })
+      const r = await sbx(['rm', '-f', name], { timeoutMs: 60_000 })
       if (r.code !== 0) {
         const out = text(r)
         if (/not found|no such|does not exist/i.test(out)) return
-        throw new Error(`docker sandbox rm failed: ${out || `exit ${r.code}`}`)
+        throw new Error(`sbx rm failed: ${out || `exit ${r.code}`}`)
       }
     },
     async status(handle: Handle): Promise<'running' | 'stopped' | 'missing'> {
       const name = handle.sandbox
       if (!name) return 'missing'
-      const r = await dockerSandbox(['ls', '--format', '{{.Name}}\t{{.Status}}'], { timeoutMs: 15_000 })
+      const r = await sbx(['ls', '--format', '{{.Name}}\t{{.Status}}'], { timeoutMs: 15_000 })
       if (r.code !== 0) return 'missing'
       const line = r.stdout.split('\n').map((l) => l.trim()).find((l) => l.startsWith(`${name}\t`) || l === name)
       if (!line) return 'missing'
@@ -176,7 +176,7 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
       return 'running'
     },
     async envdEndpoint(handle: Handle): Promise<{ baseUrl: string; token?: string; headers?: Record<string, string>; release?: () => void }> {
-      // TODO(B1): bridge to envd inside the sbx microVM (local tunnel over `docker sandbox exec`).
+      // TODO(B1): bridge to envd inside the sbx microVM (local tunnel over `sbx exec`).
       const name = handle.sandbox ?? 'unknown'
       throw new Error(`docker-sbx envd endpoint is not wired yet for ${name} (sbx microVM created; envd tunnel pending)`)
     },
@@ -184,7 +184,7 @@ export function createDockerSbxDriver(_config: SandboxConfig, place: DockerSbxCo
       throw new Error('docker-sbx port preview is not implemented yet')
     },
     async listManaged(): Promise<{ id: string; owner: string; handle: Handle }[]> {
-      const r = await dockerSandbox(['ls', '--format', '{{.Name}}'], { timeoutMs: 15_000 })
+      const r = await sbx(['ls', '--format', '{{.Name}}'], { timeoutMs: 15_000 })
       if (r.code !== 0) return []
       return r.stdout.split('\n').map((l) => l.trim()).filter((n) => NAME.test(n)).map((name) => ({
         id: name.replace(/^agentry-sbx-/, ''),
