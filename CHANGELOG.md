@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-11
+
 - 2026-12-08: Fix changing the network mode of a running sandbox. The firewall changed but processes did not: moving to "only these sites" gave them no proxy address (everything blocked, nothing logged), and moving back left them pointing at an unreachable proxy. envd now gets the new variables; programs already running keep the old ones until the sandbox is restarted.
 - 2026-12-08: Change a sandbox's network policy. `PUT /v1/sandboxes/{id}/network` `{ network?, allowed_sites? }` updates that sandbox's own record (validating the mode against the place's `network_modes` and normalizing the site list) and reapplies it through the driver's `maintain` when it is running; a stopped sandbox takes it at its next start. OpenAPI and docs updated; tests.
 - 2026-12-06: Docker Sandboxes (`docker-sbx`) place kind (B1 foundation, local). New driver registers as `docker-sbx` (microVM host, envd-inside approach): probe checks `docker sandbox` CLI/login (clear errors for missing CLI / not logged in) and can do non-interactive login with a Docker PAT secret (`docker_pat` + `docker_username`) via `--password-stdin`. Lifecycle maps to `docker sandbox create/start/stop/rm/ls`. Admin/API accept the kind (mode `local`). Limitations (follow-up): envd install/start inside the microVM and the envd endpoint tunnel are not wired yet; network `sites` parity and cloud mode remain open. Tests.
