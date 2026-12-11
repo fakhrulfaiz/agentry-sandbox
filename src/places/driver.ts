@@ -120,8 +120,8 @@ export interface Driver {
   listManaged(): Promise<{ id: string; owner: string; handle: Handle }[]>
   /** What the egress proxy logged since `sinceMs` (epoch ms), for places that have one. Entries may repeat across calls; each has a unique `id`. */
   collectNetworkLog?(sinceMs: number): Promise<ProxyLogLine[]>
-  /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). */
-  maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<void>
+  /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). May return the handle as it now should be (Docker: with or without its proxy). */
+  maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<Handle | void>
   /** Frees what an owner held once their last sandbox is gone (Docker: their network). */
   releaseOwner?(owner: string): Promise<void>
   /** Takes a native snapshot of a sandbox (only for levels listed in `capabilities.snapshots`); returns where it is kept. */

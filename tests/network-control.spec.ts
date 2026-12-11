@@ -217,4 +217,25 @@ describe('strong isolation and the network log through the service', () => {
     await expect(service.setNetwork('alice', s.id, { network: 'sites' })).rejects.toThrow(/does not offer the network mode 'sites'/)
     await expect(service.setNetwork('bob', s.id, { network: 'open' })).rejects.toThrow(/not found/)
   })
+
+  it('tells a running sandbox about the proxy when its mode changes, and blanks it again on open', async () => {
+    const store = createMemoryStore()
+    const driver = createFakeDriver()
+    driver.maintain = async (_id, handle, spec) => {
+      const { proxy: _old, ...rest } = handle
+      return spec.network === 'sites' ? { ...rest, proxy: 'http://10.0.0.2:3128' } : rest
+    }
+    driver.envdEnv = (handle): Record<string, string> => (handle.proxy ? { HTTP_PROXY: handle.proxy } : {})
+    const places = await createPlaceRegistry({ store, config, local: driver, drivers: {} })
+    const inits: (Record<string, string> | undefined)[] = []
+    const envdClient = () => ({ init: async (body: { envVars?: Record<string, string> }) => { inits.push(body.envVars) } }) as never
+    const service = createSandboxService({ store, places, config, provision: async (_d, _i, h) => h, envdClient })
+    const s = await service.create('alice', { name: 'a', template: { network: 'open' } })
+    await service.setNetwork('alice', s.id, { network: 'sites', allowedSites: ['github.com'] })
+    expect(inits.at(-1)).toMatchObject({ HTTP_PROXY: 'http://10.0.0.2:3128' })
+    expect((await service.get('alice', s.id)).handle.proxy).toBe('http://10.0.0.2:3128')
+    await service.setNetwork('alice', s.id, { network: 'open' })
+    expect(inits.at(-1)).toMatchObject({ HTTP_PROXY: '' })
+    expect((await service.get('alice', s.id)).handle.proxy).toBeUndefined()
+  })
 })

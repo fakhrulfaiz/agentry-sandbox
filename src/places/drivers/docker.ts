@@ -602,7 +602,10 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     },
 
     async maintain(id, handle, spec) {
-      if (handle.containerId) await network.applyFor(handle.containerId, netOpts(id, spec))
+      if (!handle.containerId) return
+      const applied = await network.applyFor(handle.containerId, netOpts(id, spec))
+      const { proxy: _old, ...rest } = handle
+      return applied && applied.proxy ? { ...rest, proxy: applied.proxy } : rest
     },
 
     async releaseOwner(owner) {

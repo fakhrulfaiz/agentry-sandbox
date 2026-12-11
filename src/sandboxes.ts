@@ -476,6 +476,32 @@ export function createSandboxService(deps: {
     return save(r, { handle: rest })
   }
 
+  /**
+   * Puts a changed network policy onto a running sandbox (callers hold its lock): the rules, and, when the proxy
+   * came or went, the variables envd gives new processes. Programs already running keep their old ones.
+   */
+  async function applyNetwork(record: SandboxRecord, spec: TemplateSpec): Promise<SandboxRecord> {
+    const r = await thaw(record)
+    const place = placeOf(r)
+    if (!place.driver.maintain) return r
+    const next = await call(place, () => place.driver.maintain!(r.id, dh(r), spec))
+    if (!next || next.proxy === r.handle.proxy) return r
+    // envd merges variables, so ones that no longer apply are blanked (an empty HTTP_PROXY means none).
+    const stale = Object.keys(place.driver.envdEnv?.(dh(r)) ?? {}).map((key) => [key, ''])
+    const envVars = { ...Object.fromEntries(stale), ...place.driver.envdEnv?.(next), ...spec.env }
+    const ep = await call(place, () => place.driver.envdEndpoint(next))
+    try {
+      const accessToken = ep.token ?? envdToken(config.secret, r.id)
+      const envd = makeEnvd({ baseUrl: ep.baseUrl, accessToken, ...(ep.headers ? { headers: ep.headers } : {}) })
+      await call(place, () => envd.init({ accessToken, defaultUser: place.driver.agentUser ?? 'agent', defaultWorkdir: spec.workspacePath ?? '/workspace', envVars }))
+    } finally {
+      ep.release?.()
+    }
+    // Saved last: if envd could not be told, the next change tries again.
+    const { proxy: _old, ...rest } = r.handle
+    return save(r, { handle: next.proxy ? { ...rest, proxy: next.proxy } : rest })
+  }
+
   async function doStart(owner: string, id: string): Promise<SandboxRecord> {
     const r = await load(owner, id)
     if (r.state === 'deleting') throw new NotFoundError('sandbox')
@@ -1051,8 +1077,7 @@ export function createSandboxService(deps: {
         const allowedSites = input.allowedSites !== undefined ? normalizeSites(input.allowedSites) : (r.template.allowedSites ?? [])
         const next: TemplateSpec = { ...r.template, network, allowedSites }
         const out = await save(r, { template: next })
-        if (r.state === 'running' && place.driver.maintain) await call(place, () => place.driver.maintain!(r.id, dh(r), next))
-        return out
+        return r.state === 'running' ? applyNetwork(out, next) : out
       })
     },
 
