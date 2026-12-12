@@ -1,0 +1,7 @@
+#!/bin/sh
+# WebSocket for the desktop's VNC: websockify on 6080 to Xvnc's Unix socket (there is no TCP VNC port).
+# Restarted if it exits. Reached only through Agentry Sandbox's authenticated port relay.
+while :; do
+  websockify 6080 --unix-target=/tmp/agentry-vnc.sock >/dev/null 2>&1
+  sleep 2
+done

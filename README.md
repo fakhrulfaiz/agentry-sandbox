@@ -8,7 +8,7 @@ Hardened Docker sandboxes on demand for Agentry agents. Each sandbox is one cont
 
 1. Node 24 + pnpm 11 (`export PATH=$HOME/.nvm/versions/node/v24.19.0/bin:$PATH`), Docker running.
 2. `pnpm install`
-3. `pnpm images:build` — builds `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` (envd from the pinned upstream commit), `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1` (DeepSeek Harness's remote helper and Node, injected into every sandbox at `/opt/agentry/dsh`), `ghcr.io/fakhrulfaiz/agentry-sandbox:1` (default image) and `ghcr.io/fakhrulfaiz/agentry-netguard:1` (firewall helper). The same images are published (linux/amd64 and linux/arm64) to GHCR by `.github/workflows/images.yml` on every push to `main`; remote Docker places pull them from there, so a remote host needs no local build.
+3. `pnpm images:build` — builds `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` (envd from the pinned upstream commit), `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1` (DeepSeek Harness's remote helper and Node, injected into every sandbox at `/opt/agentry/dsh`), `ghcr.io/fakhrulfaiz/agentry-sandbox:1` (default image), `ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1` (Chromium and Playwright MCP), `ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1` (the standard image plus Chromium, Playwright MCP and a virtual screen: Xvnc `:99` at 1280x800, openbox, a taskbar, a persistent Chromium or, when chosen and allowed, Chrome, Edge or Brave installed on the desktop at first start (Firefox as an extra app), `GET /screen.png`, `/screen.json`, `/stream.mjpg`, `/control` and `/input` on port 6081, and VNC over WebSocket on 6080) and `ghcr.io/fakhrulfaiz/agentry-netguard:1` (firewall helper) and `ghcr.io/fakhrulfaiz/agentry-egress:1` (the egress proxy for "only these sites"). The same images are published (linux/amd64 and linux/arm64) to GHCR by `.github/workflows/images.yml` on every push to `main`; remote Docker places pull them from there, so a remote host needs no local build.
 4. A Postgres database: `createdb agentry_sandbox` (migrations run at startup).
 5. Environment:
 
@@ -22,6 +22,8 @@ Hardened Docker sandboxes on demand for Agentry agents. Each sandbox is one cont
    | `AGENTRY_SANDBOX_RUNTIME` | `runc` | `runsc` for gVisor |
    | `AGENTRY_SANDBOX_EGRESS` | `on` | the network guard |
    | `AGENTRY_SANDBOX_IDLE_MINUTES` | `30` | idle sandboxes are stopped (not deleted) |
+   | `AGENTRY_SANDBOX_PAUSE_MINUTES` | `5` | a running sandbox idle this long is frozen in place (`docker pause`, memory kept; Docker places); any use thaws it; `0` turns it off |
+   | `AGENTRY_SANDBOX_WARM_POOL` | empty | `image=count`, comma separated: ready-made sandboxes kept for the default place so a matching create claims one instead of building (empty: off) |
    | `AGENTRY_SANDBOX_CPUS` / `_MEMORY_MB` / `_PIDS` | `2` / `4096` / `4096` | per-sandbox limits |
    | `AGENTRY_SANDBOX_DEFAULT_IMAGE` / `_ENVD_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-sandbox:1` / `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` | |
    | `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1` | DSH remote helper injected into each sandbox; `none` disables (the Agentry API's tools then cannot run there) |
@@ -55,6 +57,19 @@ Hardened Docker sandboxes on demand for Agentry agents. Each sandbox is one cont
 
 `ghcr.io/fakhrulfaiz/agentry-sandbox-service` is the service (distinct from `agentry-sandbox`, the default sandbox base image). `docker/compose.yaml` runs it with its own Postgres on a Linux host: `cp docker/agentry-sandbox.env.example .env`, set `POSTGRES_PASSWORD`, `AGENTRY_SANDBOX_KEY` and `AGENTRY_SANDBOX_SECRET`, then `docker compose -f docker/compose.yaml up -d`. The container mounts the host's Docker socket (the service drives Docker; the sandboxes never get it) and uses the host network; `docker/README.md` explains both. Releases: a merge to `main` with a new `package.json` version publishes the image and a `v<version>` GitHub Release (notes from the `## <version>` section of `CHANGELOG.md`). The Agentry API and Web composes start it with `COMPOSE_PROFILES=sandbox`.
 
+## Desktops with a chosen browser (standalone)
+
+The service works on its own; nothing here needs the Agentry API. A desktop is a sandbox from the desktop image whose template `env` may carry its browser choice: `AGENTRY_DESKTOP_BROWSER` (`chromium` default, `chrome`, `edge`, `brave`) and `AGENTRY_DESKTOP_FIREFOX=1` (Firefox as an extra app). An admin first allows the vendor browsers: `PUT /v1/admin/desktop` with `{ "allowed_browsers": ["chrome","edge","brave","firefox"] }` (admin key; default none, Chromium is always allowed; a choice that is not allowed starts Chromium).
+
+```sh
+curl -X POST $URL/v1/sandboxes -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"name":"desk","template":{"image":"ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1","env":{"DISPLAY":":99","AGENTRY_DESKTOP_BROWSER":"brave"}}}'
+# change it later (applies at the next start):
+curl -X PUT $URL/v1/sandboxes/$ID/desktop-browser -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"browser":"edge","firefox":true}'
+```
+
+Reach it through the port proxy: the screen picture at `$URL/v1/sandboxes/$ID/ports/6081/screen.png` (also `/stream.mjpg`), VNC over WebSocket at `ws://.../v1/sandboxes/$ID/ports/6080/` (point noVNC at it, with the same Bearer key). Each vendor browser is installed on the desktop at its first start (about a minute; log `/tmp/agentry-desktop.log`).
+
 ## Snapshots
 
 A snapshot is a saved copy of a sandbox that outlives it and can be restored into the sandbox or used to start a new one. Routes: `POST /v1/sandboxes/{id}/snapshots` (202, poll `GET /v1/snapshots/{id}` until `ready` or `failed`), `GET /v1/snapshots[?sandbox=]`, `DELETE /v1/snapshots/{id}`, `POST /v1/sandboxes/{id}/restore {snapshot}`, and `snapshot` on `POST /v1/sandboxes`. Every id is owner-scoped. `GET /v1/backends` lists each place's `snapshots` levels.
@@ -63,6 +78,7 @@ A snapshot is a saved copy of a sandbox that outlives it and can be restored int
 |---|---|---|
 | `AGENTRY_SANDBOX_SNAPSHOT_DIR` | unset | folder on the service host for workspace snapshots; unset: workspace snapshots answer 400 `snapshots_off` (unless the place makes its own) |
 | `AGENTRY_SANDBOX_SNAPSHOT_MAX_MB` | `2048` | a workspace snapshot larger than this fails |
+| `AGENTRY_SANDBOX_SNAPSHOT_IMPORT_MAX_MB` | `2048` | the largest snapshot archive `POST /v1/snapshots/import` takes (413 beyond; also 413 when it unpacks to over four times this) |
 | `AGENTRY_SANDBOX_SNAPSHOT_DAYS` | `30` | the sweep deletes older snapshots; `0` keeps them until deleted |
 | `AGENTRY_SANDBOX_MAX_SNAPSHOTS_PER_OWNER` | `10` | saving or ready snapshots per owner (429 beyond) |
 
@@ -82,7 +98,8 @@ MCP clients get `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` 
 
 - **Container wall:** default seccomp, `CapDrop: ALL` plus a short list (no `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN`), not privileged, no bind mounts, no Docker socket, pids/cpu/memory limits; gVisor with one setting.
 - **Inside:** the agent is `agent` (uid 1000) with passwordless sudo — full freedom within its container.
-- **Network:** each owner gets a bridge with inter-container traffic off; firewall rules (tagged `agentry-…`, re-checked on every start) let sandboxes reach the internet but not the Docker host, the LAN, private ranges or metadata addresses. A template with `network: false` gets no outbound connections.
+- **Network:** each owner gets a bridge with inter-container traffic off; firewall rules (tagged `agentry-…`, re-checked on every start) let sandboxes reach the internet but not the Docker host, the LAN, private ranges or metadata addresses. A template's `network` is `open` (the above), `off` (no outbound connections) or `sites`: the sandbox may open new connections only to the **egress proxy** (`ghcr.io/fakhrulfaiz/agentry-egress:1`, one `agentry-egress` container per Docker host, joined to each owner network that has such a sandbox at `.254`). The proxy handles `CONNECT` (HTTPS, not decrypted) and plain HTTP, allows only the hosts in the template's `allowed_sites` (`github.com`, `*.github.com`, `api.example.com:8443`; at most 200; ports 80 and 443 by default), resolves names itself and refuses any address in a blocked range, so a listed name cannot be pointed at the LAN. The sandbox gets `HTTP_PROXY`/`HTTPS_PROXY` (both cases) and `NO_PROXY=localhost,127.0.0.1` in every process, and the desktop browsers are started with the proxy; a program that ignores the variables simply cannot connect. The service talks to the proxy only through the Docker API (a list is a small file put into the container; the log is read from its output), so remote Docker places work the same and nothing is published. `GET /v1/sandboxes/{id}/network-log` returns what it reached (host, port, allowed, byte counts; no paths or bodies; 7 days, 5,000 per sandbox; open sandboxes are not logged). Change a sandbox's own policy at any time with `PUT /v1/sandboxes/{id}/network` `{ "network": "open"|"sites"|"off", "allowed_sites": ["github.com"] }`: a running sandbox takes it immediately, a stopped one at its next start. DNS lookups made by programs that ignore the proxy still go to Docker's resolver. E2B places offer only `open` and `off`.
+- **Isolation:** a template's `isolation` is `standard` (runc) or `strong` (gVisor, `runsc`; not with GPUs). A place's probe reports whether `runsc` is installed, `GET /v1/backends` lists `strong` under `capabilities.isolation` only then, and a strong create elsewhere fails at once. `AGENTRY_SANDBOX_RUNTIME` stays the default for templates that do not say. Installing gVisor is the admin's job, on each Docker host: install `runsc` from gVisor's release page, run `sudo runsc install` (adds the runtime to `/etc/docker/daemon.json`) and `sudo systemctl restart docker`; confirm with `docker info --format '{{json .Runtimes}}'`. E2B places do not offer it.
 - **envd:** its port is published on `127.0.0.1` only (or reached on the container IP); every call needs the per-sandbox token `HMAC-SHA256(secret, sandboxId)`, which only this service knows and never stores.
 - **API:** bearer keys (stored as SHA-256 hashes), `X-Agentry-Owner` on every call, owner-scoped records; another owner's id is a 404.
 

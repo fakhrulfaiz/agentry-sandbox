@@ -18,14 +18,15 @@ vi.mock('../src/envd/client.ts', () => ({
 }))
 vi.mock('../src/envd/run.ts', async (orig) => ({
   ...(await orig<typeof import('../src/envd/run.ts')>()),
-  runInEnvd: async (_c: unknown, user: string, script: string) => {
+  runInEnvd: async (_c: unknown, user: string, script: string, o?: { env?: Record<string, string> }) => {
     events.push(`${user}: ${script}`)
+    if (script.includes('/etc/agentry/on-start') && o?.env?.AGENTRY_DESKTOP_BROWSER) events.push(`/etc/agentry/on-start env AGENTRY_DESKTOP_BROWSER=${o.env.AGENTRY_DESKTOP_BROWSER}`)
     if (script.startsWith('test -f')) return { code: markerPresent ? 0 : 1, stdout: '', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   },
 }))
 
-const { bootstrap } = await import('../src/places/bootstrap.ts')
+const { bootstrap, desktopEnvFor } = await import('../src/places/bootstrap.ts')
 
 const KEY = 'k'.repeat(64)
 const opts = (progress: (p: ProgressUpdate) => void) => ({ secret: 's'.repeat(32), startTimeoutMs: 1000, dshRef: 'rt', dshRuntime: async () => Buffer.from('x'), progress })
@@ -98,7 +99,21 @@ describe('bootstrap with the template cache', () => {
   it('a later start (already provisioned) does none of it', async () => {
     const stages: ProgressUpdate[] = []
     await bootstrap(driver(), 'sbx_1', { provisioned: 'true', dsh: 'rt' }, spec, opts((p) => stages.push(p)))
-    expect(events).toEqual([])
+    // Only the image's start hook runs on a later start: no provisioning.
+    expect(events.filter((e) => !e.includes('/etc/agentry/on-start'))).toEqual([])
+    expect(ran('agent: if [ -x /etc/agentry/on-start ]')).toBe(true)
+    expect(ran('/etc/agentry/on-start env AGENTRY_DESKTOP_BROWSER=chromium')).toBe(true)
+    events.length = 0
+    // A vendor browser only when the sandbox chose it and the admin allows it; Firefox only when asked and allowed.
+    const env = (e: Record<string, string>, allowed: string[]) => desktopEnvFor({ ...spec, env: e }, allowed)
+    expect(env({ AGENTRY_DESKTOP_BROWSER: 'chrome' }, ['chrome'])).toEqual({ AGENTRY_DESKTOP_BROWSER: 'chrome', AGENTRY_DESKTOP_FIREFOX: '0' })
+    expect(env({ AGENTRY_DESKTOP_BROWSER: 'edge' }, ['chrome', 'brave'])).toMatchObject({ AGENTRY_DESKTOP_BROWSER: 'chromium' })
+    expect(env({ AGENTRY_DESKTOP_BROWSER: 'brave', AGENTRY_DESKTOP_FIREFOX: '1' }, ['brave', 'firefox'])).toEqual({ AGENTRY_DESKTOP_BROWSER: 'brave', AGENTRY_DESKTOP_FIREFOX: '1' })
+    expect(env({ AGENTRY_DESKTOP_FIREFOX: '1' }, ['chrome'])).toEqual({ AGENTRY_DESKTOP_BROWSER: 'chromium', AGENTRY_DESKTOP_FIREFOX: '0' })
+    expect(env({ AGENTRY_DESKTOP_BROWSER: 'firefox' }, ['firefox'])).toMatchObject({ AGENTRY_DESKTOP_BROWSER: 'chromium' })
+    events.length = 0
+    await bootstrap(driver(), 'sbx_1', { provisioned: 'true', dsh: 'rt' }, { ...spec, env: { AGENTRY_DESKTOP_BROWSER: 'edge' } }, { ...opts(() => {}), allowedBrowsers: () => ['edge'] })
+    expect(ran('/etc/agentry/on-start env AGENTRY_DESKTOP_BROWSER=edge')).toBe(true)
     expect(stages.map((s) => s.stage)).toEqual(['finishing'])
   })
 })

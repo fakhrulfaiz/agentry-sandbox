@@ -1,0 +1,89 @@
+#!/bin/sh
+# The desktop's browser: one persistent profile, DevTools on 127.0.0.1:9222. envd processes do not get image ENV.
+# AGENTRY_DESKTOP_BROWSER (set by Agentry Sandbox through on-start, remembered in a file for launches that do not
+# inherit it) is chromium (the bundled Chrome for Testing, default), or chrome, edge or brave: the vendor's own build,
+# installed on this desktop on first use and never part of the image. Only the admin's allowed browsers reach here;
+# any install failure (or an architecture the vendor does not build for) falls back to Chromium.
+# All four are Chromium-based, so the bot's browser tools attach over CDP 9222 the same way.
+# Log: /tmp/agentry-desktop.log.
+export DISPLAY=:99
+log() { echo "$(date -u +%FT%TZ) $*" >>/tmp/agentry-desktop.log; }
+# Profiles: on the per-owner profile volume when it is mounted and writable (sign-ins survive resets and new
+# desktops), else in the home directory. A browser's directory is <base>/<name>, e.g. .../chrome.
+if [ -d /home/agent/.agentry-profiles ] && [ -w /home/agent/.agentry-profiles ]; then pbase=/home/agent/.agentry-profiles; else pbase=/home/agent/.config; fi
+pdir() { if [ "$pbase" = /home/agent/.config ]; then echo "$pbase/agentry-$1"; else echo "$pbase/$1"; fi; }
+want="${AGENTRY_DESKTOP_BROWSER:-$(cat /home/agent/.config/agentry-desktop-browser 2>/dev/null)}"
+# "Only these sites": the egress proxy (from the environment, else the file on-start wrote), localhost stays direct.
+proxy="${HTTPS_PROXY:-${HTTP_PROXY:-$(cat /home/agent/.config/agentry-desktop-proxy 2>/dev/null)}}"
+proxyflags=""
+[ -n "$proxy" ] && proxyflags="--proxy-server=$proxy --proxy-bypass-list=localhost;127.0.0.1"
+flags="--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 --no-first-run --no-default-browser-check --start-maximized --no-sandbox --disable-dev-shm-usage --disable-session-crashed-bubble --hide-crash-restore-bubble $proxyflags"
+
+# Installs the browser named by $want once (amd64 for chrome and edge; amd64 and arm64 for brave). Chrome is already
+# in the amd64 image, so its first launch downloads nothing; the others install here on first use.
+install_browser() {
+  case "$want" in
+    chrome)
+      bin=google-chrome-stable; profile=agentry-chrome; archs="amd64"
+      do_install() {
+        deb=$(mktemp /tmp/chrome-XXXXXX.deb)
+        curl -fsSL -o "$deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+          && sudo -n apt-get update && sudo -n apt-get install -y "$deb"
+        r=$?; rm -f "$deb"; return $r
+      } ;;
+    edge)
+      bin=microsoft-edge-stable; profile=agentry-edge; archs="amd64"
+      do_install() {
+        curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo -n tee /usr/share/keyrings/microsoft-edge.asc >/dev/null \
+          && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.asc] https://packages.microsoft.com/repos/edge stable main" | sudo -n tee /etc/apt/sources.list.d/microsoft-edge.list >/dev/null \
+          && sudo -n apt-get update && sudo -n apt-get install -y microsoft-edge-stable
+      } ;;
+    brave)
+      bin=brave-browser; profile=agentry-brave; archs="amd64 arm64"
+      do_install() {
+        sudo -n curl -fsSLo /usr/share/keyrings/brave-browser-archive-keyring.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg \
+          && echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo -n tee /etc/apt/sources.list.d/brave-browser-release.list >/dev/null \
+          && sudo -n apt-get update && sudo -n apt-get install -y brave-browser
+      } ;;
+    *) return 1 ;;
+  esac
+  # Already installed (Chrome in the image): no lock, no wait.
+  command -v "$bin" >/dev/null 2>&1 && return 0
+  # One install at a time: a second launch (the taskbar, the bot's open_app, the keep loop) waits for it
+  # instead of finding apt locked and giving up.
+  exec 9>/tmp/agentry-browser.lock
+  flock 9
+  if ! command -v "$bin" >/dev/null 2>&1 && [ ! -e "/tmp/agentry-$want-failed" ]; then
+    arch=$(dpkg --print-architecture)
+    case " $archs " in
+      *" $arch "*)
+        log "installing $want (downloading from the vendor)"
+        if do_install >>/tmp/agentry-desktop.log 2>&1; then log "$want installed"; else log "$want install failed; using Chromium"; : >"/tmp/agentry-$want-failed"; fi ;;
+      *) log "$want is not available for $arch; using Chromium"; : >"/tmp/agentry-$want-failed" ;;
+    esac
+  fi
+  flock -u 9
+  command -v "$bin" >/dev/null 2>&1
+}
+
+if install_browser; then
+  dir=$(pdir "${profile#agentry-}")
+  mkdir -p "$dir"
+  # A browser of this profile that is still starting (DevTools not answering yet): wait for it instead of
+  # starting a second one, which is what opened extra empty windows.
+  i=0
+  while pgrep -f -- "--user-data-dir=$dir" >/dev/null 2>&1 && ! curl -sf -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1 && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+  # Already running: launching with the same profile hands over to it (a new window), so keep the lock files.
+  if ! curl -sf -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
+    rm -f "$dir"/Singleton* 2>/dev/null
+    # After a stop or a freeze the browser did not exit cleanly: do not reopen the old windows (that stacked up windows).
+    sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' "$dir/Default/Preferences" "$dir/Local State" 2>/dev/null
+  fi
+  # --test-type hides the "unsupported command-line flag: --no-sandbox" bar (a container needs --no-sandbox).
+  exec "$bin" --user-data-dir="$dir" $flags --test-type "$@"
+fi
+chrome=$(ls -d /opt/ms-playwright/chromium-*/chrome-linux64/chrome 2>/dev/null | tail -n 1)
+dir=$(pdir chromium)
+mkdir -p "$dir"
+curl -sf -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1 || sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"Crashed"/"exit_type":"Normal"/' "$dir/Default/Preferences" "$dir/Local State" 2>/dev/null
+exec "$chrome" --user-data-dir="$dir" $flags "$@"

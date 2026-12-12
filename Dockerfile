@@ -14,6 +14,8 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 COPY src ./src
+# The egress proxy's rules (site list syntax, blocked ranges) are shared with the service.
+COPY images/egress/policy.ts ./images/egress/policy.ts
 COPY migrations ./migrations
 COPY openapi ./openapi
 COPY third_party/envd/LICENSE third_party/envd/NOTICE.md ./third_party/envd/

@@ -14,9 +14,11 @@ import type Docker from 'dockerode'
 import type { SandboxConfig } from '../config.ts'
 import type { NetworkGuard } from './types.ts'
 import type { EnsureImage } from '../places/images.ts'
+import { BLOCKED_RANGES } from '../../images/egress/policy.ts'
+import { createEgressProxy, type EgressProxy } from './egress-proxy.ts'
 
-/** Private, link-local, shared, reserved and multicast ranges, plus cloud metadata hosts: sandboxes reach the public internet only. */
-export const BLOCKED_RANGES = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.168.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4', '168.63.129.16/32']
+/** Private, link-local, shared, reserved and multicast ranges, plus cloud metadata hosts: sandboxes reach the public internet only (defined with the egress proxy, which refuses the same ranges). */
+export { BLOCKED_RANGES }
 export const GUARD_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-netguard:1'
 
 export const ownerNetworkName = (owner: string) => `agentry-sbx-${createHash('sha256').update(owner).digest('hex').slice(0, 12)}`
@@ -45,7 +47,20 @@ export interface DockerNetworkGuard extends NetworkGuard {
 /** Owner networks get /24s from this pool, so many owners fit (Docker's defaults hand out whole /16s). */
 export const SUBNET_POOL_PREFIX = '10.213'
 
-export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure?: EnsureImage): DockerNetworkGuard {
+/** The rules of a sandbox that may reach only the egress proxy: nothing new leaves it except to the proxy's port. */
+export function sitesRules(sandboxIp: string, proxyIp: string, proxyPort: number, tag: string): string[] {
+  return [
+    `add DOCKER-USER -s ${sandboxIp} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`,
+    `add INPUT -s ${sandboxIp} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`,
+    // Inserted last, so they sit above the drops. Owner networks have inter-container traffic off; this carves out the proxy alone.
+    `add DOCKER-USER -s ${proxyIp} -d ${sandboxIp} -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment ${tag} -j ACCEPT`,
+    `add DOCKER-USER -s ${sandboxIp} -d ${proxyIp} -p tcp --dport ${String(proxyPort)} -m conntrack --ctstate NEW,ESTABLISHED -m comment --comment ${tag} -j ACCEPT`,
+  ]
+}
+
+export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure?: EnsureImage, egress: EgressProxy = createEgressProxy(docker, ensure)): DockerNetworkGuard {
+  /** Where each running "only these sites" container's list was put (to take it away on stop). */
+  const listed = new Map<string, string>()
   async function helper(script: string): Promise<void> {
     await ensure?.(GUARD_IMAGE)
     const container = await docker.createContainer({
@@ -113,7 +128,16 @@ export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure
       throw new Error('no free sandbox subnet left in the pool')
     },
 
+    async collectLog(sinceMs) {
+      return egress.collect(sinceMs)
+    },
+
     async releaseFor(containerId) {
+      const ip = listed.get(containerId)
+      if (ip) {
+        listed.delete(containerId)
+        await egress.removeSandbox(ip).catch(() => {})
+      }
       if (!config.egress) return
       await helper(`drop_tagged agentry-c-${containerId.slice(0, 12)}`)
     },
@@ -130,23 +154,35 @@ echo "pruned=$n"`
       return 0
     },
 
-    async applyFor(containerId, { network }) {
-      if (!config.egress) return
+    async applyFor(containerId, { network, sites }) {
+      if (!config.egress && !sites) return
       const info = await docker.getContainer(containerId).inspect()
       const [netName, net] = Object.entries(info.NetworkSettings.Networks ?? {})[0] ?? []
       if (!netName || !net) return
       const subnet = netName.startsWith('agentry-sbx-') ? await subnetOf(netName) : undefined
       const tag = `agentry-c-${containerId.slice(0, 12)}`
+      // Only these sites: join the proxy to this network, give it the list, and let the sandbox reach nothing else.
+      let proxy: { ip: string; port: number } | undefined
+      if (sites && subnet && net.IPAddress) {
+        proxy = await egress.attach(netName, subnet)
+        await egress.setSandbox(net.IPAddress, sites.sandboxId, sites.allowed)
+        listed.set(containerId, net.IPAddress)
+      }
+      if (!config.egress) return proxy ? { proxy: `http://${proxy.ip}:${String(proxy.port)}` } : undefined
       const parts = [subnet ? subnetRules(subnet, `agentry-n-${netName}`) : '', `drop_tagged ${tag}`]
-      if (!network && net.IPAddress) {
+      if (proxy && net.IPAddress) {
+        parts.push(...sitesRules(net.IPAddress, proxy.ip, proxy.port, tag))
+      } else if (!network && net.IPAddress) {
         parts.push(`add DOCKER-USER -s ${net.IPAddress} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`)
         parts.push(`add INPUT -s ${net.IPAddress} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`)
       }
       await helper(parts.filter(Boolean).join('\n'))
+      return proxy ? { proxy: `http://${proxy.ip}:${String(proxy.port)}` } : undefined
     },
 
     async removeOwnerNetwork(owner) {
       const name = ownerNetworkName(owner)
+      await egress.detach(name)
       await helper(`drop_tagged agentry-n-${name}`).catch(() => {})
       await docker.getNetwork(name).remove().catch((e: unknown) => {
         if (!isNotFound(e)) throw e

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Firefox as an extra app for the person (Take control) and the bot's desktop tools; it is not the bot's browser (Playwright
+# cannot attach to stock Firefox over CDP). Debian's firefox-esr, installed once on this desktop (with apt) the first time
+# it is wanted, with its own profile. Log: /tmp/agentry-desktop.log.
+export DISPLAY=:99
+log() { echo "$(date -u +%FT%TZ) $*" >>/tmp/agentry-desktop.log; }
+# Only where Firefox was asked for and allowed (on-start records it).
+[ "$(cat /home/agent/.config/agentry-desktop-firefox 2>/dev/null)" = 1 ] || exit 1
+exec 9>/tmp/agentry-browser.lock
+flock 9
+if ! command -v firefox-esr >/dev/null 2>&1 && [ ! -e /tmp/agentry-firefox-failed ]; then
+  log "installing Firefox (firefox-esr from Debian)"
+  if { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends firefox-esr; } >>/tmp/agentry-desktop.log 2>&1; then log "Firefox installed"; else log "Firefox install failed"; : >/tmp/agentry-firefox-failed; fi
+fi
+flock -u 9
+[ "$1" = --install-only ] && exit 0
+command -v firefox-esr >/dev/null 2>&1 || exit 1
+# Profile on the per-owner profile volume when mounted and writable, else in the home directory.
+if [ -d /home/agent/.agentry-profiles ] && [ -w /home/agent/.agentry-profiles ]; then profile=/home/agent/.agentry-profiles/firefox; else profile=/home/agent/.config/agentry-firefox; fi
+# Already open: bring it to the front. A second copy on the same profile only shows "Firefox is already running".
+if pgrep -f -- "--profile $profile" >/dev/null 2>&1; then
+  w=$(xdotool search --onlyvisible --class firefox 2>/dev/null | tail -n 1)
+  [ -n "$w" ] && xdotool windowactivate "$w" 2>/dev/null
+  exit 0
+fi
+mkdir -p "$profile"
+# "Only these sites": the egress proxy goes into the profile's user.js (the lines tagged agentry-proxy are ours); none: removed.
+proxy="${HTTPS_PROXY:-${HTTP_PROXY:-$(cat /home/agent/.config/agentry-desktop-proxy 2>/dev/null)}}"
+[ -f "$profile/user.js" ] && sed -i '/agentry-proxy/d' "$profile/user.js"
+if [ -n "$proxy" ]; then
+  hostport=${proxy#*://}; hostport=${hostport%%/*}; phost=${hostport%:*}; pport=${hostport##*:}
+  {
+    echo "user_pref(\"network.proxy.type\", 1); // agentry-proxy"
+    echo "user_pref(\"network.proxy.http\", \"$phost\"); // agentry-proxy"
+    echo "user_pref(\"network.proxy.http_port\", $pport); // agentry-proxy"
+    echo "user_pref(\"network.proxy.ssl\", \"$phost\"); // agentry-proxy"
+    echo "user_pref(\"network.proxy.ssl_port\", $pport); // agentry-proxy"
+    echo "user_pref(\"network.proxy.no_proxies_on\", \"localhost, 127.0.0.1\"); // agentry-proxy"
+  } >>"$profile/user.js"
+fi
+# A lock left by a stopped or frozen desktop (another host name) would block the start.
+pgrep -x firefox-esr >/dev/null 2>&1 || rm -f "$profile/lock" "$profile/.parentlock" 2>/dev/null
+exec firefox-esr --no-remote --profile "$profile" "$@"

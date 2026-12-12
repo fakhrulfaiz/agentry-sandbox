@@ -3,7 +3,9 @@
  * makes the machine and gets envd reachable; the shared bootstrap
  * (`bootstrap.ts`) then provisions it the same way for every kind.
  */
-import type { GpuInfo, ProgressUpdate, SnapshotLevel, TemplateSpec } from '../store/types.ts'
+import type { Duplex } from 'node:stream'
+import type { ProxyLogLine } from '../backends/egress-proxy.ts'
+import type { GpuInfo, Isolation, NetworkMode, ProgressUpdate, SnapshotLevel, TemplateSpec } from '../store/types.ts'
 
 /**
  * A driver's record of one machine. Keys starting with `secret.` hold credentials (E2B's envd token): the
@@ -18,6 +20,10 @@ export interface Capabilities {
   keepFilesOnReset: boolean
   isolated: boolean
   network: boolean
+  /** The network modes a template may ask for here (E2B has its own network settings: `open` and `off` only). */
+  networkModes: NetworkMode[]
+  /** The isolation levels a template may ask for here (`strong` is gVisor; the probe says whether `runsc` is installed). */
+  isolation: Isolation[]
   resources: boolean
   gpu: boolean
   envdBuiltIn: boolean
@@ -31,7 +37,7 @@ export interface Capabilities {
 }
 
 /** `hostKeyChanged` marks a remote host whose key no longer matches the pinned one (HTTP 409 `place_host_key_changed`). */
-export type Availability = { ok: true; version: string } | { ok: false; reason: string; hostKeyChanged?: true }
+export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean } | { ok: false; reason: string; hostKeyChanged?: true }
 
 /** What an image ships, from its `org.agentry.*` labels. */
 export interface ImageInfo {
@@ -87,6 +93,19 @@ export interface Driver {
    * waits for it so later steps cannot leak into the image.
    */
   commitCache?(handle: Handle): Promise<void>
+  /**
+   * Freezes a running machine in place, keeping its memory (Docker: `docker pause`). It stays running as far as `status`
+   * is concerned; `resume` thaws it. Absent: the place cannot freeze, and the service skips the freeze.
+   */
+  pause?(handle: Handle): Promise<void>
+  resume?(handle: Handle): Promise<void>
+  /**
+   * Gives a stopped machine made without an owner (a warm pool entry) to `owner`: moves it to the owner's network and
+   * returns the updated handle. Absent: the place cannot pool.
+   */
+  claim?(id: string, handle: Handle, owner: string): Promise<Handle>
+  /** The id of the image a reference points at now, to spot a pooled machine made from an older build. Undefined when unknown. */
+  currentImageId?(image: string): Promise<string | undefined>
   /** Starts a stopped machine; envd reachable when it resolves. Returns the updated handle. */
   start(id: string, handle: Handle, spec: TemplateSpec, ctx: StartContext): Promise<Handle>
   stop(handle: Handle): Promise<void>
@@ -95,10 +114,14 @@ export interface Driver {
   status(handle: Handle): Promise<'running' | 'stopped' | 'missing'>
   /** Where envd answers for a running sandbox. */
   envdEndpoint(handle: Handle): Promise<{ baseUrl: string; token?: string; /** Extra headers sent upstream on every envd request (never returned to clients). */ headers?: Record<string, string>; release?: () => void }>
+  /** A byte stream to a TCP port inside a running sandbox (127.0.0.1 there), for the port preview. Absent: the place cannot preview ports (HTTP 501). Closing it ends the connection. */
+  portConnect?(handle: Handle, port: number): Promise<Duplex>
   /** Every sandbox this driver manages, from its own labels (for reconciliation). */
   listManaged(): Promise<{ id: string; owner: string; handle: Handle }[]>
-  /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). */
-  maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<void>
+  /** What the egress proxy logged since `sinceMs` (epoch ms), for places that have one. Entries may repeat across calls; each has a unique `id`. */
+  collectNetworkLog?(sinceMs: number): Promise<ProxyLogLine[]>
+  /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). May return the handle as it now should be (Docker: with or without its proxy). */
+  maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<Handle | void>
   /** Frees what an owner held once their last sandbox is gone (Docker: their network). */
   releaseOwner?(owner: string): Promise<void>
   /** Takes a native snapshot of a sandbox (only for levels listed in `capabilities.snapshots`); returns where it is kept. */
@@ -135,7 +158,9 @@ export interface NetworkGuard {
   /** The network an owner's sandboxes join (created when missing). */
   networkFor(owner: string): Promise<string>
   /** (Re)applies egress rules for a running container; `network: false` blocks all egress. */
-  applyFor(containerId: string, opts: { network: boolean }): Promise<void>
+  applyFor(containerId: string, opts: { network: boolean; sites?: { sandboxId: string; allowed: string[] } }): Promise<{ proxy?: string } | undefined | void>
+  /** What the egress proxy logged since `sinceMs`, when this guard has one. */
+  collectLog?(sinceMs: number): Promise<ProxyLogLine[]>
   /** Removes a container's own rules (on stop and destroy). */
   releaseFor(containerId: string): Promise<void>
   /** Removes an owner's network once they have no sandboxes. */

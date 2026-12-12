@@ -52,9 +52,25 @@ jobs:
           cache-to: type=gha,mode=max,scope=sandbox-browser
       - uses: docker/build-push-action@v6
         with:
+          context: images/sandbox-desktop
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1
+          cache-from: type=gha,scope=sandbox-desktop
+          cache-to: type=gha,mode=max,scope=sandbox-desktop
+      - uses: docker/build-push-action@v6
+        with:
           context: images/netguard
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/fakhrulfaiz/agentry-netguard:1
           cache-from: type=gha,scope=netguard
           cache-to: type=gha,mode=max,scope=netguard
+      - uses: docker/build-push-action@v6
+        with:
+          context: images/egress
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/fakhrulfaiz/agentry-egress:1
+          cache-from: type=gha,scope=egress
+          cache-to: type=gha,mode=max,scope=egress

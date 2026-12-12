@@ -1,3 +1,4 @@
+import { connect } from 'node:net'
 /**
  * An in-memory Driver for tests (here and in Agentry's API): records every
  * call, can fail the next start, go unavailable, lose or invent sandboxes,
@@ -12,6 +13,8 @@ export interface FakeKnobs {
   gpuIds: Map<string, string[]>
   failNextStart(reason: string): void
   setAvailable(ok: boolean, reason?: string): void
+  /** Whether `probe` says gVisor (`runsc`) is installed (default: not reported). */
+  setRunsc(installed: boolean | undefined): void
   /** Drops a sandbox as if its container vanished. */
   forget(id: string): void
   /** Adds a managed sandbox the service has no record of. */
@@ -30,6 +33,12 @@ export interface FakeKnobs {
   /** The native snapshots the fake holds, by snapshot id. */
   snapshots: Map<string, { sandboxId: string; level: SnapshotLevel; secret?: string }>
   failNextSnapshot(reason: string): void
+  /** Ids of machines that are frozen (`pause`); `status` still says running. */
+  paused: Set<string>
+  /** The image id `currentImageId` reports (default `img-1`); machines made earlier keep the one they were made with. */
+  setImageId(id: string): void
+  /** Each machine's current owner as the driver knows it (changes on `claim`). */
+  owners: Map<string, string>
 }
 
 export type FakeDriver = Driver & FakeKnobs
@@ -45,17 +54,47 @@ export function createFakeDriver(): FakeDriver {
     if (connection !== undefined) throw Object.assign(new Error(connection), { code: 'ECONNREFUSED' })
   }
   let availability: Availability = { ok: true, version: 'fake' }
+  let runsc: boolean | undefined
   let baseUrl = 'http://127.0.0.1:1'
   const calls: string[] = []
   const snapshots = new Map<string, { sandboxId: string; level: SnapshotLevel; secret?: string }>()
   let snapshotFailure: string | undefined
-  const capabilities: Driver['capabilities'] = { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, resources: false, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'files', 'resources'] }
+  const capabilities: Driver['capabilities'] = { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong'], resources: false, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] }
   const gpuIds = new Map<string, string[]>()
   const idOf = (h: Handle) => h.id ?? ''
+  const paused = new Set<string>()
+  let imageId = 'img-1'
+  const owners = new Map<string, string>()
 
   return {
     kind: 'fake',
     capabilities,
+    paused,
+    owners,
+    setImageId(id) {
+      imageId = id
+    },
+    async pause(handle) {
+      down()
+      calls.push(`pause ${idOf(handle)}`)
+      paused.add(idOf(handle))
+    },
+    async resume(handle) {
+      down()
+      calls.push(`resume ${idOf(handle)}`)
+      paused.delete(idOf(handle))
+    },
+    async claim(id, handle, owner) {
+      down()
+      calls.push(`claim ${id} ${owner}`)
+      const box = boxes.get(id)
+      if (box) box.owner = owner
+      owners.set(id, owner)
+      return { ...handle, owner }
+    },
+    async currentImageId() {
+      return imageId
+    },
     snapshots,
     setSnapshotLevels(levels) {
       capabilities.snapshots = levels
@@ -98,6 +137,9 @@ export function createFakeDriver(): FakeDriver {
     setAvailable(ok, reason = 'unavailable') {
       availability = ok ? { ok: true, version: 'fake' } : { ok: false, reason }
     },
+    setRunsc(installed) {
+      runsc = installed
+    },
     forget(id) {
       boxes.delete(id)
     },
@@ -121,7 +163,7 @@ export function createFakeDriver(): FakeDriver {
     },
     async probe() {
       if (connection !== undefined) return { ok: false, reason: connection }
-      return { ...availability, gpus }
+      return { ...availability, ...(availability.ok && runsc !== undefined ? { runsc } : {}), gpus }
     },
     async describeImage() {
       return { runtimes: { python: '3.11', node: '24' }, python_packages: ['pandas'], tools: ['git'] }
@@ -137,7 +179,8 @@ export function createFakeDriver(): FakeDriver {
         throw new Error(reason)
       }
       boxes.set(id, { owner, running: true })
-      return { id }
+      owners.set(id, owner)
+      return { id, imageId }
     },
     async start(id, _handle, _spec, ctx) {
       down()
@@ -152,18 +195,20 @@ export function createFakeDriver(): FakeDriver {
       const box = boxes.get(id)
       if (!box) throw new Error(`no sandbox ${id}`)
       box.running = true
-      return { id }
+      return { ..._handle, id }
     },
     async stop(handle) {
       down()
       calls.push(`stop ${idOf(handle)}`)
       const box = boxes.get(idOf(handle))
       if (box) box.running = false
+      paused.delete(idOf(handle))
     },
     async destroy(id, _handle, { keepWorkspace }) {
       down()
       calls.push(`destroy ${id} keep=${String(keepWorkspace)}`)
       boxes.delete(id)
+      paused.delete(id)
     },
     async status(handle) {
       down()
@@ -174,6 +219,11 @@ export function createFakeDriver(): FakeDriver {
       down()
       return { baseUrl }
     },
+    async portConnect() {
+      down()
+      const u = new URL(baseUrl)
+      return connect(Number(u.port), u.hostname)
+    },
     async maintain(id) {
       calls.push(`maintain ${id}`)
     },
@@ -181,7 +231,7 @@ export function createFakeDriver(): FakeDriver {
       calls.push(`releaseOwner ${owner}`)
     },
     async listManaged() {
-      return [...boxes].map(([id, b]) => ({ id, owner: b.owner, handle: { id } }))
+      return [...boxes].map(([id, b]) => ({ id, owner: b.owner, handle: { id, ...(paused.has(id) ? { paused: 'true' } : {}) } }))
     },
   }
 }

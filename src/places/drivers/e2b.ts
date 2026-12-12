@@ -14,6 +14,7 @@
  *
  * Config `{ template, api_url, sandbox_host, timeout_s }`, secrets `{ api_key }`.
  */
+import { networkModeOf } from '../../backends/network-mode.ts'
 import type { TemplateSpec } from '../../store/types.ts'
 import { TransientPlaceError, type Driver, type Handle, type SnapshotRef } from '../driver.ts'
 import type { DriverFactory } from '../registry.ts'
@@ -161,7 +162,7 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       secure: true,
       metadata: { [ID_KEY]: id, [OWNER_KEY]: owner },
       ...(spec.env && Object.keys(spec.env).length > 0 ? { envVars: spec.env } : {}),
-      allow_internet_access: spec.network !== false,
+      allow_internet_access: networkModeOf(spec) !== 'off',
     })
     if (!res.ok) await fail(res, 'creating the sandbox')
     const made = (await res.json()) as { sandboxID?: unknown; envdAccessToken?: unknown }
@@ -194,6 +195,9 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       keepFilesOnReset: false,
       isolated: true,
       network: true,
+      // E2B has its own network settings: no proxy list, and no gVisor choice.
+      networkModes: ['open', 'off'],
+      isolation: ['standard'],
       resources: false,
       gpu: false,
       envdBuiltIn: true,

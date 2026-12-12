@@ -20,6 +20,8 @@ const DEFAULT_WORKSPACE = '/workspace'
 const workspaceOf = (spec: TemplateSpec) => spec.workspacePath ?? DEFAULT_WORKSPACE
 const AGENT = 'agent'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** An image's own start script, run on every start of a sandbox when present. */
+const ON_START = '/etc/agentry/on-start'
 const DSH_DIR = '/opt/agentry/dsh'
 const DSH_REF_FILE = `${DSH_DIR}/.agentry-ref`
 
@@ -31,6 +33,8 @@ export interface BootstrapOptions {
   startTimeoutMs: number
   /** Identifies the runtime in `handle.dsh` so it is copied once per ref (default `dsh`). */
   dshRef?: string
+  /** The vendor browsers the admin allows (default none). With the sandbox's own choice they set AGENTRY_DESKTOP_BROWSER and AGENTRY_DESKTOP_FIREFOX for /etc/agentry/on-start. */
+  allowedBrowsers?: () => readonly string[]
   /** Called as setup moves through its stages (the service stores it on the sandbox record). */
   progress?: (p: ProgressUpdate) => void
 }
@@ -127,6 +131,9 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
     if (first) await provisionContent(must, envd, spec, workspaceKept, agent, report)
     report({ stage: 'finishing' })
     await envd.init({ ...base, defaultUser: agent })
+    // Images may ship /etc/agentry/on-start (the desktop image starts its screen here). It runs on every start, in the
+    // background as the agent: processes started through envd do not survive the machine being stopped.
+    await runInEnvd(envd, agent, `if [ -x ${ON_START} ]; then setsid nohup ${ON_START} </dev/null >/dev/null 2>&1 & fi`, { cwd: workspaceOf(spec), timeoutMs: 30_000, env: { ...driver.envdEnv?.(handle), ...spec.env, ...desktopEnvFor(spec, opts.allowedBrowsers?.() ?? []) } }).catch(() => {})
     const { recreated: _r, cache: _c, cacheKey: _k, cacheBase: _b, ...rest } = handle
     return { ...rest, provisioned: 'true', ...(source !== null ? { dsh: ref } : {}) }
   } finally {
@@ -199,4 +206,16 @@ async function provisionContent(must: Must, envd: ReturnType<typeof createEnvdCl
     report({ stage: 'running_setup', step: i + 1, steps: commands.length, detail: command.slice(0, 120) })
     await must(agent, command, `setup command "${command}"`, WORKSPACE)
   }
+}
+
+/**
+ * What /etc/agentry/on-start learns about the browser: a vendor browser only when the sandbox chose it (env
+ * AGENTRY_DESKTOP_BROWSER) and the admin allows it, else chromium; the extra Firefox app only when asked
+ * (AGENTRY_DESKTOP_FIREFOX=1) and allowed.
+ */
+export function desktopEnvFor(spec: TemplateSpec, allowed: readonly string[]): Record<string, string> {
+  const chose = spec.env?.AGENTRY_DESKTOP_BROWSER ?? ''
+  const browser = ['chrome', 'edge', 'brave'].includes(chose) && allowed.includes(chose) ? chose : 'chromium'
+  const firefox = spec.env?.AGENTRY_DESKTOP_FIREFOX === '1' && allowed.includes('firefox')
+  return { AGENTRY_DESKTOP_BROWSER: browser, AGENTRY_DESKTOP_FIREFOX: firefox ? '1' : '0' }
 }

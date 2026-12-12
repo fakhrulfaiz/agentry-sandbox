@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Exec=firefox-agentry %U
+Icon=firefox-esr
+Categories=Network;WebBrowser;

@@ -22,6 +22,24 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { ok: { const: true } } }
+  /v1/limits:
+    get:
+      summary: The owner's limits and current usage
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200":
+          description: Counts used now against the maximums the create checks use.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: limits }
+                  sandboxes: { $ref: "#/components/schemas/LimitUsage" }
+                  running: { $ref: "#/components/schemas/LimitUsage" }
+                  creates_last_hour: { $ref: "#/components/schemas/LimitUsage" }
+                  max_cpus: { type: number }
+                  max_memory_mb: { type: integer }
   /v1/backends:
     get:
       summary: Places (enabled ones, default first) and their availability
@@ -54,6 +72,7 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 200 }
                 template_id: { type: string, description: "A stored template; `template` fields override it." }
                 place: { type: string, description: "Id of the place to run on (from /v1/backends); else the template's, else the default place." }
+                profile_key: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: "Names a browser-profile volume kept for this owner (Docker places mount it at /home/agent/.agentry-profiles; the same owner and key always get the same volume, which survives stop, reset, delete and a new sandbox). Other places ignore it. A create with a profile key never claims a warm pool sandbox." }
                 template: { $ref: "#/components/schemas/TemplateSpec" }
                 snapshot: { type: string, pattern: "^snap_[0-9a-f]{32}$", description: "One of the owner's ready snapshots to start from. A `workspace` snapshot is unpacked over the template's files (any place); a `disk` or `memory` snapshot makes the sandbox from the snapshot itself and runs only on the place that took it." }
       responses:
@@ -87,6 +106,54 @@ paths:
       summary: Delete a sandbox and its workspace
       responses:
         "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/network-log:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    get:
+      summary: What a sandbox on "only these sites" reached through the egress proxy
+      description: "Host, port, allowed or blocked and byte counts, newest first; no paths, bodies or headers. Kept 7 days and 5,000 entries per sandbox. `logged` is false for sandboxes that are not on `sites` (they reach the internet directly)."
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 200 } }
+        - { name: since, in: query, description: "Only entries after this time: epoch seconds or an ISO time.", schema: { type: string } }
+        - { name: group, in: query, description: "`host`: one row per host { host, count, last_at, allowed } (allowed is the latest request's outcome).", schema: { enum: [host] } }
+      responses:
+        "200":
+          description: The log.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { enum: [list] }
+                  logged: { type: boolean }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      description: "An entry { at, sandbox_id, host, port, allowed, bytes_in, bytes_out } or, with `group=host`, { host, count, last_at, allowed }. Times are ISO strings."
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/network:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    put:
+      summary: Change a sandbox's network policy
+      description: >-
+        Sets this sandbox's own network mode (`open`, `sites` or `off`) and/or its allowed sites. A running sandbox
+        takes the new policy immediately; a stopped one at its next start. `sites` needs a place that offers it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                network: { type: string, enum: [open, sites, off] }
+                allowed_sites:
+                  type: array
+                  maxItems: 200
+                  items: { type: string, description: "`host`, `*.host`, optional `:port`." }
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/start:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
@@ -169,6 +236,27 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/desktop-browser:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    put:
+      summary: Choose a desktop's browser
+      description: >-
+        Stores the sandbox's own choice in its template env: `browser` as `AGENTRY_DESKTOP_BROWSER` (removed for
+        `chromium`) and `firefox` as `AGENTRY_DESKTOP_FIREFOX=1`. It applies at the next start, and only what the
+        admin allows (`GET/PUT /v1/admin/desktop` `{ allowed_browsers }`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                browser: { type: string, enum: [chromium, chrome, edge, brave] }
+                firefox: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/snapshots:
     get:
       summary: List snapshots
@@ -185,6 +273,41 @@ paths:
                 properties:
                   object: { const: list }
                   data: { type: array, items: { $ref: "#/components/schemas/Snapshot" } }
+  /v1/snapshots/import:
+    parameters: [{ $ref: "#/components/parameters/Owner" }]
+    post:
+      summary: Upload a workspace snapshot
+      description: |
+        The body is a tar archive of workspace files (`.tar.gz`; a plain `.tar` is compressed on arrival), sent
+        as `application/gzip` or `application/octet-stream`. It becomes a new `ready` `workspace` snapshot of the
+        owner with no source sandbox (`sandbox_id` is null), usable for restore and for creating a sandbox. Needs
+        `AGENTRY_SANDBOX_SNAPSHOT_DIR` (else 400 `snapshots_off`) and counts against the per-owner snapshot limit.
+        Every entry is checked before it is kept: 400 `invalid_request` for absolute paths, `..`, symlinks or hard
+        links that point outside the workspace, device files and other special entries, or a file that is not a tar.
+        413 when the upload is larger than `AGENTRY_SANDBOX_SNAPSHOT_IMPORT_MAX_MB` (default 2048), or unpacks to
+        more than four times that.
+      parameters:
+        - { name: name, in: query, required: false, schema: { type: string, maxLength: 200 }, description: Name for the snapshot; default "Uploaded" plus the time. }
+      requestBody:
+        required: true
+        content:
+          application/gzip: { schema: { type: string, format: binary } }
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "201": { $ref: "#/components/responses/Snapshot" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /v1/snapshots/{id}/download:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    get:
+      summary: Download a workspace snapshot
+      description: "Streams the snapshot's tar as `application/gzip` (an attachment, with `Content-Length`). 400 for a `disk` or `memory` snapshot (or one kept on a place), 409 `snapshot_not_ready` while saving or failed."
+      responses:
+        "200": { description: The archive., content: { application/gzip: { schema: { type: string, format: binary } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/snapshots/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
     get:
@@ -220,6 +343,27 @@ paths:
       summary: Relay a call to the sandbox's envd
       responses:
         default: { description: "envd's response, streamed." }
+  /v1/sandboxes/{id}/ports/{port}/{path}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+      - name: port
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1, maximum: 65535 }
+      - name: path
+        in: path
+        required: true
+        description: A path on the web app listening on that port inside the sandbox. Any method; GET and POST are listed. Docker places only (the image needs bash); others answer 501 `port_preview_unsupported`.
+        schema: { type: string }
+    get:
+      summary: Proxy a request to a port inside the sandbox
+      responses:
+        default: { description: "The app's response, streamed." }
+    post:
+      summary: Proxy a request to a port inside the sandbox
+      responses:
+        default: { description: "The app's response, streamed." }
   /v1/templates:
     post:
       summary: Create a template
@@ -457,6 +601,11 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    LimitUsage:
+      type: object
+      properties:
+        used: { type: integer }
+        max: { type: integer }
     TemplateSpec:
       type: object
       properties:
@@ -464,7 +613,11 @@ components:
         packages: { type: array, items: { type: string }, description: Installed with apt-get or apk on first start. }
         setup_commands: { type: array, items: { type: string }, description: "Run as `agent` in /workspace on first start." }
         env: { type: object, additionalProperties: { type: string } }
-        network: { type: boolean, default: true, description: "false: no outbound connections." }
+        network:
+          description: "`open` (default): the internet directly. `sites`: only `allowed_sites`, through the service's egress proxy (Docker places; the sandbox gets HTTP(S)_PROXY and nothing else leaves it). `off`: no outbound connections. Both forms are accepted (true is `open`, false is `off`, or the words); answers give a boolean for `open` and `off` and `sites` for the third."
+          oneOf: [{ type: boolean }, { enum: [open, sites, off] }]
+        allowed_sites: { type: array, maxItems: 200, items: { type: string }, description: "For `sites`: `github.com`, `*.github.com` (subdomains, not the bare host), `api.example.com:8443` (default ports 80 and 443). Private ranges stay blocked whatever the list says. Changing a template's list applies to its running sandboxes within seconds." }
+        isolation: { enum: [standard, strong], description: "`strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
         files:
           type: array
           items:
@@ -493,6 +646,7 @@ components:
         state: { enum: [provisioning, running, stopped, failed, deleting] }
         template_id: { type: [string, "null"] }
         image: { type: string }
+        profile_key: { type: string, description: "Only when the sandbox was created with a profile key." }
         template: { $ref: "#/components/schemas/TemplateSpec" }
         error: { type: [string, "null"] }
         progress: { $ref: "#/components/schemas/Progress" }
@@ -515,7 +669,7 @@ components:
       properties:
         id: { type: string, pattern: "^snap_[0-9a-f]{32}$" }
         object: { const: snapshot }
-        sandbox_id: { type: string, description: "The sandbox it was taken from (kept after that sandbox is deleted)." }
+        sandbox_id: { type: [string, "null"], description: "The sandbox it was taken from (kept after that sandbox is deleted); null for an uploaded snapshot." }
         place: { type: string, description: "`service` for a workspace tar kept on the service host, else the place that holds it." }
         level: { enum: [workspace, disk, memory] }
         name: { type: string }
@@ -580,6 +734,8 @@ components:
             envdBuiltIn: { type: boolean }
             runsAsRoot: { type: boolean }
             templateFields: { type: array, items: { type: string } }
+            network_modes: { type: array, items: { enum: [open, sites, off] }, description: "The network modes a template may use here (E2B: `open` and `off`)." }
+            isolation: { type: array, items: { enum: [standard, strong] }, description: "`strong` is listed only where gVisor (runsc) is installed." }
         snapshots:
           type: array
           items: { enum: [workspace, disk, memory] }

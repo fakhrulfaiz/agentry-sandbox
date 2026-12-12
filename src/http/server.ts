@@ -7,17 +7,22 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
-import { readFileSync } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { ArchiveError } from '../snapshots/archive.ts'
 import { fileURLToPath } from 'node:url'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
 import { HostKeyChangedError, type Driver } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
-import { GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type SandboxService } from '../sandboxes.ts'
+import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
+import { normalizeSites } from '../../images/egress/policy.ts'
+import { networkModeOf } from '../backends/network-mode.ts'
 import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateRecord, TemplateSpec } from '../store/types.ts'
 import { handleMcp } from '../mcp/handler.ts'
 import { createOwnerKeys, keyToWire } from './owner-keys.ts'
 import { relay } from './relay.ts'
+import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
 
 class PlaceInUseError extends Error {
   constructor(placeName: string, count: number) {
@@ -42,7 +47,10 @@ function templateToWire(t: TemplateSpec): Record<string, unknown> {
   if (t.packages !== undefined) out.packages = t.packages
   if (t.setupCommands !== undefined) out.setup_commands = t.setupCommands
   if (t.env !== undefined) out.env = t.env
-  if (t.network !== undefined) out.network = t.network
+  // open and off go out as the boolean they always were; only `sites` is a word.
+  if (t.network !== undefined) out.network = networkModeOf(t) === 'sites' ? 'sites' : networkModeOf(t) === 'open'
+  if (t.allowedSites !== undefined) out.allowed_sites = t.allowedSites
+  if (t.isolation !== undefined) out.isolation = t.isolation
   if (t.files !== undefined) out.files = t.files
   if (t.place !== undefined) out.place = t.place
   if (t.gpus !== undefined) out.gpus = t.gpus
@@ -87,8 +95,22 @@ export function templateFromWire(v: unknown): TemplateSpec {
     t.env = env as Record<string, string>
   }
   if (w.network !== undefined) {
-    if (typeof w.network !== 'boolean') throw invalid('template.network must be true or false')
-    t.network = w.network
+    // The older boolean still works: true is open, false is off.
+    if (typeof w.network === 'boolean') t.network = w.network ? 'open' : 'off'
+    else if (w.network === 'open' || w.network === 'sites' || w.network === 'off') t.network = w.network
+    else throw invalid("template.network must be 'open', 'sites' or 'off' (true and false also work)")
+  }
+  if (w.allowed_sites !== undefined) {
+    if (!isStringArray(w.allowed_sites)) throw invalid('template.allowed_sites must be a list of strings')
+    try {
+      t.allowedSites = normalizeSites(w.allowed_sites)
+    } catch (e) {
+      throw invalid(`template.${e instanceof Error ? e.message : 'allowed_sites is not valid'}`)
+    }
+  }
+  if (w.isolation !== undefined) {
+    if (w.isolation !== 'standard' && w.isolation !== 'strong') throw invalid("template.isolation must be 'standard' or 'strong'")
+    t.isolation = w.isolation
   }
   if (w.files !== undefined) {
     if (!Array.isArray(w.files) || !w.files.every((f) => f && typeof f === 'object' && typeof (f as { path?: unknown }).path === 'string' && typeof (f as { content?: unknown }).content === 'string')) {
@@ -114,6 +136,7 @@ export function templateFromWire(v: unknown): TemplateSpec {
     }
     t.resources = res
   }
+  if (t.isolation === 'strong' && t.gpus !== undefined && t.gpus !== 0) throw invalid('template.isolation: GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
   return t
 }
 
@@ -126,6 +149,13 @@ function workspacePathFromWire(v: unknown): string | undefined {
     throw invalid('workspace_path must be a clean absolute path such as /workspace')
   }
   if (RESERVED_PATHS.some((r) => v === r || v.startsWith(`${r}/`))) throw invalid(`workspace_path must not be inside ${v.split('/').slice(0, 3).join('/')}, which the sandbox image needs`)
+  return v
+}
+
+const PROFILE_KEY = /^[A-Za-z0-9_-]{1,64}$/
+function profileKeyFromWire(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined
+  if (typeof v !== 'string' || !PROFILE_KEY.test(v)) throw invalid('profile_key must be 1 to 64 letters, digits, - or _')
   return v
 }
 
@@ -148,6 +178,7 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
   template_id: r.templateId,
   image: r.template.image ?? defaultImage,
   workspace_path: r.template.workspacePath ?? '/workspace',
+  ...(r.template.profileKey ? { profile_key: r.template.profileKey } : {}),
   template: templateToWire(r.template),
   error: r.error,
   ...(r.state === 'provisioning' && r.progress ? { progress: progressToWire(r.progress) } : {}),
@@ -160,7 +191,7 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
 const snapshotToWire = (s: SnapshotRecord) => ({
   id: s.id,
   object: 'snapshot',
-  sandbox_id: s.sandboxId,
+  sandbox_id: s.sandboxId || null,
   place: s.place,
   level: s.level,
   name: s.name,
@@ -219,20 +250,28 @@ interface Route {
 export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/health' },
   { method: 'GET', openapi: '/v1/backends' },
+  { method: 'GET', openapi: '/v1/limits' },
   { method: 'POST', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}' },
   { method: 'DELETE', openapi: '/v1/sandboxes/{id}' },
+  { method: 'GET', openapi: '/v1/sandboxes/{id}/network-log' },
+  { method: 'PUT', openapi: '/v1/sandboxes/{id}/network' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/start' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/stop' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/reset' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/snapshots' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/restore' },
+  { method: 'PUT', openapi: '/v1/sandboxes/{id}/desktop-browser' },
   { method: 'GET', openapi: '/v1/snapshots' },
+  { method: 'POST', openapi: '/v1/snapshots/import' },
   { method: 'GET', openapi: '/v1/snapshots/{id}' },
+  { method: 'GET', openapi: '/v1/snapshots/{id}/download' },
   { method: 'DELETE', openapi: '/v1/snapshots/{id}' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}/envd/{path}' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/envd/{path}' },
+  { method: 'GET', openapi: '/v1/sandboxes/{id}/ports/{port}/{path}' },
+  { method: 'POST', openapi: '/v1/sandboxes/{id}/ports/{port}/{path}' },
   { method: 'POST', openapi: '/v1/templates' },
   { method: 'GET', openapi: '/v1/templates' },
   { method: 'GET', openapi: '/v1/templates/{id}' },
@@ -249,6 +288,12 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/admin/snapshots' },
   { method: 'DELETE', openapi: '/v1/admin/snapshots/{id}' },
 ]
+
+/** A place's capabilities as it can use them now: `strong` isolation only when gVisor (`runsc`) is installed on its host. */
+function capabilitiesOf(driver: Driver, probed: ProbeResult): Record<string, unknown> {
+  const { networkModes, ...c } = driver.capabilities
+  return { ...c, network_modes: networkModes, isolation: probed.ok && probed.runsc === false ? c.isolation.filter((i) => i !== 'strong') : c.isolation }
+}
 
 const MAX_BODY = 1024 * 1024
 
@@ -377,6 +422,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const cfg = { ...objectField(b.config, 'config') }
       if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
       if ((b.kind === 'docker-ssh' || b.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
+      if (b.kind === 'docker-sbx') {
+        const mode = cfg.mode ?? 'local'
+        if (mode !== 'local') throw invalid("mode must be 'local'")
+        cfg.mode = 'local'
+      }
       const secrets = secretsField(b.secrets)
       const driver = buildDriver(b.kind, cfg, secrets)
       let gpus: GpuInfo[] | null = null
@@ -431,6 +481,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         // A save that leaves the key out keeps the pinned one; a remote place never ends up unpinned.
         if (cfg.host_key === undefined && rec.config.host_key !== undefined) cfg.host_key = rec.config.host_key
         if ((rec.kind === 'docker-ssh' || rec.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
+        if (rec.kind === 'docker-sbx') {
+          const mode = cfg.mode ?? 'local'
+          if (mode !== 'local') throw invalid("mode must be 'local'")
+          cfg.mode = 'local'
+        }
         const secrets = b.secrets !== undefined ? secretsField(b.secrets) : undefined
         // The E2B key is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
         if (rec.kind === 'e2b' && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
@@ -500,6 +555,22 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       }
       if (action === 'start' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.start(owner, id), config.defaultImage), owner } }
       if (action === 'stop' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.stop(owner, id), config.defaultImage), owner } }
+      if (action === 'network-log' && method === 'GET') {
+        const number = (key: string): number | undefined => {
+          const v = query.get(key)
+          if (v === null || v === '') return undefined
+          if (!/^\d+$/.test(v)) throw invalid(`${key} must be a whole number`)
+          return Number(v)
+        }
+        const group = query.get('group')
+        if (group !== null && group !== 'host') throw invalid("group must be 'host'")
+        const limit = Math.min(Math.max(number('limit') ?? 200, 1), 5000)
+        const sinceRaw = query.get('since')
+        const since = sinceRaw === null || sinceRaw === '' ? undefined : /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : Date.parse(sinceRaw) / 1000
+        if (since !== undefined && Number.isNaN(since)) throw invalid('since must be epoch seconds or an ISO time')
+        const log = await service.networkLog(owner, id, { limit, ...(since !== undefined ? { since: since * 1000 } : {}), ...(group ? { group: 'host' as const } : {}) })
+        return { status: 200, body: { object: 'list', logged: log.logged, data: log.data } }
+      }
     }
     if (a === 'snapshots') {
       if (!id && method === 'GET') return { status: 200, body: list((await service.listEverySnapshot()).map((x) => ({ ...snapshotToWire(x), owner: x.owner }))) }
@@ -539,6 +610,17 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         return { status: 200, body: view() }
       }
     }
+    if (a === 'desktop' && !id) {
+      if (method === 'GET') return { status: 200, body: { allowed_browsers: service.allowedBrowsers() } }
+      if (method === 'PUT') {
+        const b = await body()
+        try {
+          return { status: 200, body: { allowed_browsers: await service.setAllowedBrowsers(b.allowed_browsers) } }
+        } catch (e) {
+          throw invalid(e instanceof Error ? e.message : 'allowed_browsers is not valid')
+        }
+      }
+    }
     throw new HttpError(404, 'not_found', 'route not found')
   }
 
@@ -558,6 +640,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     const seg = path.split('/').filter(Boolean)
     if (seg[0] !== 'v1') throw new HttpError(404, 'not_found', 'route not found')
     const [, a, id, action, ...rest] = seg
+    if (a === 'limits' && !id && method === 'GET') return { status: 200, body: { object: 'limits', ...(await service.ownerUsage(ctx.owner)) } }
     if (a === 'backends' && !id && method === 'GET') {
       const out = await Promise.all(places.list().filter((p) => p.enabled).map(async (p) => {
         const probed = await p.probe()
@@ -565,7 +648,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const gpus = probed.ok && probed.gpus && probed.gpus.length > 0 ? probed.gpus : p.gpus
         return {
           id: p.id, name: p.name, default: p.isDefault, kind: p.kind, available: probed.ok, ...(probed.ok ? { version: probed.version } : { reason: probed.reason }),
-          ...(gpus.length > 0 ? { gpus: gpusWire(gpus) } : {}), capabilities: p.driver.capabilities, snapshots: service.snapshotLevels(p.id),
+          ...(gpus.length > 0 ? { gpus: gpusWire(gpus) } : {}), capabilities: capabilitiesOf(p.driver, probed), snapshots: service.snapshotLevels(p.id),
           default_image: { name: config.defaultImage, ...(info ?? {}) },
         }
       }))
@@ -579,7 +662,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const templateId = body.template_id
           if (templateId !== undefined && typeof templateId !== 'string') throw invalid('template_id must be a string')
           const workspacePath = workspacePathFromWire(body.workspace_path)
-          const template = { ...templateFromWire(body.template), ...(workspacePath ? { workspacePath } : {}) }
+          const profileKey = profileKeyFromWire(body.profile_key)
+          const template = { ...templateFromWire(body.template), ...(workspacePath ? { workspacePath } : {}), ...(profileKey ? { profileKey } : {}) }
           const place = body.place === undefined ? undefined : placeIdFromWire(body.place, 'place')
           const snapshot = body.snapshot === undefined ? undefined : snapshotIdFromWire(body.snapshot, 'snapshot')
           const r = await service.create(ctx.owner, { name: name(body), ...(templateId ? { templateId } : {}), ...(place ? { place } : {}), ...(snapshot ? { snapshot } : {}), template })
@@ -591,8 +675,45 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           await service.destroy(ctx.owner, id)
           return { status: 204 }
         }
+      } else if (method === 'GET' && action === 'network-log' && rest.length === 0) {
+        const number = (key: string): number | undefined => {
+          const v = query.get(key)
+          if (v === null || v === '') return undefined
+          if (!/^\d+$/.test(v)) throw invalid(`${key} must be a whole number`)
+          return Number(v)
+        }
+        const group = query.get('group')
+        if (group !== null && group !== 'host') throw invalid("group must be 'host'")
+        const limit = Math.min(Math.max(number('limit') ?? 200, 1), 5000)
+        const sinceRaw = query.get('since')
+        // Epoch seconds or an ISO time.
+        const since = sinceRaw === null || sinceRaw === '' ? undefined : /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : Date.parse(sinceRaw) / 1000
+        if (since !== undefined && Number.isNaN(since)) throw invalid('since must be epoch seconds or an ISO time')
+        const log = await service.networkLog(ctx.owner, id, { limit, ...(since !== undefined ? { since: since * 1000 } : {}), ...(group ? { group: 'host' as const } : {}) })
+        return { status: 200, body: { object: 'list', logged: log.logged, data: log.data } }
+      } else if (method === 'PUT' && action === 'desktop-browser' && rest.length === 0) {
+        const b = await ctx.body()
+        if (b.browser !== undefined && (typeof b.browser !== 'string' || !(DESKTOP_BROWSERS as readonly string[]).includes(b.browser))) throw invalid(`browser must be one of ${DESKTOP_BROWSERS.join(', ')}`)
+        if (b.firefox !== undefined && typeof b.firefox !== 'boolean') throw invalid('firefox must be true or false')
+        if (b.browser === undefined && b.firefox === undefined) throw invalid('send browser or firefox')
+        return { status: 200, body: sandboxToWire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) }), config.defaultImage) }
+      } else if (method === 'PUT' && action === 'network' && rest.length === 0) {
+        const b = await ctx.body()
+        const net = b.network
+        if (net !== undefined && net !== 'open' && net !== 'sites' && net !== 'off') throw invalid("network must be 'open', 'sites' or 'off'")
+        let allowedSites: string[] | undefined
+        if (b.allowed_sites !== undefined) {
+          if (!isStringArray(b.allowed_sites)) throw invalid('allowed_sites must be a list of strings')
+          try { allowedSites = normalizeSites(b.allowed_sites) } catch (e) { throw invalid(`allowed_sites ${e instanceof Error ? e.message : 'is not valid'}`) }
+        }
+        if (net === undefined && allowedSites === undefined) throw invalid('send network or allowed_sites')
+        return { status: 200, body: sandboxToWire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) }), config.defaultImage) }
       } else if (action === 'envd') {
         await relay(service, ctx.owner, id, rest.join('/'), ctx.req, ctx.res)
+        return 'handled'
+      } else if (action === 'ports') {
+        if (!/^[1-9]\d{0,4}$/.test(rest[0] ?? '') || Number(rest[0]) > 65535) throw invalid('port must be a number from 1 to 65535')
+        await proxyPort(service, ctx.owner, id, Number(rest[0]), rest.slice(1).join('/'), ctx.req, ctx.res)
         return 'handled'
       } else if (method === 'POST' && action === 'snapshots' && rest.length === 0) {
         return { status: 202, body: snapshotToWire(await service.snapshot(ctx.owner, id, snapshotInputFromWire(await ctx.body()))) }
@@ -606,6 +727,31 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (body.keep_workspace !== undefined && typeof body.keep_workspace !== 'boolean') throw invalid('keep_workspace must be true or false')
         return { status: 200, body: sandboxToWire(await service.reset(ctx.owner, id, { keepWorkspace: body.keep_workspace !== false }), config.defaultImage) }
       }
+    }
+    if (a === 'snapshots' && id === 'import' && !action && method === 'POST') {
+      const queryName = query.get('name')
+      if (queryName !== null && queryName.length > 200) throw invalid('name must be at most 200 characters')
+      const len = ctx.req.headers['content-length']
+      const contentLength = typeof len === 'string' && /^\d+$/.test(len) ? Number(len) : undefined
+      try {
+        const rec = await service.importSnapshot(ctx.owner, ctx.req, { ...(queryName ? { name: queryName } : {}), ...(contentLength !== undefined ? { contentLength } : {}) })
+        return { status: 201, body: snapshotToWire(rec) }
+      } catch (e) {
+        if (e instanceof ArchiveError && e.tooLarge) ctx.res.setHeader('connection', 'close')
+        throw e
+      }
+    }
+    if (a === 'snapshots' && id && action === 'download' && rest.length === 0 && method === 'GET') {
+      const d = await service.snapshotDownload(ctx.owner, id)
+      const safe = (d.name.replace(/[^A-Za-z0-9._ -]+/g, '_').trim() || 'snapshot').slice(0, 100)
+      ctx.res.writeHead(200, {
+        'content-type': 'application/gzip',
+        'content-length': String(d.sizeBytes),
+        'content-disposition': `attachment; filename="${safe}.tar.gz"; filename*=UTF-8''${encodeURIComponent(d.name.slice(0, 100))}.tar.gz`,
+        'cache-control': 'no-store',
+      })
+      await pipeline(createReadStream(d.file), ctx.res).catch(() => {})
+      return 'handled'
     }
     if (a === 'snapshots' && !action) {
       if (!id && method === 'GET') {
@@ -639,6 +785,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const patch = { ...(body.name !== undefined ? { name: name(body) } : {}), ...(body.spec !== undefined ? { spec: templateFromWire(body.spec) } : {}), updatedAt: Date.now() }
           const t = await store.templates.update(id, ctx.owner, patch)
           if (!t) throw new NotFoundError('template')
+          // Running sandboxes made from it pick up a changed list of allowed sites within seconds.
+          if (body.spec !== undefined) await service.templateChanged(ctx.owner, t.id, t.spec).catch(() => {})
           return { status: 200, body: templateRecordToWire(t) }
         }
         if (method === 'DELETE') {
@@ -662,7 +810,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
   const fail = (res: http.ServerResponse, status: number, code: string, message: string) => send(res, status, { error: { code, message } })
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const method = req.method ?? 'GET'
@@ -696,6 +844,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const named = req.headers['x-agentry-owner']
           if (typeof named !== 'string' || !named.trim()) return fail(res, 400, 'owner_required', 'X-Agentry-Owner is required')
           owner = named.trim()
+          if (owner === POOL_OWNER) return fail(res, 400, 'owner_required', 'that owner name is reserved')
         } else {
           // An owner-bound key is its owner; any X-Agentry-Owner header is ignored.
           const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
@@ -714,8 +863,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (e instanceof PlaceDisabledError) return fail(res, 409, 'place_disabled', e.message)
         if (e instanceof GpuUnavailableError) return fail(res, 409, 'gpu_unavailable', e.message)
         if (e instanceof QuotaExceededError) return fail(res, 429, 'quota_exceeded', e.message)
+        if (e instanceof PortPreviewUnsupportedError) return fail(res, 501, 'port_preview_unsupported', e.message)
         if (e instanceof SnapshotsOffError) return fail(res, 400, 'snapshots_off', e.message)
         if (e instanceof SnapshotNotReadyError) return fail(res, 409, 'snapshot_not_ready', e.message)
+        if (e instanceof ArchiveError) return fail(res, e.tooLarge ? 413 : 400, 'invalid_request', e.message)
         if (e instanceof LimitError) return fail(res, 400, 'invalid_request', e.message)
         const msg = e instanceof Error ? e.message : String(e)
         if (/sandbox/.test(url.pathname)) return fail(res, 409, 'sandbox_failed', msg)
@@ -723,4 +874,35 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       }
     })()
   })
+
+  // WebSocket upgrades on the port proxy: the same authentication and owner checks as the HTTP route.
+  server.on('upgrade', (req, socket, head) => {
+    void (async () => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const m = /^\/v1\/sandboxes\/([^/]+)\/ports\/(\d+)(?:\/|$)/.exec(url.pathname)
+      const port = Number(m?.[2])
+      if (!m || port < 1 || port > 65535) return rejectUpgrade(socket, 404, 'not_found', 'only /v1/sandboxes/{id}/ports/{port}/ accepts upgrades')
+      try {
+        let owner: string
+        if (authorized(req)) {
+          const named = req.headers['x-agentry-owner']
+          if (typeof named !== 'string' || !named.trim()) return rejectUpgrade(socket, 400, 'owner_required', 'X-Agentry-Owner is required')
+          owner = named.trim()
+          if (owner === POOL_OWNER) return rejectUpgrade(socket, 400, 'owner_required', 'that owner name is reserved')
+        } else {
+          const token = bearerOf(req)
+          const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
+          if (bound === undefined) return rejectUpgrade(socket, 401, 'unauthorized', 'a valid API key is required')
+          owner = bound
+        }
+        await upgradePort(service, owner, decodeURIComponent(m[1]!), port, req, socket, head)
+      } catch (e) {
+        if (e instanceof NotFoundError) return rejectUpgrade(socket, 404, 'not_found', e.message)
+        if (e instanceof PlaceUnavailableError) return rejectUpgrade(socket, 503, 'place_unavailable', e.message)
+        if (e instanceof PortPreviewUnsupportedError) return rejectUpgrade(socket, 501, 'port_preview_unsupported', e.message)
+        rejectUpgrade(socket, 409, 'sandbox_failed', e instanceof Error ? e.message : String(e))
+      }
+    })()
+  })
+  return server
 }

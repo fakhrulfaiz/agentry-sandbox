@@ -40,6 +40,10 @@ export interface SandboxConfig {
   dshRuntimeImage: string
   defaultImage: string
   idleStopMinutes: number
+  /** Freeze (docker pause) a running sandbox idle this long, keeping its memory; 0 turns it off. Thawed by any use. */
+  pauseMinutes: number
+  /** Ready-made sandboxes kept for the default place: `image=count` entries (empty: off). */
+  warmPool: { image: string; count: number }[]
   startTimeoutMs: number
   resources: { cpus: number; memoryBytes: number; pids: number }
   /** `loopback`: envd published on 127.0.0.1 only (Docker Desktop); `ip`: the container IP (native Docker). */
@@ -60,6 +64,8 @@ export interface SnapshotConfig {
   dir: string | null
   /** The most one generic snapshot may hold (bytes); a bigger one fails. */
   maxBytes: number
+  /** The most an uploaded snapshot may be (bytes); a bigger upload is refused with 413. */
+  importMaxBytes: number
   /** Days a snapshot is kept before the sweep deletes it; 0 keeps them until deleted. */
   days: number
   /** Snapshots one owner may have (saving or ready); 0 turns saving off. */
@@ -117,6 +123,21 @@ function ownerLimits(env: Env): Limits['owners'] {
   return out
 }
 
+/** `AGENTRY_SANDBOX_WARM_POOL`: comma-separated `image=count` (the count after the last `=`). */
+function warmPool(env: Env): SandboxConfig['warmPool'] {
+  const raw = env.AGENTRY_SANDBOX_WARM_POOL?.trim()
+  if (!raw) return []
+  const out: SandboxConfig['warmPool'] = []
+  for (const part of raw.split(',').map((p) => p.trim()).filter(Boolean)) {
+    const at = part.lastIndexOf('=')
+    const image = at > 0 ? part.slice(0, at).trim() : ''
+    const count = Number(part.slice(at + 1))
+    if (!image || /\s/.test(image) || !Number.isInteger(count) || count < 1 || count > 20) throw new ConfigError('AGENTRY_SANDBOX_WARM_POOL must be a comma-separated list of <image>=<count> (count 1 to 20)')
+    out.push({ image, count })
+  }
+  return out
+}
+
 export function loadConfig(env: Env): SandboxConfig {
   const databaseUrl = required(env, 'AGENTRY_SANDBOX_DATABASE_URL')
   const apiKeyHashes = required(env, 'AGENTRY_SANDBOX_API_KEYS').split(',').map((k) => k.trim()).filter(Boolean)
@@ -140,6 +161,8 @@ export function loadConfig(env: Env): SandboxConfig {
     dshRuntimeImage: env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() === 'none' ? '' : env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1',
     defaultImage: env.AGENTRY_SANDBOX_DEFAULT_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
     idleStopMinutes: integer(env, 'AGENTRY_SANDBOX_IDLE_MINUTES', 30),
+    pauseMinutes: integer(env, 'AGENTRY_SANDBOX_PAUSE_MINUTES', 5, 0),
+    warmPool: warmPool(env),
     startTimeoutMs: integer(env, 'AGENTRY_SANDBOX_START_TIMEOUT_MS', 60_000),
     resources: {
       cpus: integer(env, 'AGENTRY_SANDBOX_CPUS', 2),
@@ -164,6 +187,7 @@ export function loadConfig(env: Env): SandboxConfig {
     snapshots: {
       dir: env.AGENTRY_SANDBOX_SNAPSHOT_DIR?.trim() || null,
       maxBytes: integer(env, 'AGENTRY_SANDBOX_SNAPSHOT_MAX_MB', 2048) * 1024 * 1024,
+      importMaxBytes: integer(env, 'AGENTRY_SANDBOX_SNAPSHOT_IMPORT_MAX_MB', 2048, 1) * 1024 * 1024,
       days: integer(env, 'AGENTRY_SANDBOX_SNAPSHOT_DAYS', 30, 0),
       maxPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_SNAPSHOTS_PER_OWNER', 10, 0),
     },
