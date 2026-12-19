@@ -23,7 +23,7 @@ describe.skipIf(!dockerAvailable)('images', () => {
 
 const NAMES = [
   'ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13',
-  'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1',
+  'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4',
   'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
   'ghcr.io/fakhrulfaiz/agentry-netguard:1',
 ]

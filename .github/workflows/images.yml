@@ -31,7 +31,7 @@ jobs:
           context: images/dsh-runtime
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.2.2-rc.1
+          tags: ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4
           cache-from: type=gha,scope=dsh-runtime
           cache-to: type=gha,mode=max,scope=dsh-runtime
       - uses: docker/build-push-action@v6

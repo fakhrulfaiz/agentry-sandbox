@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-19: DSH runtime helper moves from DeepSeek Harness 0.2.2-rc.1 to 0.3.0-rc.4, matching the Agentry API's DSH pin (`dsh-v0.3.0-rc.4`). `images/dsh-runtime` `DSH_VERSION`, the default `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` (`ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4`), `images-build.sh`, `images.yml`, README and tests follow. An older helper connects without a clear error, then rc.4-only calls (for example `fs.writeBytes`) fail.
+
 ## 0.4.0 - 2026-12-11
 
 - 2026-12-08: Fix changing the network mode of a running sandbox. The firewall changed but processes did not: moving to "only these sites" gave them no proxy address (everything blocked, nothing logged), and moving back left them pointing at an unreachable proxy. envd now gets the new variables; programs already running keep the old ones until the sandbox is restarted.
