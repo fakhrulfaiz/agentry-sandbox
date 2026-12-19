@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- 2026-12-19: DSH runtime helper moves from DeepSeek Harness 0.2.2-rc.1 to 0.3.0-rc.4, matching the Agentry API's DSH pin (`dsh-v0.3.0-rc.4`). `images/dsh-runtime` `DSH_VERSION`, the default `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` (`ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4`), `images-build.sh`, `images.yml`, README and tests follow. An older helper connects without a clear error, then rc.4-only calls (for example `fs.writeBytes`) fail.
+## 0.4.1 - 2026-12-19
+
+- 2026-12-19: **Publish the helper image `agentry-dsh-runtime` 0.3.0-rc.4 before deploying Agentry API 0.7.0; the API refuses a helper of another version.** The helper image is now built at 0.3.0-rc.4. DSH runtime helper moves from DeepSeek Harness 0.2.2-rc.1 to 0.3.0-rc.4, matching the Agentry API's DSH pin (`dsh-v0.3.0-rc.4`). `images/dsh-runtime` `DSH_VERSION`, the default `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` (`ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4`), `images-build.sh`, `images.yml`, README and tests follow. An older helper connects without a clear error, then rc.4-only calls (for example `fs.writeBytes`) fail.
 
 ## 0.4.0 - 2026-12-11
 
