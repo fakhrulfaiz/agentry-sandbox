@@ -3,7 +3,7 @@
 # /opt/agentry/dsh. The service injects this tree into every sandbox, like envd,
 # so the Agentry API can run DSH's own remote file, process, terminal and
 # run_code providers against any glibc image.
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.3.0-rc.4
 ARG NODE_VERSION=24.21.0
 
 FROM debian:bookworm-slim AS builder
