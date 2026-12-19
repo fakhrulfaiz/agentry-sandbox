@@ -10,6 +10,7 @@ Design: `~/code/agentry-web/docs/superpowers/specs/2026-11-25-agentry-sandbox-de
 
 ## Rules
 
+- Current state (0.4.1): the `images/dsh-runtime` helper image is `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` and must be published before an Agentry API that pins that DSH version is deployed (the API refuses a helper of another version; old sandboxes must be recreated). `images/egress` (`proxy.ts`, `policy.ts`) is the per-Docker-host allow-list proxy a template uses for "only listed sites"; `AGENTRY_SANDBOX_EGRESS` (default `on`) is the separate network guard. A stopped sandbox starts again on the next envd call, so Stop holds only once no session is open.
 - Never add `Co-Authored-By` or any AI attribution to commits or PRs. Commit as `fakhrulfaiz <fakhrulfaiz2003@gmail.com>`.
 - Keep `images/dsh-runtime`'s `DSH_VERSION` equal to the Agentry API's DSH pin (`dsh.pin`), and the default image tag in `src/config.ts` with it.
 - Never modify the DeepSeek Harness repo. Never fork `envd`: pin it, and if it must change, keep a small patch applied at build time.
