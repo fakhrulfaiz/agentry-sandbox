@@ -77,7 +77,7 @@ async function main(): Promise<void> {
     server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new ConfigError(`port ${String(config.port)} is already in use; set AGENTRY_SANDBOX_PORT to another one`) : e))
     server.listen(config.port, host, resolve)
   })
-  if (config.adminKeyHashes.length > 0) log(`admin page on http://${host}:${String(config.port)}/admin`)
+  if (config.adminKeyHashes.length > 0) log(`sign in with an admin key on http://${host}:${String(config.port)}/ to manage the service`)
   log(`listening on http://${host}:${String(config.port)} (envd reach: ${config.envdReach}, runtime: ${config.runtime}, egress guard: ${config.egress ? 'on' : 'off'}, limits: ${JSON.stringify({ ...service.limits(), owners: Object.keys(service.limits().owners).length })})`)
 
   const sweep = setInterval(() => {

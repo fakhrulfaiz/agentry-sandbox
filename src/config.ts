@@ -38,7 +38,7 @@ export interface SandboxConfig {
   thisComputerDir: string | null
   /** Accepted API keys as `sha256:<64 hex>`; the plaintext key is never stored. */
   apiKeyHashes: string[]
-  /** Admin keys (the /admin page and /v1/admin), same format; empty turns the admin surface off. */
+  /** Admin keys (the parts of the page that manage the service, and /v1/admin), same format; empty turns the admin surface off. */
   adminKeyHashes: string[]
   /** Derives each sandbox's envd access token (HMAC); at least 32 bytes. */
   secret: string

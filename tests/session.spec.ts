@@ -28,7 +28,7 @@ describe('the session of the page', () => {
     expect((await signIn(KEY, 'http://evil.example')).status).toBe(403)
     expect((await signIn(KEY, null)).status).toBe(403)
     const r = await signIn(KEY)
-    expect(await r.json()).toEqual({ object: 'session', owner: 'me' })
+    expect(await r.json()).toEqual({ object: 'session', owner: 'me', role: 'user' })
     expect(r.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Strict/)
     expect(r.headers.get('set-cookie')).not.toContain(KEY)
     const c = cookieOf(r)
@@ -69,6 +69,36 @@ describe('the session of the page', () => {
     expect(await status(6080, 'http://evil.example')).toBe(403)
     expect(await status(3000, s.url)).toBe(403)
     expect(await status(6080, s.url)).toBe(200) // the stand-in answers without upgrading
+  })
+
+  it('manages the service only with an admin key, and only from the page', async () => {
+    const admin = 'admin-key'
+    const keys = { adminKeyHashes: [`sha256:${createHash('sha256').update(admin).digest('hex')}`] }
+    const open = async (at: TestServer, key: string) => {
+      const r = await fetch(`${at.url}/v1/session`, { method: 'POST', headers: { origin: at.url }, body: JSON.stringify({ key }) })
+      return { cookie: cookieOf(r), who: await r.json() }
+    }
+    const own = await startServer({}, { config: { ...config, ...keys, defaultOwner: 'me' } })
+    const shared = await startServer({}, { config: { ...config, ...keys } })
+    try {
+      const { cookie, who } = await open(own, admin)
+      expect(who).toEqual({ object: 'session', owner: 'me', role: 'admin' })
+      const ask = (path: string, init: RequestInit = {}, c = cookie, at = own) => fetch(`${at.url}${path}`, { ...init, headers: { cookie: c, ...init.headers } })
+      expect((await ask('/v1/sandboxes')).status).toBe(200)
+      expect((await ask('/v1/admin/overview')).status).toBe(200)
+      expect((await ask('/v1/admin/limits', { method: 'DELETE' })).status).toBe(403)
+      expect((await ask('/v1/admin/limits', { method: 'DELETE', headers: { origin: 'http://evil.example' } })).status).toBe(403)
+      expect((await ask('/v1/admin/limits', { method: 'DELETE', headers: { origin: own.url } })).status).toBe(200)
+      // A key that was sent and is wrong is never replaced by the cookie.
+      expect((await ask('/v1/admin/overview', { headers: { authorization: `Bearer ${KEY}` } })).status).toBe(401)
+      const user = await open(own, KEY)
+      for (const path of ['overview', 'sandboxes', 'snapshots', 'places', 'keys', 'limits']) expect((await ask(`/v1/admin/${path}`, {}, user.cookie)).status).toBe(401)
+      // Without a default owner an admin manages, and has no sandboxes of their own.
+      const manager = await open(shared, admin)
+      expect(manager.who).toEqual({ object: 'session', owner: null, role: 'admin' })
+      expect((await ask('/v1/admin/overview', {}, manager.cookie, shared)).status).toBe(200)
+      expect((await ask('/v1/sandboxes', {}, manager.cookie, shared)).status).toBe(401)
+    } finally { await own.close(); await shared.close() }
   })
 
   it('ends when its key is revoked', async () => {

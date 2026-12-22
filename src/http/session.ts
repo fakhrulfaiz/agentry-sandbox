@@ -5,6 +5,8 @@
  * What comes out of a sandbox is served from this same address, so the cookie is worth less than a key (`mayUse`):
  * it reaches only the desktop's two ports, needs the page's own Origin to change anything, and what a sandbox answers
  * is marked `sandbox` so that a browser never runs it as part of the page.
+ *
+ * An admin key opens the same page with the parts that manage the service.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type http from 'node:http'
@@ -14,8 +16,11 @@ const DAYS = 7
 /** The desktop image's VNC socket and its screen server. */
 const SCREEN_PORTS = new Set(['6080', '6081'])
 
+/** `user` reaches what is their own; `admin` also `/v1/admin/*`. The page shows each role its views (`web/src/views.tsx`). */
+export type Role = 'user' | 'admin'
+
 /** `key` names the key it was made with, never the key itself, so that revoking it ends the session. */
-export interface Session { owner: string; key: string; until: number }
+export interface Session { owner: string | null; key: string; until: number }
 
 export const INERT = { 'content-security-policy': "default-src 'none'; sandbox", 'x-content-type-options': 'nosniff' }
 
@@ -23,7 +28,7 @@ export function createSessions(secret: string, now: () => number = Date.now) {
   const sign = (body: string) => createHmac('sha256', secret).update(`page-session:${body}`).digest('base64url')
   const cookie = (value: string, seconds: number) => `${NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${String(seconds)}`
   return {
-    open(owner: string, key: string): string {
+    open(owner: string | null, key: string): string {
       const body = Buffer.from(JSON.stringify({ owner, key, until: now() + DAYS * 86_400_000 } satisfies Session)).toString('base64url')
       return cookie(`${body}.${sign(body)}`, DAYS * 86_400)
     },

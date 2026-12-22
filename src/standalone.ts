@@ -38,7 +38,7 @@ const defaults: Record<string, string> = {
 }
 for (const [name, value] of Object.entries(defaults)) if (!env[name]?.trim()) env[name] = value
 
-console.log(`[agentry-sandbox] data and keys: ${dir} (the key for programs is "key" in keys.json, the one for /admin is "admin_key")`)
+console.log(`[agentry-sandbox] data and keys: ${dir} (in keys.json, "key" is for programs, and "admin_key" opens everything on the page)`)
 await import('./main.ts')
 // The part after # stays in the browser; the page signs in with it and takes it out of the address.
-console.log(`[agentry-sandbox] open http://127.0.0.1:${env.AGENTRY_SANDBOX_PORT?.trim() || '3090'}/#key=${keys.key}`)
+console.log(`[agentry-sandbox] open http://127.0.0.1:${env.AGENTRY_SANDBOX_PORT?.trim() || '3090'}/#key=${keys.admin_key}`)

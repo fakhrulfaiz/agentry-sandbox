@@ -13,7 +13,7 @@ pnpm install
 pnpm standalone            # prints the address of the page, with your key in it
 ```
 
-The first start makes `~/.agentry-sandbox` (`AGENTRY_SANDBOX_DATA_DIR` changes it) with `keys.json`, the database `sandbox.db` (SQLite), snapshots, and the folders of sandboxes without a container. `key` in `keys.json` is for programs, `admin_key` for the admin page. Every sandbox made with `key` is yours, so no `X-Agentry-Owner` header is needed.
+The first start makes `~/.agentry-sandbox` (`AGENTRY_SANDBOX_DATA_DIR` changes it) with `keys.json`, the database `sandbox.db` (SQLite), snapshots, and the folders of sandboxes without a container. `key` in `keys.json` is for programs, `admin_key` opens everything on the page. Every sandbox made with `key` is yours, so no `X-Agentry-Owner` header is needed.
 
 ```sh
 KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
@@ -25,9 +25,18 @@ There are two images to choose from: the standard one (default) and the desktop 
 
 ### The page
 
-Open the printed address once; the browser then stays signed in for 7 days. The page makes, starts, stops and deletes sandboxes, and has a terminal and the files of each. A desktop also shows its screen live: you watch until you press **Take control**. `/admin` is a separate page with its own key.
+Open the printed address once; the browser then stays signed in for 7 days. The page makes, starts, stops and deletes sandboxes, and has a terminal and the files of each. A desktop also shows its screen live: you watch until you press **Take control**.
 
-With Agentry, sign in with an access key made on `/admin`. A key of the Agentry API itself does not work there.
+The key you sign in with decides what you see. The printed address uses the admin key, so it opens everything.
+
+| | Access key | Admin key |
+| --- | --- | --- |
+| Your own sandboxes, their snapshots and network logs, your usage | yes | yes |
+| Overview, everybody's sandboxes and snapshots, places, access keys, limits | no | yes |
+
+The service checks this too, not only the page.
+
+With Agentry, sign in with an access key, or with an admin key to manage the service. An admin key opens no sandboxes of its own there, unless `AGENTRY_SANDBOX_DEFAULT_OWNER` names a user. A key of the Agentry API itself does not work there.
 
 ### Without a container
 
@@ -87,7 +96,7 @@ With Agentry, sign in with an access key made on `/admin`. A key of the Agentry 
    | `AGENTRY_SANDBOX_MAX_CPUS` / `_MAX_MEMORY_MB` | `4` / `8192` | the most a template may ask for (400 if more) |
    | `AGENTRY_SANDBOX_OWNER_LIMITS` | — | per-owner overrides, JSON: `{"alice":{"maxPerOwner":10,"maxRunningPerOwner":4,"maxCreatesPerHour":50}}` |
 
-   **Admin page:** `AGENTRY_SANDBOX_ADMIN_KEYS` (optional, same `sha256:<hex>` format, must differ from the API keys) turns on `http://<host>:<port>/admin`: one HTML page (no build) with the service overview, every user's sandboxes (start, stop, delete) and the limits, which can be changed there live. Saved limit overrides are kept in the database (`settings` table) and win over the environment until "Reset to defaults". Its API is `/v1/admin/overview`, `/v1/admin/sandboxes[/{id}[/start|stop]]` and `/v1/admin/limits` (GET, PUT `{ overrides }`, DELETE), admin key only. Without admin keys the page says how to turn it on and `/v1/admin/*` answers 404.
+   **Admin:** `AGENTRY_SANDBOX_ADMIN_KEYS` (optional, same `sha256:<hex>` format, must differ from the API keys) turns on managing the service: who signs in on the page with it also sees the overview, every user's sandboxes and snapshots, places, access keys and the limits, which can be changed there live. Saved limit overrides are kept in the database (`settings` table) and win over the environment until "Reset to defaults". The API is `/v1/admin/overview`, `/v1/admin/sandboxes[/{id}[/start|stop]]` and `/v1/admin/limits` (GET, PUT `{ overrides }`, DELETE), for an admin key, or a page signed in with one. Without admin keys `/v1/admin/*` answers 404.
 
 6. Run in herdr: `hc run --bg --no-parent --outlive-parent --name agentry-sandbox bash scripts/dev.sh`, then `AGENTRY_SANDBOX_KEY=<key> pnpm exec tsx scripts/smoke.ts`. `scripts/dev.sh` reads `AGENTRY_SANDBOX_KEY`, `AGENTRY_SANDBOX_SECRET` and `AGENTRY_SANDBOX_ADMIN_KEY` from the Agentry API's git-ignored `.env` (`~/code/dsh-agents-api/.env`, or `AGENTRY_ENV_FILE`), hashes the keys and finds the database password from the `agentry-postgres` container.
 
@@ -143,7 +152,7 @@ MCP clients get `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` 
 
 ## SSH machine places
 
-A place of kind "Machine over SSH" (added on the admin page like a Docker-over-SSH place: address, private key, test, confirm the host key) runs sandboxes directly on a Linux machine, with no container. There is no isolation between sandboxes and the agent has the SSH user's sudo, so use it only for a machine you are happy to give agents.
+A place of kind "Machine over SSH" (added on the page under **Places**, like a Docker-over-SSH place: address, private key, test, confirm the host key) runs sandboxes directly on a Linux machine, with no container. There is no isolation between sandboxes and the agent has the SSH user's sudo, so use it only for a machine you are happy to give agents.
 
 - **Requirements:** Linux x86_64 or aarch64 with glibc, an SSH user with passwordless sudo (and no `requiretty` for that user), and `iptables` (and `ip6tables` when the machine has IPv6).
 - **What Agentry writes:** `~/.agentry/bin` (the envd binary), `~/.agentry/sandboxes/<id>/` (its metadata, pid and log), the sandbox's workspace path (default `/workspace`, created and owned by the SSH user), `/opt/agentry/dsh` (the DSH runtime, shared by the machine's sandboxes, the previous one kept as `dsh.prev`), and per-sandbox firewall rules tagged `agentry-<id>`.
@@ -155,7 +164,7 @@ A place of kind "Machine over SSH" (added on the admin page like a Docker-over-S
 
 ## E2B places
 
-A place of kind "E2B (hosted)" runs sandboxes on [E2B](https://e2b.dev)'s hosted sandboxes instead of a machine you run. Add it on the admin page with an E2B API key and a template (an E2B template id or name, default `base`; E2B uses templates, so a sandbox template's `image` is refused). The key is stored encrypted and never returned.
+A place of kind "E2B (hosted)" runs sandboxes on [E2B](https://e2b.dev)'s hosted sandboxes instead of a machine you run. Add it under **Places** with an E2B API key and a template (an E2B template id or name, default `base`; E2B uses templates, so a sandbox template's `image` is refused). The key is stored encrypted and never returned.
 
 - **Pause, not kill:** sandboxes are created with auto-pause. When E2B's timeout (`timeout_s`, default 3600) runs out the sandbox is paused with its files and memory kept, and the next request resumes it. While a sandbox is in use the service keeps pushing the timeout out. Stop pauses, start resumes, delete kills.
 - **Reach:** envd is reached through E2B's shared sandbox host (`https://sandbox.e2b.app`) with the sandbox id and E2B's per-sandbox access token as headers. The token is kept sealed apart from the sandbox record and is never returned to a client.

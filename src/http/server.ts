@@ -7,10 +7,9 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { ArchiveError } from '../snapshots/archive.ts'
-import { fileURLToPath } from 'node:url'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
 import { HostKeyChangedError, type Driver } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
@@ -23,7 +22,7 @@ import { handleMcp } from '../mcp/handler.ts'
 import { createOwnerKeys, keyToWire } from './owner-keys.ts'
 import { createPage } from './page.ts'
 import { relay } from './relay.ts'
-import { createSessions, INERT, mayUse, sameOrigin } from './session.ts'
+import { createSessions, INERT, mayUse, sameOrigin, type Role } from './session.ts'
 import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
 
 class PlaceInUseError extends Error {
@@ -223,16 +222,6 @@ const HOST_KEY = /^SHA256:[A-Za-z0-9+/]{20,}={0,2}$/
 
 const list = <T>(data: T[]) => ({ object: 'list', data })
 
-/** The admin page (one HTML file, no build), read once at startup. */
-function loadAdminPage(): string {
-  try {
-    return readFileSync(fileURLToPath(new URL('../admin/index.html', import.meta.url)), 'utf8')
-  } catch {
-    return ADMIN_OFF_PAGE
-  }
-}
-const ADMIN_OFF_PAGE = '<!doctype html><meta charset="utf-8"><title>Agentry Sandbox</title><p style="font:16px system-ui;margin:3rem">The admin page is off. Set <code>AGENTRY_SANDBOX_ADMIN_KEYS</code> and restart the service.</p>'
-
 // ---- routing -------------------------------------------------------------
 
 interface Ctx {
@@ -328,7 +317,6 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
   const keyHashes = config.apiKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
   const adminHashes = config.adminKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
-  const adminPage = loadAdminPage()
   const ownerKeys = createOwnerKeys(store)
   const sessions = createSessions(config.secret)
   const page = createPage()
@@ -635,22 +623,29 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     return keyHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))
   }
 
-  /** The key a presented token is, as a session remembers it, with its owner. */
-  async function identify(token: string): Promise<{ owner: string; key: string } | undefined> {
-    const bound = await ownerKeys.find(token)
-    if (bound) return { owner: bound.owner, key: bound.id }
+  /** Who a session is: whose sandboxes it opens (nobody's for an admin without a default owner), and what it may do besides. */
+  interface Person { owner: string | null; role: Role }
+
+  /** The key a presented token is, as a session remembers it, with who that is. */
+  async function identify(token: string): Promise<Person & { key: string } | undefined> {
     const digest = createHash('sha256').update(token).digest()
-    if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: serviceKeyId(digest) }
+    if (adminHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('admin', digest), role: 'admin' }
+    const bound = await ownerKeys.find(token)
+    if (bound) return { owner: bound.owner, key: bound.id, role: 'user' }
+    if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('service', digest), role: 'user' }
     return undefined
   }
-  const serviceKeyId = (digest: Buffer) => `service:${digest.toString('hex').slice(0, 16)}`
+  const keyId = (kind: 'service' | 'admin', digest: Buffer) => `${kind}:${digest.toString('hex').slice(0, 16)}`
 
-  /** The owner of the page's session, while the key it was opened with is still good. */
-  async function sessionOwner(req: http.IncomingMessage): Promise<string | undefined> {
+  /** Who the page's session is, while the key it was opened with is still good. */
+  async function personOf(req: http.IncomingMessage): Promise<Person | undefined> {
     const s = sessions.read(req)
     if (!s) return undefined
-    const good = s.key.startsWith('service:') ? config.defaultOwner === s.owner && keyHashes.some((h) => serviceKeyId(h) === s.key) : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
-    return good ? s.owner : undefined
+    const admin = s.key.startsWith('admin:')
+    const good = admin || s.key.startsWith('service:')
+      ? config.defaultOwner === s.owner && (admin ? adminHashes : keyHashes).some((h) => keyId(admin ? 'admin' : 'service', h) === s.key)
+      : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
+    return good ? { owner: s.owner, role: admin ? 'admin' : 'user' } : undefined
   }
 
   /** Whose request this is: a service key names its owner, an owner's key is its owner, and so is the page's cookie. */
@@ -663,8 +658,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     }
     const token = bearerOf(req)
     // A key that was sent and is wrong is never replaced by the cookie.
-    const owner = token === undefined ? await sessionOwner(req) : await ownerKeys.ownerOf(token)
-    if (owner === undefined) throw new HttpError(401, 'unauthorized', 'a valid API key is required')
+    const owner = token === undefined ? (await personOf(req))?.owner : await ownerKeys.ownerOf(token)
+    if (owner === undefined || owner === null) throw new HttpError(401, 'unauthorized', 'a valid API key is required')
     const refused = token === undefined ? mayUse(req, path, upgrade) : undefined
     if (refused) throw new HttpError(403, 'forbidden', refused)
     return { owner, cookie: token === undefined }
@@ -865,23 +860,23 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       try {
         if (url.pathname === '/v1/health' && method === 'GET') return send(res, 200, { ok: true })
         if ((url.pathname === '/admin' || url.pathname === '/admin/') && method === 'GET') {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
-          res.end(adminHashes.length > 0 ? adminPage : ADMIN_OFF_PAGE)
-          return
+          // It was a page of its own once.
+          res.writeHead(302, { location: '/#/overview' })
+          return res.end()
         }
         if (method === 'GET' && page(url.pathname, res)) return
         if (url.pathname === '/v1/session') {
           if (method === 'GET') {
-            const owner = await sessionOwner(req)
-            return owner === undefined ? fail(res, 401, 'unauthorized', 'not signed in') : send(res, 200, { object: 'session', owner })
+            const person = await personOf(req)
+            return person === undefined ? fail(res, 401, 'unauthorized', 'not signed in') : send(res, 200, { object: 'session', ...person })
           }
           if (!sameOrigin(req)) return fail(res, 403, 'forbidden', 'this must come from the page itself')
           if (method === 'POST') {
             const { key } = await readJson(req)
             const who = typeof key === 'string' ? await identify(key.trim()) : undefined
-            if (!who) return fail(res, 401, 'unauthorized', 'That key does not work here. Use an access key made on the admin page.')
+            if (!who) return fail(res, 401, 'unauthorized', 'That key does not work here. Use the admin key, or an access key.')
             res.setHeader('set-cookie', sessions.open(who.owner, who.key))
-            return send(res, 200, { object: 'session', owner: who.owner })
+            return send(res, 200, { object: 'session', owner: who.owner, role: who.role })
           }
           if (method === 'DELETE') {
             res.setHeader('set-cookie', sessions.end())
@@ -890,7 +885,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         }
         if (url.pathname.startsWith('/v1/admin/')) {
           if (adminHashes.length === 0) return fail(res, 404, 'not_found', 'the admin surface is off (set AGENTRY_SANDBOX_ADMIN_KEYS)')
-          if (!adminAuthorized(req)) return fail(res, 401, 'unauthorized', 'a valid admin key is required')
+          // A key that was sent and is wrong is never replaced by the cookie.
+          if (bearerOf(req) !== undefined ? !adminAuthorized(req) : (await personOf(req))?.role !== 'admin') return fail(res, 401, 'unauthorized', 'a valid admin key is required')
+          const refused = bearerOf(req) === undefined ? mayUse(req, url.pathname) : undefined
+          if (refused) return fail(res, 403, 'forbidden', refused)
           let adminBody: Promise<Record<string, unknown>> | undefined
           const result = await dispatchAdmin(method, url.pathname, () => (adminBody ??= readJson(req)), url.searchParams)
           return send(res, result.status, result.body)
@@ -900,7 +898,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
           if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(config.defaultOwner !== null && authorized(req)))) {
             res.setHeader('www-authenticate', 'Bearer')
-            return fail(res, 401, 'unauthorized', 'a valid access key is required (create one on the admin page)')
+            return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
           return await handleMcp(req, res, token, () => (mcpBody ??= readJson(req)))

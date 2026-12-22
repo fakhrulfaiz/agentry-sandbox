@@ -1,6 +1,8 @@
 import {
   BoxIcon,
+  CameraIcon,
   CheckIcon,
+  GlobeIcon,
   LaptopIcon,
   LoaderCircleIcon,
   LogOutIcon,
@@ -17,6 +19,7 @@ import { cn } from "cn"
 import { Commands } from "@/components/commands"
 import { Files } from "@/components/files"
 import { Field, Problem, Quiet } from "@/components/form"
+import { NetworkSites } from "@/components/network-log"
 import { NewSandboxForm } from "@/components/new-sandbox"
 import { Screen } from "@/components/screen"
 import { ThemeButton } from "@/components/theme-button"
@@ -32,12 +35,15 @@ import {
 import { Input } from "@/components/ui/input"
 import {
   api,
-  ApiError,
   isDesktop,
   type NewSandbox,
   type Sandbox,
   said,
+  type Session,
+  SIGNED_OUT,
+  STATES,
 } from "@/lib/api"
+import { viewsOf } from "@/views"
 
 const Terminal = lazy(() =>
   import("@/components/terminal").then((m) => ({ default: m.Terminal }))
@@ -45,13 +51,6 @@ const Terminal = lazy(() =>
 const HERE = "this-computer"
 const EVERY_MS = 2_000
 
-const STATES: Record<Sandbox["state"], string> = {
-  provisioning: "Being made",
-  running: "Running",
-  stopped: "Stopped",
-  failed: "Failed",
-  deleting: "Being deleted",
-}
 const STAGES: Record<string, string> = {
   pulling_image: "Downloading the image",
   starting: "Starting",
@@ -92,7 +91,7 @@ function State({ state }: { state: Sandbox["state"] }) {
   )
 }
 
-function SignIn({ onDone }: { onDone: (owner: string) => void }) {
+function SignIn({ onDone }: { onDone: (who: Session) => void }) {
   const [key, setKey] = useState("")
   const [problem, setProblem] = useState("")
   return (
@@ -101,16 +100,13 @@ function SignIn({ onDone }: { onDone: (owner: string) => void }) {
         className="grid w-88 max-w-full gap-4 rounded-xl border bg-card p-6"
         onSubmit={(e) => {
           e.preventDefault()
-          api.signIn(key).then(
-            (s) => onDone(s.owner),
-            (e) => setProblem(said(e))
-          )
+          api.signIn(key).then(onDone, (e) => setProblem(said(e)))
         }}
       >
         <h1 className="text-lg font-semibold">Agentry Sandbox</h1>
         <Field
           label="Key"
-          note="An access key from the admin page, or “key” in keys.json when the service runs on its own."
+          note="An access key, or the admin key. When the service runs on its own, it is “admin_key” in keys.json."
         >
           {(id) => (
             <Input
@@ -145,9 +141,12 @@ function Detail(props: {
   const [tab, setTab] = useState(tabs[0])
   const [doing, setDoing] = useState("")
   const [problem, setProblem] = useState("")
+  const [done, setDone] = useState("")
+  const [log, setLog] = useState(false)
   const act = (what: string, fn: () => Promise<unknown>) => {
     setDoing(what)
     setProblem("")
+    setDone("")
     fn()
       .catch((e) => setProblem(said(e)))
       .finally(() => {
@@ -162,7 +161,31 @@ function Detail(props: {
         <h2 className="min-w-0 truncate text-lg font-semibold">{s.name}</h2>
         <State state={s.state} />
         <Problem>{problem}</Problem>
+        <p role="status" className="text-sm text-muted-foreground">
+          {done}
+        </p>
         <div className="ml-auto flex gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setLog(true)}>
+            <GlobeIcon /> Network log
+          </Button>
+          {s.state === "running" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!!doing}
+              title="Saves a copy of its files"
+              onClick={() => {
+                setProblem("")
+                setDone("")
+                api.saveSnapshot(s.id).then(
+                  () => setDone("Being saved. See Snapshots."),
+                  (e) => setProblem(said(e))
+                )
+              }}
+            >
+              <CameraIcon /> Snapshot
+            </Button>
+          )}
           {s.state === "running" ? (
             <Button
               size="sm"
@@ -200,6 +223,9 @@ function Detail(props: {
           </p>
         )}
       </header>
+      <Dialog open={log} onOpenChange={setLog}>
+        {log && <NetworkSites name={s.name} ask={() => api.sites(s.id)} />}
+      </Dialog>
       {running ? (
         <>
           <div
@@ -257,7 +283,30 @@ function Detail(props: {
   )
 }
 
-function Home({ owner, onLeave }: { owner: string; onLeave: () => void }) {
+/** The view the address names (`/#/places`); "" for the sandboxes. */
+const named = () => /^#\/([\w-]+)$/.exec(location.hash)?.[1] ?? ""
+const go = (view: string) => {
+  location.hash = view ? `/${view}` : "/"
+}
+
+const row = (on: boolean) =>
+  cn(
+    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50",
+    on && "bg-sidebar-accent"
+  )
+
+function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
+  const views = viewsOf(who)
+  const [asked, setAsked] = useState(named)
+  useEffect(() => {
+    const read = () => setAsked(named())
+    window.addEventListener("hashchange", read)
+    return () => window.removeEventListener("hashchange", read)
+  }, [])
+  const has = who.owner !== null
+  // Somebody without sandboxes of their own starts at the first view.
+  const view = views.find((v) => v.id === asked) ?? (has ? undefined : views[0])
+
   const [all, setAll] = useState<Sandbox[]>()
   const [chosen, setChosen] = useState<string>()
   const [making, setMaking] = useState(false)
@@ -273,11 +322,11 @@ function Home({ owner, onLeave }: { owner: string; onLeave: () => void }) {
       setOffline("")
       return found
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) onLeave()
-      else setOffline(said(e))
+      setOffline(said(e))
     }
-  }, [onLeave])
+  }, [])
   useEffect(() => {
+    if (!has) return
     let timer: ReturnType<typeof setTimeout>
     let over = false
     const next = async () => {
@@ -289,10 +338,11 @@ function Home({ owner, onLeave }: { owner: string; onLeave: () => void }) {
       over = true
       clearTimeout(timer)
     }
-  }, [load])
+  }, [load, has])
 
   const create = async (body: NewSandbox) => {
     setMaking(false)
+    go("")
     setProblem("")
     known.current = new Set(all?.map((s) => s.id))
     const made = api.create(body)
@@ -314,44 +364,67 @@ function Home({ owner, onLeave }: { owner: string; onLeave: () => void }) {
     <div className="flex h-svh max-md:flex-col">
       <aside className="flex w-64 shrink-0 flex-col gap-3 border-r bg-sidebar p-3 max-md:w-full max-md:border-r-0 max-md:border-b">
         <h1 className="px-1 text-base font-semibold">Agentry Sandbox</h1>
-        <Button onClick={() => setMaking(true)}>
-          <PlusIcon /> New sandbox
-        </Button>
-        <nav aria-label="Sandboxes" className="min-h-0 flex-1 overflow-auto">
-          {all?.map((s) => {
-            const Icon = kindIcon(s)
-            return (
-              <button
-                key={s.id}
-                aria-current={s.id === current?.id}
-                onClick={() => setChosen(s.id)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50",
-                  s.id === current?.id && "bg-sidebar-accent"
-                )}
-              >
-                <Icon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">
-                  {s.name}
-                </span>
-                <State state={s.state} />
-              </button>
-            )
-          })}
-        </nav>
+        {has && (
+          <Button onClick={() => setMaking(true)}>
+            <PlusIcon /> New sandbox
+          </Button>
+        )}
+        <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto max-md:max-h-48">
+          {has && (
+            <nav aria-label="Sandboxes">
+              {all?.map((s) => {
+                const Icon = kindIcon(s)
+                const on = !view && s.id === current?.id
+                return (
+                  <button
+                    key={s.id}
+                    aria-current={on}
+                    onClick={() => {
+                      setChosen(s.id)
+                      go("")
+                    }}
+                    className={row(on)}
+                  >
+                    <Icon className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    <State state={s.state} />
+                  </button>
+                )
+              })}
+            </nav>
+          )}
+          {[
+            { title: "Yours", list: views.filter((v) => v.own) },
+            { title: "Admin", list: views.filter((v) => !v.own) },
+          ].map(
+            ({ title, list }) =>
+              list.length > 0 && (
+                <nav key={title} aria-label={title}>
+                  <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                    {title}
+                  </h2>
+                  {list.map((v) => (
+                    <a
+                      key={v.id}
+                      href={`#/${v.id}`}
+                      aria-current={v === view ? "page" : undefined}
+                      className={row(v === view)}
+                    >
+                      <v.icon className="size-4 shrink-0 text-muted-foreground" />
+                      {v.name}
+                    </a>
+                  ))}
+                </nav>
+              )
+          )}
+        </div>
         <Problem>{offline}</Problem>
         <div className="flex flex-wrap items-center gap-1 text-sm">
           <ThemeButton />
-          <a
-            className="rounded px-2 py-1 text-[0.8rem] font-medium hover:underline"
-            href="/admin"
-          >
-            Admin
-          </a>
           <Button
             size="sm"
             variant="ghost"
-            title={`Signed in as ${owner}`}
+            title={`Signed in as ${who.owner ?? who.role}`}
             onClick={() => void api.signOut().finally(onLeave)}
           >
             <LogOutIcon /> Sign out
@@ -373,7 +446,9 @@ function Home({ owner, onLeave }: { owner: string; onLeave: () => void }) {
             </Button>
           </div>
         )}
-        {current ? (
+        {view ? (
+          view.show(who)
+        ) : current ? (
           <Detail
             key={current.id}
             sandbox={current}
@@ -447,15 +522,15 @@ const first = given
   : api.session()
 
 export function App() {
-  const [owner, setOwner] = useState<string | null>()
+  const [who, setWho] = useState<Session | null>()
+  const leave = useCallback(() => setWho(null), [])
   useEffect(() => {
-    first.then(
-      (s) => setOwner(s.owner),
-      () => setOwner(null)
-    )
-  }, [])
-  const leave = useCallback(() => setOwner(null), [])
-  if (owner === undefined) return null
-  if (owner === null) return <SignIn onDone={setOwner} />
-  return <Home owner={owner} onLeave={leave} />
+    first.then(setWho, leave)
+    const again = () => void api.session().catch(leave)
+    window.addEventListener(SIGNED_OUT, again)
+    return () => window.removeEventListener(SIGNED_OUT, again)
+  }, [leave])
+  if (who === undefined) return null
+  if (who === null) return <SignIn onDone={setWho} />
+  return <Home who={who} onLeave={leave} />
 }
