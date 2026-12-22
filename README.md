@@ -1,20 +1,58 @@
 # Agentry Sandbox
 
-Hardened Docker sandboxes on demand for Agentry agents. Each sandbox is one container running E2B's open-source `envd` (processes, terminals, files), reached only through this service's authenticated relay. The Agentry API uses it as its `sandbox` environment provider; browsers never talk to it.
+Hardened Docker sandboxes on demand for Agentry agents. Each sandbox is one container running E2B's open-source `envd` (processes, terminals, files), reached only through this service's authenticated relay. The Agentry API uses it as its `sandbox` environment provider; with Agentry, browsers never talk to it. It also has a page of its own.
 
 **New here?** Read [`docs/overview.md`](docs/overview.md): what the service is, how envd and the DeepSeek Harness helper fit in, places and drivers, and how the Agentry API uses it.
 
-## Setup (development)
+## Run it on its own
+
+One command, with no Agentry, no Postgres and no settings. It needs Node 24 and pnpm 11, and Docker for real sandboxes.
+
+```sh
+pnpm install
+pnpm standalone            # prints the address of the page, with your key in it
+```
+
+The first start makes `~/.agentry-sandbox` (`AGENTRY_SANDBOX_DATA_DIR` changes it) with `keys.json`, the database `sandbox.db` (SQLite), snapshots, and the folders of sandboxes without a container. `key` in `keys.json` is for programs, `admin_key` for the admin page. Every sandbox made with `key` is yours, so no `X-Agentry-Owner` header is needed.
+
+```sh
+KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+curl -X POST http://127.0.0.1:3090/v1/sandboxes -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"first"}'
+claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
+```
+
+There are two images to choose from: the standard one (default) and the desktop (`ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1`, which includes a browser). An image is only downloaded when a sandbox first uses it. DeepSeek Harness's helper is left out here; set `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` if the Agentry API is to use this service.
+
+### The page
+
+Open the printed address once; the browser then stays signed in for 7 days. The page makes, starts, stops and deletes sandboxes, and has a terminal and the files of each. A desktop also shows its screen live: you watch until you press **Take control**. `/admin` is a separate page with its own key.
+
+With Agentry, sign in with an access key made on `/admin`. A key of the Agentry API itself does not work there.
+
+### Without a container
+
+`"place": "this-computer"` runs the sandbox directly on this computer. **It is not isolated:** its commands can do whatever you can. Use it for your own work, not for code you do not trust.
+
+- It works in a new folder, or in one of yours with `"workspace_path": "/home/you/project"`. Deleting the sandbox deletes the new folder, and never one of yours.
+- Commands do not see the keys of this service. Stop, and stopping the service, end what they started, unless a program moved itself to a session of its own.
+- Files, commands, input and port preview work. Terminals, watching folders, packages, network and resource limits do not.
+- Linux and macOS (tried on Linux only). On Windows use Docker.
+- It is on for `pnpm standalone` and off otherwise (`AGENTRY_SANDBOX_THIS_COMPUTER=on`). When it is on, everyone with a key of the service can run commands as the user the service runs as.
+
+## Setup (development, or with Agentry)
 
 1. Node 24 + pnpm 11 (`export PATH=$HOME/.nvm/versions/node/v24.19.0/bin:$PATH`), Docker running.
 2. `pnpm install`
-3. `pnpm images:build` — builds `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` (envd from the pinned upstream commit), `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` (DeepSeek Harness's remote helper and Node, injected into every sandbox at `/opt/agentry/dsh`), `ghcr.io/fakhrulfaiz/agentry-sandbox:1` (default image), `ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1` (Chromium and Playwright MCP), `ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1` (the standard image plus Chromium, Playwright MCP and a virtual screen: Xvnc `:99` at 1280x800, openbox, a taskbar, a persistent Chromium or, when chosen and allowed, Chrome, Edge or Brave installed on the desktop at first start (Firefox as an extra app), `GET /screen.png`, `/screen.json`, `/stream.mjpg`, `/control` and `/input` on port 6081, and VNC over WebSocket on 6080) and `ghcr.io/fakhrulfaiz/agentry-netguard:1` (firewall helper) and `ghcr.io/fakhrulfaiz/agentry-egress:1` (the egress proxy for "only these sites"). The same images are published (linux/amd64 and linux/arm64) to GHCR by `.github/workflows/images.yml` on every push to `main`; remote Docker places pull them from there, so a remote host needs no local build.
+3. `pnpm images:build` — builds `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` (envd from the pinned upstream commit), `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` (DeepSeek Harness's remote helper and Node, injected into every sandbox at `/opt/agentry/dsh`), `ghcr.io/fakhrulfaiz/agentry-sandbox:1` (default image), `ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1` (Chromium and Playwright MCP), `ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1` (the standard image plus Chromium, Playwright MCP and a virtual screen: Xvnc `:99` at 1280x800, openbox, a taskbar, a persistent Chromium or, when chosen and allowed, Chrome, Edge or Brave installed on the desktop at first start (Firefox as an extra app), `GET /screen.png`, `/screen.json`, `/stream.mjpg`, `/control` and `/input` on port 6081, and VNC over WebSocket on 6080) and `ghcr.io/fakhrulfaiz/agentry-network:1` (both network helpers: the firewall rules, and the egress proxy for "only these sites"). The same images are published (linux/amd64 and linux/arm64) to GHCR by `.github/workflows/images.yml` on every push to `main`; remote Docker places pull them from there, so a remote host needs no local build.
 4. A Postgres database: `createdb agentry_sandbox` (migrations run at startup).
 5. Environment:
 
    | Variable | Default | |
    |---|---|---|
-   | `AGENTRY_SANDBOX_DATABASE_URL` | — | required |
+   | `AGENTRY_SANDBOX_DATABASE_URL` | — | required; `postgres://...`, or `sqlite:<file>` for one person on one computer |
+   | `AGENTRY_SANDBOX_DEFAULT_OWNER` | — | whose sandboxes a request without `X-Agentry-Owner` is about, also on `/mcp`; unset: the header is required. Leave it unset with Agentry |
+   | `AGENTRY_SANDBOX_THIS_COMPUTER` | `off` | `on` offers sandboxes without a container (see above) |
+   | `AGENTRY_SANDBOX_DATA_DIR` | `~/.agentry-sandbox` | where those keep their folders |
    | `AGENTRY_SANDBOX_API_KEYS` | — | required; comma-separated `sha256:<hex>` (`pnpm exec tsx scripts/hash-key.ts <key>`) |
    | `AGENTRY_SANDBOX_SECRET` | — | required, ≥ 32 bytes; **keep it stable** (each sandbox's envd token is derived from it) |
    | `AGENTRY_SANDBOX_HOST` / `_PORT` | `127.0.0.1` / `3090` | |
@@ -98,7 +136,7 @@ MCP clients get `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` 
 
 - **Container wall:** default seccomp, `CapDrop: ALL` plus a short list (no `NET_RAW`, `NET_ADMIN`, `SYS_ADMIN`), not privileged, no bind mounts, no Docker socket, pids/cpu/memory limits; gVisor with one setting.
 - **Inside:** the agent is `agent` (uid 1000) with passwordless sudo — full freedom within its container.
-- **Network:** each owner gets a bridge with inter-container traffic off; firewall rules (tagged `agentry-…`, re-checked on every start) let sandboxes reach the internet but not the Docker host, the LAN, private ranges or metadata addresses. A template's `network` is `open` (the above), `off` (no outbound connections) or `sites`: the sandbox may open new connections only to the **egress proxy** (`ghcr.io/fakhrulfaiz/agentry-egress:1`, one `agentry-egress` container per Docker host, joined to each owner network that has such a sandbox at `.254`). The proxy handles `CONNECT` (HTTPS, not decrypted) and plain HTTP, allows only the hosts in the template's `allowed_sites` (`github.com`, `*.github.com`, `api.example.com:8443`; at most 200; ports 80 and 443 by default), resolves names itself and refuses any address in a blocked range, so a listed name cannot be pointed at the LAN. The sandbox gets `HTTP_PROXY`/`HTTPS_PROXY` (both cases) and `NO_PROXY=localhost,127.0.0.1` in every process, and the desktop browsers are started with the proxy; a program that ignores the variables simply cannot connect. The service talks to the proxy only through the Docker API (a list is a small file put into the container; the log is read from its output), so remote Docker places work the same and nothing is published. `GET /v1/sandboxes/{id}/network-log` returns what it reached (host, port, allowed, byte counts; no paths or bodies; 7 days, 5,000 per sandbox; open sandboxes are not logged). Change a sandbox's own policy at any time with `PUT /v1/sandboxes/{id}/network` `{ "network": "open"|"sites"|"off", "allowed_sites": ["github.com"] }`: a running sandbox takes it immediately, a stopped one at its next start. DNS lookups made by programs that ignore the proxy still go to Docker's resolver. E2B places offer only `open` and `off`.
+- **Network:** each owner gets a bridge with inter-container traffic off; firewall rules (tagged `agentry-…`, re-checked on every start) let sandboxes reach the internet but not the Docker host, the LAN, private ranges or metadata addresses. A template's `network` is `open` (the above), `off` (no outbound connections) or `sites`: the sandbox may open new connections only to the **egress proxy** (`ghcr.io/fakhrulfaiz/agentry-network:1`, one `agentry-egress` container per Docker host, joined to each owner network that has such a sandbox at `.254`). The proxy handles `CONNECT` (HTTPS, not decrypted) and plain HTTP, allows only the hosts in the template's `allowed_sites` (`github.com`, `*.github.com`, `api.example.com:8443`; at most 200; ports 80 and 443 by default), resolves names itself and refuses any address in a blocked range, so a listed name cannot be pointed at the LAN. The sandbox gets `HTTP_PROXY`/`HTTPS_PROXY` (both cases) and `NO_PROXY=localhost,127.0.0.1` in every process, and the desktop browsers are started with the proxy; a program that ignores the variables simply cannot connect. The service talks to the proxy only through the Docker API (a list is a small file put into the container; the log is read from its output), so remote Docker places work the same and nothing is published. `GET /v1/sandboxes/{id}/network-log` returns what it reached (host, port, allowed, byte counts; no paths or bodies; 7 days, 5,000 per sandbox; open sandboxes are not logged). Change a sandbox's own policy at any time with `PUT /v1/sandboxes/{id}/network` `{ "network": "open"|"sites"|"off", "allowed_sites": ["github.com"] }`: a running sandbox takes it immediately, a stopped one at its next start. DNS lookups made by programs that ignore the proxy still go to Docker's resolver. E2B places offer only `open` and `off`.
 - **Isolation:** a template's `isolation` is `standard` (runc) or `strong` (gVisor, `runsc`; not with GPUs). A place's probe reports whether `runsc` is installed, `GET /v1/backends` lists `strong` under `capabilities.isolation` only then, and a strong create elsewhere fails at once. `AGENTRY_SANDBOX_RUNTIME` stays the default for templates that do not say. Installing gVisor is the admin's job, on each Docker host: install `runsc` from gVisor's release page, run `sudo runsc install` (adds the runtime to `/etc/docker/daemon.json`) and `sudo systemctl restart docker`; confirm with `docker info --format '{{json .Runtimes}}'`. E2B places do not offer it.
 - **envd:** its port is published on `127.0.0.1` only (or reached on the container IP); every call needs the per-sandbox token `HMAC-SHA256(secret, sandboxId)`, which only this service knows and never stores.
 - **API:** bearer keys (stored as SHA-256 hashes), `X-Agentry-Owner` on every call, owner-scoped records; another owner's id is a 404.

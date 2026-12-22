@@ -700,7 +700,7 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { enum: [docker, docker-ssh, ssh-machine, e2b] }
+        kind: { enum: [docker, docker-ssh, ssh-machine, e2b, this-computer] }
         enabled: { type: boolean }
         default: { type: boolean }
         max_running: { type: [integer, "null"] }

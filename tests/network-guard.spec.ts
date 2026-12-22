@@ -81,7 +81,7 @@ describe.skipIf(!dockerAvailable)('network guard', () => {
   })
 
   it("stopping or deleting a sandbox removes its own rules, and the owner's network goes with the last sandbox (I6)", async () => {
-    const rules = async (tag: string) => (await runOnce(GUARD_IMAGE, [`iptables -S DOCKER-USER; iptables -S INPUT`], undefined, { privileged: true, hostNet: true })).output.split('\n').filter((l) => l.includes(tag)).length
+    const rules = async (tag: string) => (await runOnce(GUARD_IMAGE, [`iptables -S DOCKER-USER; iptables -S INPUT`], undefined, { privileged: true, hostNet: true, entrypoint: ['sh', '-c'] })).output.split('\n').filter((l) => l.includes(tag)).length
     const offId = newId()
     const offHandle = await backend.create(offId, OWNER, { network: false })
     const tag = `agentry-c-${offHandle.containerId!.slice(0, 12)}`

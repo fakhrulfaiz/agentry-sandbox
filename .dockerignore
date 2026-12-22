@@ -12,4 +12,5 @@ coverage
 docker/*
 !docker/entrypoint.sh
 images
-!images/egress/policy.ts
+!images/network/policy.ts
+web

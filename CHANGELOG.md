@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 2026-12-23: A page for people on `/`: make, start, stop and delete sandboxes, a terminal, files, and the live screen of a desktop with **Take control**. Sign in with an access key; it becomes a signed cookie (`/v1/session`) that ends when the key is revoked. What a sandbox answers through the relay can no longer run as a page of the service (`Content-Security-Policy: sandbox`), and with the cookie only the screen's ports (6080, 6081) can be opened. The source is in `web/`, the built page in `src/page/`.
+- 2026-12-23: Run the service on its own with one command: `pnpm standalone` makes its keys and keeps everything in `~/.agentry-sandbox`. No Postgres, no settings, no DeepSeek helper. New: a SQLite store (`AGENTRY_SANDBOX_DATABASE_URL=sqlite:<file>`; Postgres is unchanged and stays the choice with Agentry) and `AGENTRY_SANDBOX_DEFAULT_OWNER`.
+- 2026-12-23: Sandboxes without a container: the place `this-computer`, off unless `AGENTRY_SANDBOX_THIS_COMPUTER=on` (`pnpm standalone` turns it on). Not isolated. It speaks envd's protocol from a small server on 127.0.0.1, because envd needs root to start programs. No terminals or folder watching yet, and not on Windows.
+- 2026-12-23: **Publish `agentry-network:1` before deploying this version.** One image replaces `agentry-netguard` and `agentry-egress`. A running `agentry-egress` container keeps its old image and keeps working.
+- 2026-12-23: A port that is already in use is reported in one sentence.
+
 ## 0.4.1 - 2026-12-19
 
 - 2026-12-19: **Publish the helper image `agentry-dsh-runtime` 0.3.0-rc.4 before deploying Agentry API 0.7.0; the API refuses a helper of another version.** The helper image is now built at 0.3.0-rc.4. DSH runtime helper moves from DeepSeek Harness 0.2.2-rc.1 to 0.3.0-rc.4, matching the Agentry API's DSH pin (`dsh-v0.3.0-rc.4`). `images/dsh-runtime` `DSH_VERSION`, the default `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` (`ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4`), `images-build.sh`, `images.yml`, README and tests follow. An older helper connects without a clear error, then rc.4-only calls (for example `fs.writeBytes`) fail.

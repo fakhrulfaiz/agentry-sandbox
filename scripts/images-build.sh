@@ -13,5 +13,4 @@ docker build -t ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4 images/dsh-ru
 docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox:1 images/sandbox
 docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1 images/sandbox-browser
 docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1 images/sandbox-desktop
-docker build -t ghcr.io/fakhrulfaiz/agentry-netguard:1 images/netguard
-docker build -t ghcr.io/fakhrulfaiz/agentry-egress:1 images/egress
+docker build -t ghcr.io/fakhrulfaiz/agentry-network:1 images/network

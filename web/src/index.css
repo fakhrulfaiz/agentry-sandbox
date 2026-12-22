@@ -1,0 +1,185 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* As the computer is set, until a person chooses on the page (lib/theme.ts). */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(
+      :root:not([data-theme="light"]),
+      :root:not([data-theme="light"]) *
+    ) {
+      @slot;
+    }
+  }
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-edge: var(--edge);
+  --color-strong: var(--strong);
+  --color-board: var(--board);
+  --color-tile: var(--tile);
+  --shadow-node: var(--node-shadow);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --color-warn-wash: var(--warn-wash);
+  --color-bad-wash: var(--bad-wash);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* The colours of Agentry, with lines and small text strong enough to read (WCAG AA). */
+:root {
+  color-scheme: light dark;
+  --radius: 0.5rem;
+  --background: #dfe6f6;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #1f44b0;
+  --primary-foreground: #ffffff;
+  --secondary: #e4eaf8;
+  --secondary-foreground: #0a0a0a;
+  --muted: #edf1fa;
+  --muted-foreground: #4b5263;
+  --accent: #dfe7fb;
+  --accent-foreground: #0a0a0a;
+  --destructive: #9b0033;
+  --border: #cdd6ea;
+  --input: #858fa6;
+  --ring: #2a55d0;
+  --ok: #17692f;
+  --warn: #84480a;
+  --strong: #2450cc;
+  --board: #f3f7ff;
+  --edge: #7483a6;
+  --grid: #e3ebfb;
+  --grid-wide: #cfdcf6;
+  --tile: #ffffff;
+  --node-shadow:
+    0 1px 2px rgb(24 45 110 / 0.1), 0 4px 12px rgb(24 45 110 / 0.07);
+  --warn-wash: #fdf3df;
+  --bad-wash: #fbe9ee;
+  --sidebar: #dfe6f6;
+  --sidebar-accent: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover-foreground: #0a0a0a;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-accent-foreground: #0a0a0a;
+  --sidebar-primary: #19398d;
+  --sidebar-primary-foreground: #f3f5f9;
+  --sidebar-border: #c6d1e9;
+  --sidebar-ring: #19398d;
+}
+
+:root {
+  @variant dark {
+    --background: #0a0a0a;
+    --foreground: #f2f2f2;
+    --card: #171717;
+    --popover: #202020;
+    --primary: #9db6ff;
+    --secondary: #2d2d2d;
+    --muted: #232323;
+    --accent: #303030;
+    --border: #303030;
+    --input: #787878;
+    --ring: #9db6ff;
+    --board: #101010;
+    --edge: #808080;
+    --grid: #1a1a1a;
+    --tile: #212121;
+    --sidebar: #0a0a0a;
+    --primary-foreground: #0a0a0a;
+    --secondary-foreground: #fafafa;
+    --muted-foreground: #adadad;
+    --accent-foreground: #fafafa;
+    --destructive: #ff93a1;
+    --ok: #6bd595;
+    --warn: #f0b661;
+    --strong: #3f66e0;
+    --grid-wide: #262626;
+    --warn-wash: #2b2416;
+    --bad-wash: #351c22;
+    --sidebar-accent: #232323;
+    --card-foreground: #f2f2f2;
+    --popover-foreground: #f2f2f2;
+    --sidebar-foreground: #fafafa;
+    --sidebar-accent-foreground: #fafafa;
+    --sidebar-primary: #9db6ff;
+    --sidebar-primary-foreground: #0a0a0a;
+    --sidebar-border: #282828;
+    --sidebar-ring: #9db6ff;
+    --node-shadow:
+      0 1px 0 rgb(255 255 255 / 0.05) inset, 0 6px 16px rgb(0 0 0 / 0.35);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+/* Raised, as in Agentry. */
+[data-slot="button"].bg-strong {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 1px 2px rgb(16 24 48 / 0.28);
+}

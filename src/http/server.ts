@@ -16,12 +16,14 @@ import { HostKeyChangedError, type Driver } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
-import { normalizeSites } from '../../images/egress/policy.ts'
+import { normalizeSites } from '../../images/network/policy.ts'
 import { networkModeOf } from '../backends/network-mode.ts'
 import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateRecord, TemplateSpec } from '../store/types.ts'
 import { handleMcp } from '../mcp/handler.ts'
 import { createOwnerKeys, keyToWire } from './owner-keys.ts'
+import { createPage } from './page.ts'
 import { relay } from './relay.ts'
+import { createSessions, INERT, mayUse, sameOrigin } from './session.ts'
 import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
 
 class PlaceInUseError extends Error {
@@ -328,6 +330,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   const adminHashes = config.adminKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
   const adminPage = loadAdminPage()
   const ownerKeys = createOwnerKeys(store)
+  const sessions = createSessions(config.secret)
+  const page = createPage()
   const bearerOf = (req: http.IncomingMessage): string | undefined => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
 
   /** The admin surface takes only admin keys; an API key is refused there (and an admin key is refused on /v1). */
@@ -631,6 +635,41 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     return keyHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))
   }
 
+  /** The key a presented token is, as a session remembers it, with its owner. */
+  async function identify(token: string): Promise<{ owner: string; key: string } | undefined> {
+    const bound = await ownerKeys.find(token)
+    if (bound) return { owner: bound.owner, key: bound.id }
+    const digest = createHash('sha256').update(token).digest()
+    if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: serviceKeyId(digest) }
+    return undefined
+  }
+  const serviceKeyId = (digest: Buffer) => `service:${digest.toString('hex').slice(0, 16)}`
+
+  /** The owner of the page's session, while the key it was opened with is still good. */
+  async function sessionOwner(req: http.IncomingMessage): Promise<string | undefined> {
+    const s = sessions.read(req)
+    if (!s) return undefined
+    const good = s.key.startsWith('service:') ? config.defaultOwner === s.owner && keyHashes.some((h) => serviceKeyId(h) === s.key) : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
+    return good ? s.owner : undefined
+  }
+
+  /** Whose request this is: a service key names its owner, an owner's key is its owner, and so is the page's cookie. */
+  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean }> {
+    if (authorized(req)) {
+      const named = req.headers['x-agentry-owner'] ?? config.defaultOwner
+      if (typeof named !== 'string' || !named.trim()) throw new HttpError(400, 'owner_required', 'X-Agentry-Owner is required')
+      if (named.trim() === POOL_OWNER) throw new HttpError(400, 'owner_required', 'that owner name is reserved')
+      return { owner: named.trim(), cookie: false }
+    }
+    const token = bearerOf(req)
+    // A key that was sent and is wrong is never replaced by the cookie.
+    const owner = token === undefined ? await sessionOwner(req) : await ownerKeys.ownerOf(token)
+    if (owner === undefined) throw new HttpError(401, 'unauthorized', 'a valid API key is required')
+    const refused = token === undefined ? mayUse(req, path, upgrade) : undefined
+    if (refused) throw new HttpError(403, 'forbidden', refused)
+    return { owner, cookie: token === undefined }
+  }
+
   const name = (body: Record<string, unknown>): string => {
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) throw invalid('name is required (1-200 characters)')
     return body.name.trim()
@@ -798,6 +837,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     throw new HttpError(404, 'not_found', 'route not found')
   }
 
+  /** Sets the headers over whatever the sandbox sent, at the moment they are written. */
+  const makeInert = (res: http.ServerResponse) => {
+    const write = res.writeHead.bind(res) as (status: number, headers?: http.OutgoingHttpHeaders) => http.ServerResponse
+    res.writeHead = ((status: number, headers: http.OutgoingHttpHeaders = {}) => {
+      const { 'set-cookie': _never, 'content-security-policy': _theirs, 'x-content-type-options': _also, ...rest } = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
+      return write(status, { ...rest, ...INERT })
+    }) as typeof res.writeHead
+  }
+
   const send = (res: http.ServerResponse, status: number, body?: unknown) => {
     if (res.headersSent) return
     if (body === undefined) {
@@ -821,6 +869,25 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           res.end(adminHashes.length > 0 ? adminPage : ADMIN_OFF_PAGE)
           return
         }
+        if (method === 'GET' && page(url.pathname, res)) return
+        if (url.pathname === '/v1/session') {
+          if (method === 'GET') {
+            const owner = await sessionOwner(req)
+            return owner === undefined ? fail(res, 401, 'unauthorized', 'not signed in') : send(res, 200, { object: 'session', owner })
+          }
+          if (!sameOrigin(req)) return fail(res, 403, 'forbidden', 'this must come from the page itself')
+          if (method === 'POST') {
+            const { key } = await readJson(req)
+            const who = typeof key === 'string' ? await identify(key.trim()) : undefined
+            if (!who) return fail(res, 401, 'unauthorized', 'That key does not work here. Use an access key made on the admin page.')
+            res.setHeader('set-cookie', sessions.open(who.owner, who.key))
+            return send(res, 200, { object: 'session', owner: who.owner })
+          }
+          if (method === 'DELETE') {
+            res.setHeader('set-cookie', sessions.end())
+            return send(res, 204)
+          }
+        }
         if (url.pathname.startsWith('/v1/admin/')) {
           if (adminHashes.length === 0) return fail(res, 404, 'not_found', 'the admin surface is off (set AGENTRY_SANDBOX_ADMIN_KEYS)')
           if (!adminAuthorized(req)) return fail(res, 401, 'unauthorized', 'a valid admin key is required')
@@ -830,27 +897,17 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         }
         const token = bearerOf(req)
         if (url.pathname === '/mcp') {
-          // The MCP endpoint takes owner-bound keys only: the key fixes whose sandboxes the tools touch.
-          if (token === undefined || (await ownerKeys.ownerOf(token)) === undefined) {
+          // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
+          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(config.defaultOwner !== null && authorized(req)))) {
             res.setHeader('www-authenticate', 'Bearer')
             return fail(res, 401, 'unauthorized', 'a valid access key is required (create one on the admin page)')
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
           return await handleMcp(req, res, token, () => (mcpBody ??= readJson(req)))
         }
-        let owner: string
-        if (authorized(req)) {
-          // A service API key (the Agentry API) names the owner it acts for.
-          const named = req.headers['x-agentry-owner']
-          if (typeof named !== 'string' || !named.trim()) return fail(res, 400, 'owner_required', 'X-Agentry-Owner is required')
-          owner = named.trim()
-          if (owner === POOL_OWNER) return fail(res, 400, 'owner_required', 'that owner name is reserved')
-        } else {
-          // An owner-bound key is its owner; any X-Agentry-Owner header is ignored.
-          const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
-          if (bound === undefined) return fail(res, 401, 'unauthorized', 'a valid API key is required')
-          owner = bound
-        }
+        const { owner, cookie } = await ownerOf(req, url.pathname)
+        // What a sandbox answers must stay inert in the page's address.
+        if (cookie && /^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(url.pathname)) makeInert(res)
         let parsed: Promise<Record<string, unknown>> | undefined
         const result = await dispatch(method, url.pathname, { owner, body: () => (parsed ??= readJson(req)), req, res }, url.searchParams)
         if (result !== 'handled') send(res, result.status, result.body)
@@ -883,20 +940,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const port = Number(m?.[2])
       if (!m || port < 1 || port > 65535) return rejectUpgrade(socket, 404, 'not_found', 'only /v1/sandboxes/{id}/ports/{port}/ accepts upgrades')
       try {
-        let owner: string
-        if (authorized(req)) {
-          const named = req.headers['x-agentry-owner']
-          if (typeof named !== 'string' || !named.trim()) return rejectUpgrade(socket, 400, 'owner_required', 'X-Agentry-Owner is required')
-          owner = named.trim()
-          if (owner === POOL_OWNER) return rejectUpgrade(socket, 400, 'owner_required', 'that owner name is reserved')
-        } else {
-          const token = bearerOf(req)
-          const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
-          if (bound === undefined) return rejectUpgrade(socket, 401, 'unauthorized', 'a valid API key is required')
-          owner = bound
-        }
+        const { owner } = await ownerOf(req, url.pathname, true)
         await upgradePort(service, owner, decodeURIComponent(m[1]!), port, req, socket, head)
       } catch (e) {
+        if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)
         if (e instanceof NotFoundError) return rejectUpgrade(socket, 404, 'not_found', e.message)
         if (e instanceof PlaceUnavailableError) return rejectUpgrade(socket, 503, 'place_unavailable', e.message)
         if (e instanceof PortPreviewUnsupportedError) return rejectUpgrade(socket, 501, 'port_preview_unsupported', e.message)

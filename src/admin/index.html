@@ -525,7 +525,7 @@ async function removeSnapshot(x) {
 }
 
 // ---------- places ----------
-const KIND_WORDS = { docker: 'Docker (this machine)', 'docker-ssh': 'Docker over SSH', 'ssh-machine': 'Machine over SSH', 'docker-sbx': 'Docker Sandbox (microVM)', e2b: 'E2B (hosted)' }
+const KIND_WORDS = { docker: 'Docker (this machine)', 'docker-ssh': 'Docker over SSH', 'ssh-machine': 'Machine over SSH', 'docker-sbx': 'Docker Sandbox (microVM)', e2b: 'E2B (hosted)', 'this-computer': 'This computer, not isolated' }
 const HOST_KEY_CHANGED = 'Host key changed — test and confirm the new key'
 let placeList = []
 let editing = null // place being edited, or null when adding

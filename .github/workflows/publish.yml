@@ -5,7 +5,7 @@
 #   2. tags the commit v<version> and creates the GitHub Release (notes: the "## <version>"
 #      section of CHANGELOG.md, else generated from the commits), with docker/compose.yaml
 #      (pinned to <version>) and docker/agentry-sandbox.env.example attached
-# The sandbox base images (envd, dsh-runtime, sandbox, netguard) are published by images.yml.
+# The sandbox base images (envd, dsh-runtime, sandbox, network) are published by images.yml.
 # Run it with docker/compose.yaml (see docker/README.md).
 name: Publish release
 

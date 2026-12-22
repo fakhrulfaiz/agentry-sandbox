@@ -73,6 +73,8 @@ export interface Driver {
   agentUser?: string
   /** Maps the `X-Envd-User` a caller asked for to the envd user (SSH machine: `agent` becomes the login user). */
   envdUser?(requested: string): string
+  /** The workspace of a sandbox whose caller named none (absent: `/workspace`). */
+  defaultWorkspace?(id: string): string
   /** Extra environment for envd's `/init` (SSH machine: `CUDA_VISIBLE_DEVICES` from `handle.gpuIds`). */
   envdEnv?(handle: Handle): Record<string, string>
   /** Why a template field is not supported here (appended to the 400 naming it). */

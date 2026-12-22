@@ -3,6 +3,9 @@
  * value fails startup with a `ConfigError` that names the variable.
  */
 
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message)
@@ -27,7 +30,12 @@ export interface Limits {
 
 export interface SandboxConfig {
   port: number
+  /** `postgres://...`, or `sqlite:<file>` for one person on one computer. */
   databaseUrl: string
+  /** Whose sandboxes a request with an API key but no `X-Agentry-Owner` is about; null: the header is required. */
+  defaultOwner: string | null
+  /** Folder of the sandboxes that run on this computer without a container; null: that place is not offered. */
+  thisComputerDir: string | null
   /** Accepted API keys as `sha256:<64 hex>`; the plaintext key is never stored. */
   apiKeyHashes: string[]
   /** Admin keys (the /admin page and /v1/admin), same format; empty turns the admin surface off. */
@@ -153,6 +161,8 @@ export function loadConfig(env: Env): SandboxConfig {
   return {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
     databaseUrl,
+    defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
+    thisComputerDir: oneOf(env, 'AGENTRY_SANDBOX_THIS_COMPUTER', ['on', 'off'], 'off') === 'on' ? join(env.AGENTRY_SANDBOX_DATA_DIR?.trim() || join(homedir(), '.agentry-sandbox'), 'this-computer') : null,
     adminKeyHashes,
     apiKeyHashes,
     secret,

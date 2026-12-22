@@ -14,12 +14,12 @@ import type Docker from 'dockerode'
 import type { SandboxConfig } from '../config.ts'
 import type { NetworkGuard } from './types.ts'
 import type { EnsureImage } from '../places/images.ts'
-import { BLOCKED_RANGES } from '../../images/egress/policy.ts'
-import { createEgressProxy, type EgressProxy } from './egress-proxy.ts'
+import { BLOCKED_RANGES } from '../../images/network/policy.ts'
+import { createEgressProxy, NETWORK_IMAGE, type EgressProxy } from './egress-proxy.ts'
 
 /** Private, link-local, shared, reserved and multicast ranges, plus cloud metadata hosts: sandboxes reach the public internet only (defined with the egress proxy, which refuses the same ranges). */
 export { BLOCKED_RANGES }
-export const GUARD_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-netguard:1'
+export const GUARD_IMAGE = NETWORK_IMAGE
 
 export const ownerNetworkName = (owner: string) => `agentry-sbx-${createHash('sha256').update(owner).digest('hex').slice(0, 12)}`
 
@@ -65,6 +65,7 @@ export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure
     await ensure?.(GUARD_IMAGE)
     const container = await docker.createContainer({
       Image: GUARD_IMAGE,
+      Entrypoint: ['/bin/sh', '-c'],
       Cmd: [PRELUDE + script],
       Labels: { 'agentry.netguard': 'true' },
       HostConfig: { NetworkMode: 'host', Privileged: true, AutoRemove: false },

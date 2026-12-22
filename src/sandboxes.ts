@@ -23,7 +23,7 @@ import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.t
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
 import { networkModeOf, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
-import { normalizeSites } from '../images/egress/policy.ts'
+import { normalizeSites } from '../images/network/policy.ts'
 import { bootstrap } from './places/bootstrap.ts'
 import { assignGpus } from './places/gpus.ts'
 import { HostKeyChangedError, TransientPlaceError, type Driver, type Handle, type SnapshotRef } from './places/driver.ts'
@@ -965,8 +965,10 @@ export function createSandboxService(deps: {
         const claimed = await claimFromPool(owner, input.name, template, templateId, place)
         if (claimed) return claimed
       }
+      const id = `sbx_${randomBytes(16).toString('hex')}`
+      if (template.workspacePath === undefined && place.driver.defaultWorkspace) template = { ...template, workspacePath: place.driver.defaultWorkspace(id) }
       const record: SandboxRecord = {
-        id: `sbx_${randomBytes(16).toString('hex')}`,
+        id,
         owner,
         name: input.name,
         backend: place.id,

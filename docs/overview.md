@@ -61,6 +61,7 @@ A **place** is one concrete place sandboxes can run; a **driver** is the code fo
 | Docker | this host | container wall (default seccomp, dropped capabilities, no bind mounts, limits) | yes |
 | Docker over SSH | a remote Docker host | same | yes |
 | Machine over SSH | a Linux machine, no container | **none**: the agent is the SSH user, with that user's sudo | no reset |
+| This computer | the service's own machine, no container; off by default | **none**: the agent is the user the service runs as | no reset |
 | E2B (hosted) | E2B's cloud | E2B's | no (reset deletes files) |
 
 Places are added by an admin, on this service's admin page or from Agentry Web: they need credentials (SSH private keys, an E2B key) the browser must not hold, so from the web app the key passes once through the web app's server and the Agentry API to this service (like a Vault secret) and is never returned. See [`docs/superpowers/specs/2026-11-25-sandbox-backends-design.md`](superpowers/specs/2026-11-25-sandbox-backends-design.md) for the design and each place's limits. To support another provider (for example Daytona), write a driver in `src/places/drivers/` that implements `Driver` (`src/places/driver.ts`) and gets envd reachable inside the sandbox.
