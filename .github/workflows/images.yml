@@ -66,3 +66,11 @@ jobs:
           tags: ghcr.io/fakhrulfaiz/agentry-network:1
           cache-from: type=gha,scope=network
           cache-to: type=gha,mode=max,scope=network
+      - uses: docker/build-push-action@v6
+        with:
+          context: images/vm
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/fakhrulfaiz/agentry-vm:1
+          cache-from: type=gha,scope=vm
+          cache-to: type=gha,mode=max,scope=vm

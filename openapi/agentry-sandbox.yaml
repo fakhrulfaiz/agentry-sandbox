@@ -655,7 +655,7 @@ components:
           description: "`open` (default): the internet directly. `sites`: only `allowed_sites`, through the service's egress proxy (Docker places; the sandbox gets HTTP(S)_PROXY and nothing else leaves it). `off`: no outbound connections. Both forms are accepted (true is `open`, false is `off`, or the words); answers give a boolean for `open` and `off` and `sites` for the third."
           oneOf: [{ type: boolean }, { enum: [open, sites, off] }]
         allowed_sites: { type: array, maxItems: 200, items: { type: string }, description: "For `sites`: `github.com`, `*.github.com` (subdomains, not the bare host), `api.example.com:8443` (default ports 80 and 443). Private ranges stay blocked whatever the list says. Changing a template's list applies to its running sandboxes within seconds." }
-        isolation: { enum: [standard, strong], description: "`strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
+        isolation: { enum: [standard, strong, vm], description: "`vm` is a whole virtual machine with its own kernel, on Docker places whose machine has KVM (not with GPUs or a saved browser profile; only `workspace` snapshots). `strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
         files:
           type: array
           items:
@@ -706,7 +706,7 @@ components:
       description: Where a provisioning sandbox is in its setup. Present only while `state` is `provisioning`.
       required: [stage, updated_at]
       properties:
-        stage: { enum: [starting_machine, pulling_image, starting, preparing, installing_packages, copying_runtime, writing_files, running_setup, finishing] }
+        stage: { enum: [starting_machine, pulling_image, making_disk, starting, preparing, installing_packages, copying_runtime, writing_files, running_setup, finishing] }
         step: { type: integer, description: "`running_setup` only: the setup command being run (1-based)." }
         steps: { type: integer, description: "`running_setup` only: how many setup commands there are." }
         detail: { type: string, description: "`running_setup` only: the command, cut to 120 characters." }
@@ -785,7 +785,7 @@ components:
             runsAsRoot: { type: boolean }
             templateFields: { type: array, items: { type: string } }
             network_modes: { type: array, items: { enum: [open, sites, off] }, description: "The network modes a template may use here (E2B and Daytona: `open` and `off`)." }
-            isolation: { type: array, items: { enum: [standard, strong] }, description: "`strong` is listed only where gVisor (runsc) is installed." }
+            isolation: { type: array, items: { enum: [standard, strong, vm] }, description: "`strong` is listed only where gVisor (runsc) is installed, `vm` only where KVM is there." }
         snapshots:
           type: array
           items: { enum: [workspace, disk, memory] }

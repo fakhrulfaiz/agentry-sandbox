@@ -55,6 +55,7 @@ const EVERY_MS = 2_000
 const STAGES: Record<string, string> = {
   starting_machine: "Turning on the machine, which takes some minutes",
   pulling_image: "Downloading the image",
+  making_disk: "Making the disk for this image, only the first time",
   starting: "Starting",
   preparing: "Preparing",
   installing_packages: "Installing packages",

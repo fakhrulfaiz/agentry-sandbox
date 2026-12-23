@@ -35,11 +35,27 @@ A template says what a new sandbox starts with. Everything is optional:
 | `image` | Any Linux image. Default: Debian with Python 3, Node 24, git, sudo and build tools |
 | `packages`, `setup_commands`, `files`, `env` | Installed, run, written and set on the first start |
 | `network` | `open` (the internet, never your own network), `sites` (only `allowed_sites`) or `off` |
-| `isolation` | `standard`, or `strong` for gVisor. See [Security](security.md) |
+| `isolation` | `standard` (a container), `strong` (gVisor) or `vm` ([a full virtual machine](#a-full-virtual-machine)). [Which one](security.md#the-wall) |
 | `resources`, `gpus` | CPUs, memory, GPUs |
 | `place` | [Where it runs](places.md) |
 
 The workspace is `/workspace`, and the agent is the user `agent`, who may use `sudo`. What you install stays when the sandbox stops, and goes when you delete or reset it.
+
+## A full virtual machine
+
+Choose **Separated by: Full virtual machine**, or `"isolation": "vm"` in a template. The sandbox then has a Linux kernel of its own instead of sharing the host's, and is used like any other: the same images, terminals, files, desktop, network rules, sleeping and stopping. Docker can be installed and run in it.
+
+It needs a [Docker place](places.md) on an x86-64 machine with KVM: most computers and servers, WSL2 on Windows 11, but few machines rented from a cloud. The choice is missing where it cannot work.
+
+| | Container | Full virtual machine |
+|---|---|---|
+| First start with an image | right away | about half a minute more, once, to make its disk (about as large as the image) |
+| Start again after a stop | under a second | 2 to 3 seconds |
+| Memory while doing nothing | a few MB | about 200 MB |
+| Work of the processor | as the host | up to a quarter slower |
+| Writing to disk | as the host | about 5 times slower for large files, 2 times for many small ones |
+
+These numbers are from one laptop with WSL2. The system and `/workspace` may each grow to 20 GB ([setting](settings.md#sandboxes)). GPUs, saved browser profiles, and snapshots of more than the workspace do not work in it.
 
 ## From a program
 

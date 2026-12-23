@@ -8,6 +8,7 @@ Give your AI agents a computer of their own: a Linux sandbox with a terminal, fi
 - **Run it anywhere:** Docker on your computer, a server over SSH, Kubernetes, Podman, Proxmox, Docker Sandboxes, E2B or Daytona. You sign in to all of them on the page.
 - **It rests when you do:** an unused sandbox goes to sleep, then stops, and starts again when it is used.
 - **Your network stays yours:** a sandbox reaches the internet but never your computer or your home network. You can limit it to a list of sites, or cut it off.
+- **A container or a whole virtual machine:** you choose for each sandbox.
 - **Desktops** with a browser: watch the agent live, take control, hand it back.
 - **Snapshots** to go back to, or to start many sandboxes from.
 
@@ -36,7 +37,7 @@ Then ask, for example, "make a sandbox, clone this repository there and run its 
 
 ## How safe is it?
 
-A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, use gVisor or a place with virtual machines. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
+A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, choose **Full virtual machine** when you make the sandbox, which gives it a kernel of its own (needs KVM), or use gVisor. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
 
 ## Documentation
 

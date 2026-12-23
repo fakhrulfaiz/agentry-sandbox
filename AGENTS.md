@@ -14,6 +14,7 @@ Design: `~/code/agentry-web/docs/superpowers/specs/2026-11-25-agentry-sandbox-de
 
 - Current state (0.4.1): the `images/dsh-runtime` helper image is `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` and must be published before an Agentry API that pins that DSH version is deployed (the API refuses a helper of another version; old sandboxes must be recreated). `images/network` (`proxy.ts`, `policy.ts`) is the per-Docker-host allow-list proxy a template uses for "only listed sites"; `AGENTRY_SANDBOX_EGRESS` (default `on`) is the separate network guard. A stopped sandbox starts again on the next envd call, so Stop holds only once no session is open.
 - Never add `Co-Authored-By` or any AI attribution to commits or PRs. Commit as `fakhrulfaiz <fakhrulfaiz2003@gmail.com>`.
+- Full virtual machines (`isolation: vm`): `src/places/drivers/docker-vm.ts` and `images/vm`. `docker exec` reaches the container around the machine, not the machine: go through envd. The machine keeps 10.0.2.0/24 for itself.
 - Keep `images/dsh-runtime`'s `DSH_VERSION` equal to the Agentry API's DSH pin (`dsh.pin`), and the default image tag in `src/config.ts` with it.
 - Never modify the DeepSeek Harness repo. Never fork `envd`: pin it, and if it must change, keep a small patch applied at build time.
 - Never publish envd's port 49983 on a non-loopback address. Every envd call carries `X-Access-Token` = `hex(HMAC-SHA256(secret, sandboxId))`; the token is never stored.

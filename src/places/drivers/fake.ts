@@ -15,6 +15,8 @@ export interface FakeKnobs {
   setAvailable(ok: boolean, reason?: string): void
   /** Whether `probe` says gVisor (`runsc`) is installed (default: not reported). */
   setRunsc(installed: boolean | undefined): void
+  /** Whether `probe` says full virtual machines can run (default: not reported). */
+  setVm(able: boolean | undefined): void
   /** Drops a sandbox as if its container vanished. */
   forget(id: string): void
   /** Adds a managed sandbox the service has no record of. */
@@ -55,6 +57,7 @@ export function createFakeDriver(): FakeDriver {
   }
   let availability: Availability = { ok: true, version: 'fake' }
   let runsc: boolean | undefined
+  let vm: boolean | undefined
   let baseUrl = 'http://127.0.0.1:1'
   const calls: string[] = []
   const snapshots = new Map<string, { sandboxId: string; level: SnapshotLevel; secret?: string }>()
@@ -137,6 +140,9 @@ export function createFakeDriver(): FakeDriver {
     setAvailable(ok, reason = 'unavailable') {
       availability = ok ? { ok: true, version: 'fake' } : { ok: false, reason }
     },
+    setVm(able) {
+      vm = able
+    },
     setRunsc(installed) {
       runsc = installed
     },
@@ -163,7 +169,7 @@ export function createFakeDriver(): FakeDriver {
     },
     async probe() {
       if (connection !== undefined) return { ok: false, reason: connection }
-      return { ...availability, ...(availability.ok && runsc !== undefined ? { runsc } : {}), gpus }
+      return { ...availability, ...(availability.ok && runsc !== undefined ? { runsc } : {}), ...(availability.ok && vm !== undefined ? { vm } : {}), gpus }
     },
     async describeImage() {
       return { runtimes: { python: '3.11', node: '24' }, python_packages: ['pandas'], tools: ['git'] }

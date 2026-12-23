@@ -8,7 +8,7 @@ import type Docker from 'dockerode'
 import { decide, isBlockedIp, normalizeSites, siteAllowed } from '../images/network/policy.ts'
 import { createProxy } from '../images/network/proxy.ts'
 import { createNetworkGuard, sitesRules } from '../src/backends/network-guard.ts'
-import { networkModeOf, NO_RUNSC_MESSAGE } from '../src/backends/network-mode.ts'
+import { networkModeOf, NO_KVM_MESSAGE, NO_RUNSC_MESSAGE } from '../src/backends/network-mode.ts'
 import { parseProxyLog, proxyAddressIn } from '../src/backends/egress-proxy.ts'
 import { loadConfig } from '../src/config.ts'
 import { templateFromWire } from '../src/http/server.ts'
@@ -169,6 +169,21 @@ describe('strong isolation and the network log through the service', () => {
     driver.setRunsc(true)
     await expect(service.create('alice', { name: 'b', template: { isolation: 'strong' } })).resolves.toMatchObject({ state: 'running' })
     await expect(service.create('alice', { name: 'c', template: { isolation: 'strong' }, gpus: 1 })).rejects.toThrow(/GPU templates cannot use strong/)
+  })
+
+  it('a full virtual machine only where KVM is, and without what cannot work in it', async () => {
+    const { driver, service } = await setup()
+    driver.capabilities.isolation = ['standard', 'strong', 'vm']
+    driver.setVm(false)
+    await expect(service.create('alice', { name: 'a', template: { isolation: 'vm' } })).rejects.toThrow(NO_KVM_MESSAGE)
+    driver.setVm(true)
+    const made = await service.create('alice', { name: 'a', template: { isolation: 'vm' } })
+    await expect(service.snapshot('alice', made.id, { level: 'disk' })).rejects.toThrow(/not possible/)
+    await expect(service.create('alice', { name: 'b', template: { isolation: 'vm' }, gpus: 1 })).rejects.toThrow(/cannot use GPUs/)
+    await expect(service.create('alice', { name: 'c', template: { isolation: 'vm', profileKey: 'p' } })).rejects.toThrow(/browser profile/)
+    driver.capabilities.isolation = ['standard']
+    await expect(service.create('alice', { name: 'd', template: { isolation: 'vm' } })).rejects.toThrow(/does not offer full virtual machines/)
+    expect(() => templateFromWire({ isolation: 'vm', gpus: 1 })).toThrow(/GPUs/)
   })
 
   it('E2B-style places refuse sites and strong with a clear error', async () => {

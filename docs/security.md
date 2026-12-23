@@ -8,9 +8,12 @@ An agent in a sandbox may do anything there. This page says what keeps it there.
 |---|---|---|
 | `standard` | A container: Docker's default seccomp profile, few capabilities, no privileges, no folders of the host, no Docker socket, limits on CPUs, memory and processes | Your own agents |
 | `strong` | The same under gVisor, which answers most system calls itself in place of the host's kernel. Not with GPUs | Code you do not trust |
-| A place with virtual machines | Its own kernel: [Proxmox, Docker Sandboxes](places.md) | Other people's agents |
+| `vm` | [A full virtual machine](using.md#a-full-virtual-machine) with its own kernel, on Docker places with KVM | Other people's agents |
+| A place with virtual machines | The same, made by [Proxmox or Docker Sandboxes](places.md) | Other people's agents |
 
 Containers share the kernel of their host. A hole in that kernel can let a program out of a `standard` sandbox.
+
+To get out of a virtual machine, a program needs a hole in QEMU or KVM. It then finds itself in a container with no capabilities, no folders of the host and only `/dev/kvm`. The network rules below hold outside the machine, so being root in it does not change them.
 
 **gVisor** must be installed on the machine by you: get `runsc` from [gVisor](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install` and `sudo systemctl restart docker`. `docker info --format '{{json .Runtimes}}'` shows it. Where it is missing, `strong` is refused, never replaced by `standard`.
 
@@ -47,4 +50,4 @@ Each sandbox and snapshot belongs to one owner. Those of others answer 404, as i
 
 - The service listens on `127.0.0.1`. Put a proxy with HTTPS in front before others use it.
 - Who may use the Docker socket is as good as root on that machine. Give the service a machine of its own, or a remote [place](places.md).
-- Turn off [this computer](using.md#without-a-container), set [limits](settings.md#limits), and use `strong` or a place with virtual machines.
+- Turn off [this computer](using.md#without-a-container), set [limits](settings.md#limits), and use `strong`, `vm` or a place with virtual machines.

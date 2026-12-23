@@ -1,7 +1,7 @@
 /** Records the service keeps, and the store contract both backends implement. */
 
 export type NetworkMode = 'open' | 'sites' | 'off'
-export type Isolation = 'standard' | 'strong'
+export type Isolation = 'standard' | 'strong' | 'vm'
 
 export type SandboxState = 'provisioning' | 'running' | 'stopped' | 'failed' | 'deleting'
 
@@ -17,7 +17,7 @@ export interface TemplateSpec {
   network?: NetworkMode | boolean
   /** The hosts a `sites` sandbox may reach: `host`, `*.host`, optional `:port` (default 80 and 443). */
   allowedSites?: string[]
-  /** `strong` runs the container under gVisor (`runsc`); `standard` under `runc`. Absent: the service's default runtime. */
+  /** `vm` is a whole virtual machine with its own kernel (needs KVM). `strong` runs the container under gVisor (`runsc`); `standard` under `runc`. Absent: the service's default runtime. */
   isolation?: Isolation
   files?: { path: string; content: string }[]
   resources?: Partial<{ cpus: number; memoryMb: number }>
@@ -32,7 +32,7 @@ export interface TemplateSpec {
 }
 
 /** Where a provisioning sandbox is in its setup. `step`, `steps` and `detail` are set for `running_setup` only. */
-export type ProgressStage = 'starting_machine' | 'pulling_image' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
+export type ProgressStage = 'starting_machine' | 'pulling_image' | 'making_disk' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
 
 export interface ProgressUpdate {
   stage: ProgressStage

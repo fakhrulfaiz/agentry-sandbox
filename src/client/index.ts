@@ -17,8 +17,8 @@ export interface WireTemplate {
   network?: boolean | 'open' | 'sites' | 'off'
   /** For `sites`: `host`, `*.host` (subdomains), optional `:port` (default 80 and 443); at most 200. */
   allowed_sites?: string[]
-  /** `strong` runs under gVisor (runsc); not for templates with GPUs. */
-  isolation?: 'standard' | 'strong'
+  /** `strong` runs under gVisor (runsc), `vm` as a whole virtual machine (needs KVM); neither for templates with GPUs. */
+  isolation?: 'standard' | 'strong' | 'vm'
   files?: { path: string; content: string }[]
   resources?: { cpus?: number; memory_mb?: number }
   place?: string
@@ -27,7 +27,7 @@ export interface WireTemplate {
 
 /** Where a provisioning sandbox is in its setup; `step`, `steps` and `detail` come with `running_setup` only. */
 export interface WireProgress {
-  stage: 'pulling_image' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
+  stage: 'starting_machine' | 'pulling_image' | 'making_disk' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
   step?: number
   steps?: number
   detail?: string

@@ -1,0 +1,21 @@
+#!/bin/sh
+# One virtual machine. It gets nothing of this container but its two disks and its network:
+# /disk/system.qcow2 (what changed since /base/base.img; gone with the container) and /files/files.img (the sandbox's files).
+set -eu
+mkdir -p /disk
+[ -f /disk/system.qcow2 ] || { qemu-img create -q -f qcow2 -b /base/base.img -F raw /disk/part; mv /disk/part /disk/system.qcow2; }
+[ -f /files/files.img ] || { truncate -s "$DISK" /files/part; mke2fs -q -t ext4 -E lazy_itable_init=1 /files/part; mv /files/part /files/files.img; }
+stop() { echo stop | socat - UNIX-CONNECT:/tmp/ctl || true; }
+trap stop TERM INT
+qemu-system-x86_64 -M microvm,pit=off,pic=off,isa-serial=on,rtc=on -enable-kvm -cpu host -smp "$CPUS" -m "$MEMORY" \
+  -nodefaults -no-user-config -no-reboot -display none \
+  -kernel /vm/kernel -initrd /vm/initrd -append "console=ttyS0 quiet panic=-1 rdinit=/init agentry.workspace=$(printf %s "$WORKSPACE" | base64 -w0)" -serial stdio \
+  -device virtio-serial-device -chardev socket,id=ctl,path=/tmp/ctl,server=on,wait=off -device virtserialport,chardev=ctl,name=ctl \
+  -drive if=none,id=s,file=/disk/system.qcow2,format=qcow2,discard=unmap -device virtio-blk-device,drive=s \
+  -drive if=none,id=f,file=/files/files.img,format=raw,discard=unmap -device virtio-blk-device,drive=f \
+  -netdev user,id=n,hostfwd=tcp::49983-:49983 -device virtio-net-device,netdev=n \
+  -device virtio-balloon-device,free-page-reporting=on -device virtio-rng-device \
+  -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny </dev/null &
+vm=$!
+# `wait` ends early when a signal arrives; the machine then still has to shut down.
+while kill -0 $vm 2>/dev/null; do wait $vm || true; done

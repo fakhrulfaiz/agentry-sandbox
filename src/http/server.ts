@@ -111,7 +111,7 @@ export function templateFromWire(v: unknown): TemplateSpec {
     }
   }
   if (w.isolation !== undefined) {
-    if (w.isolation !== 'standard' && w.isolation !== 'strong') throw invalid("template.isolation must be 'standard' or 'strong'")
+    if (w.isolation !== 'standard' && w.isolation !== 'strong' && w.isolation !== 'vm') throw invalid("template.isolation must be 'standard', 'strong' or 'vm'")
     t.isolation = w.isolation
   }
   if (w.files !== undefined) {
@@ -138,6 +138,7 @@ export function templateFromWire(v: unknown): TemplateSpec {
     }
     t.resources = res
   }
+  if (t.isolation === 'vm' && t.gpus !== undefined && t.gpus !== 0) throw invalid('template.isolation: a full virtual machine cannot use GPUs')
   if (t.isolation === 'strong' && t.gpus !== undefined && t.gpus !== 0) throw invalid('template.isolation: GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
   return t
 }
@@ -298,10 +299,10 @@ export const ROUTES: Route[] = [
   { method: 'DELETE', openapi: '/v1/admin/snapshots/{id}' },
 ]
 
-/** A place's capabilities as it can use them now: `strong` isolation only when gVisor (`runsc`) is installed on its host. */
+/** A place's capabilities as it can use them now: `strong` only when gVisor (`runsc`) is installed on its host, `vm` only when KVM is there. */
 function capabilitiesOf(driver: Driver, probed: ProbeResult): Record<string, unknown> {
   const { networkModes, ...c } = driver.capabilities
-  return { ...c, network_modes: networkModes, isolation: probed.ok && probed.runsc === false ? c.isolation.filter((i) => i !== 'strong') : c.isolation }
+  return { ...c, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
 }
 
 const MAX_BODY = 1024 * 1024

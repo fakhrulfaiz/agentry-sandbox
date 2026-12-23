@@ -22,7 +22,7 @@ export interface Capabilities {
   network: boolean
   /** The network modes a template may ask for here (E2B has its own network settings: `open` and `off` only). */
   networkModes: NetworkMode[]
-  /** The isolation levels a template may ask for here (`strong` is gVisor; the probe says whether `runsc` is installed). */
+  /** The isolation levels a template may ask for here (`strong` is gVisor; `vm` a whole virtual machine; the probe says whether `runsc` and KVM are there). */
   isolation: Isolation[]
   resources: boolean
   gpu: boolean
@@ -37,7 +37,7 @@ export interface Capabilities {
 }
 
 /** `hostKeyChanged` marks a remote host whose key no longer matches the pinned one (HTTP 409 `place_host_key_changed`). */
-export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean; /** Its machine is turned off and starts when a sandbox there does. */ asleep?: true } | { ok: false; reason: string; hostKeyChanged?: true }
+export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean; /** Docker places: whether whole virtual machines can run there; absent while it is not known. */ vm?: boolean; /** Its machine is turned off and starts when a sandbox there does. */ asleep?: true } | { ok: false; reason: string; hostKeyChanged?: true }
 
 /** What an image ships, from its `org.agentry.*` labels. */
 export interface ImageInfo {

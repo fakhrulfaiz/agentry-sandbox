@@ -1,0 +1,21 @@
+# Inside the machine, on the disk of the sandbox: network, envd, and shutting down when the outside says so.
+B=/opt/agentry/vm/busybox
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+$B mkdir -p /dev/pts /dev/shm /sys/fs/cgroup
+$B mount -t devpts devpts /dev/pts; $B mount -t tmpfs -o mode=1777 tmpfs /dev/shm; $B mount -t tmpfs -o mode=755 tmpfs /run; $B mount -t cgroup2 cgroup2 /sys/fs/cgroup
+[ -e /dev/fd ] || { $B ln -s /proc/self/fd /dev/fd; $B ln -s /proc/self/fd/0 /dev/stdin; $B ln -s /proc/self/fd/1 /dev/stdout; $B ln -s /proc/self/fd/2 /dev/stderr; }
+echo /opt/agentry/vm/modprobe > /proc/sys/kernel/modprobe
+$B hostname sandbox
+$B ip link set lo up; $B ip link set eth0 up; $B ip addr add 10.0.2.15/24 dev eth0; $B ip route add default via 10.0.2.2
+echo nameserver 10.0.2.3 > /etc/resolv.conf
+printf '127.0.0.1 localhost sandbox\n::1 localhost\n' > /etc/hosts
+$B setsid /opt/agentry/envd --isnotfc --no-cgroups --port 49983 </dev/null >/dev/null 2>&1 &
+for p in /sys/class/virtio-ports/*; do [ "$($B cat "$p/name")" = ctl ] && ctl=/dev/${p##*/}; done
+while :; do
+  line=; read -r line < "$ctl"
+  if [ "$line" = stop ]; then
+    trap '' TERM; kill -TERM -1; $B sleep 0.3
+    $B sync; echo u > /proc/sysrq-trigger; $B sleep 0.1; $B poweroff -f
+  fi
+  $B sleep 0.5
+done

@@ -1,0 +1,3 @@
+#!/opt/agentry/vm/busybox sh
+# The kernel calls this for a module it needs: images of sandboxes seldom have a modprobe of their own.
+exec /opt/agentry/vm/busybox modprobe "$@"

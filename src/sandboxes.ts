@@ -22,7 +22,7 @@ import type { Readable } from 'node:stream'
 import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.ts'
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
-import { networkModeOf, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
+import { networkModeOf, NO_KVM_MESSAGE, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
 import { normalizeSites } from '../images/network/policy.ts'
 import { bootstrap } from './places/bootstrap.ts'
 import { assignGpus } from './places/gpus.ts'
@@ -964,7 +964,17 @@ export function createSandboxService(deps: {
         if (gpus !== undefined && gpus !== 0) throw new LimitError('GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
         if (!place.driver.capabilities.isolation.includes('strong')) throw new LimitError(`place '${place.name}' does not offer strong isolation`)
       }
+      if (template.isolation === 'vm') {
+        if (gpus !== undefined && gpus !== 0) throw new LimitError('a full virtual machine cannot use GPUs')
+        if (template.profileKey !== undefined) throw new LimitError('a full virtual machine cannot use a saved browser profile yet')
+        if (!place.driver.capabilities.isolation.includes('vm')) throw new LimitError(`place '${place.name}' does not offer full virtual machines`)
+        if (from && from.place !== 'service') throw new LimitError(`a full virtual machine cannot start from a ${from.level} snapshot kept on its place`)
+      }
       await mustAvailable(place)
+      if (template.isolation === 'vm') {
+        const probed = await place.probe()
+        if (probed.ok && probed.vm === false) throw new LimitError(NO_KVM_MESSAGE)
+      }
       if (template.isolation === 'strong') {
         const probed = await place.probe()
         if (probed.ok && probed.runsc === false) throw new LimitError(NO_RUNSC_MESSAGE)
@@ -1325,6 +1335,7 @@ export function createSandboxService(deps: {
       if (!SNAPSHOT_LEVELS.includes(level)) throw new LimitError(`level must be one of ${SNAPSHOT_LEVELS.join(', ')}`)
       const place = placeOf(r)
       const generic = level === 'workspace' && snaps.dir !== null
+      if (!generic && r.template.isolation === 'vm') throw new LimitError(`${level} snapshots of a full virtual machine are not possible${snaps.dir !== null ? '; save its files (level workspace) instead' : ''}`)
       if (!generic && !nativeLevels(place).includes(level)) {
         if (level === 'workspace') throw new SnapshotsOffError()
         const can = levelsOf(place)

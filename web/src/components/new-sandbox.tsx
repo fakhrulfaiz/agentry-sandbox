@@ -21,6 +21,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import {
   api,
   DESKTOP_IMAGE,
+  type Isolation,
   type NewSandbox,
   type Place,
   said,
@@ -52,6 +53,22 @@ const CHOICES: { id: What; title: string; about: string; icon: LucideIcon }[] =
     },
   ]
 
+const WALLS: Record<Isolation, { title: string; about: string }> = {
+  standard: {
+    title: "Container",
+    about: "Starts fastest and uses the least memory.",
+  },
+  strong: {
+    title: "Container with gVisor",
+    about: "For code you do not trust. Some programs run slower.",
+  },
+  vm: {
+    title: "Full virtual machine",
+    about:
+      "Its own Linux kernel, and Docker can run in it. It needs more memory, and the first one of an image takes about a minute.",
+  },
+}
+
 export function NewSandboxForm(props: {
   onCreate: (body: NewSandbox) => void
 }) {
@@ -59,6 +76,7 @@ export function NewSandboxForm(props: {
   const [what, setWhat] = useState<What>("standard")
   const [name, setName] = useState("")
   const [place, setPlace] = useState("")
+  const [wall, setWall] = useState<Isolation>("standard")
   const [online, setOnline] = useState(true)
   const [folder, setFolder] = useState("")
   const [problem, setProblem] = useState("")
@@ -75,6 +93,10 @@ export function NewSandboxForm(props: {
         others.find((p) => p.default) ??
         others[0])
 
+  // A place offers only what its machine can do: another place may not have what was picked.
+  const walls = chosen?.capabilities.isolation ?? []
+  const picked = walls.includes(wall) ? wall : "standard"
+
   const create = () => {
     if (!chosen) return
     const common = { name: name.trim(), place: chosen.id }
@@ -88,6 +110,8 @@ export function NewSandboxForm(props: {
         ...common,
         template: {
           network: online ? "open" : "off",
+          // Left out, the service decides what a container is.
+          ...(picked === "standard" ? {} : { isolation: picked }),
           ...(what === "desktop"
             ? { image: DESKTOP_IMAGE, env: { DISPLAY: ":99" } }
             : {}),
@@ -171,6 +195,23 @@ export function NewSandboxForm(props: {
                     {others.map((p) => (
                       <NativeSelectOption key={p.id} value={p.id}>
                         {p.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                )}
+              </Field>
+            )}
+            {walls.length > 1 && (
+              <Field label="Separated by" note={WALLS[picked].about}>
+                {(id) => (
+                  <NativeSelect
+                    id={id}
+                    value={picked}
+                    onChange={(e) => setWall(e.target.value as Isolation)}
+                  >
+                    {walls.map((w) => (
+                      <NativeSelectOption key={w} value={w}>
+                        {WALLS[w].title}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>

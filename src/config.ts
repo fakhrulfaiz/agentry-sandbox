@@ -46,6 +46,10 @@ export interface SandboxConfig {
   secret: string
   docker: { socketPath?: string; host?: string }
   envdImage: string
+  /** Runs a sandbox that is a whole virtual machine (`isolation: vm`). */
+  vmImage: string
+  /** The most the system and the files of such a machine may each take, in GB; only what is written takes space. */
+  vmDiskGb: number
   /** Image holding DSH's remote helper at /opt/agentry/dsh, injected into every sandbox; empty when `none`. */
   dshRuntimeImage: string
   defaultImage: string
@@ -171,6 +175,8 @@ export function loadConfig(env: Env): SandboxConfig {
     secret,
     docker: host ? { host } : {},
     envdImage: env.AGENTRY_SANDBOX_ENVD_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13',
+    vmImage: env.AGENTRY_SANDBOX_VM_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-vm:1',
+    vmDiskGb: integer(env, 'AGENTRY_SANDBOX_VM_DISK_GB', 20, 2),
     dshRuntimeImage: env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() === 'none' ? '' : env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4',
     defaultImage: env.AGENTRY_SANDBOX_DEFAULT_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
     idleStopMinutes: integer(env, 'AGENTRY_SANDBOX_IDLE_MINUTES', 30),

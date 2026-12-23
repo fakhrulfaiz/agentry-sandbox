@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-23: **Full virtual machines** (`isolation: vm`) on Docker places with KVM: a sandbox with a kernel of its own, in which Docker can run. **Publish the new image `agentry-vm:1` before deploying this version.** New settings `AGENTRY_SANDBOX_VM_IMAGE` and `AGENTRY_SANDBOX_VM_DISK_GB`, new progress stage `making_disk`. See `docs/using.md`.
 - 2026-12-23: A new README, and documentation by topic in `docs/`: using it, places, desktops, snapshots, security, settings, how it works, development.
 - 2026-12-23: **Kubernetes**, **Podman** and **Proxmox** places. Kubernetes and Podman were tested on real ones, Proxmox against a stand-in. See `docs/places.md` for what each needs.
 - 2026-12-23: **Docker Sandboxes** places work now: through Docker's Sandboxes API, in Docker's cloud or with `sbx` on this machine, signed in with an access token on the page. The earlier version could not run anything. Tested against a stand-in.

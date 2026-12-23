@@ -32,6 +32,8 @@ What differs between them:
 
 Every place but Docker offers only the network modes `open` and `off`, and Docker Sandboxes only `open`.
 
+Docker places, here or over SSH, can also run a sandbox as [a full virtual machine](using.md#a-full-virtual-machine) when their machine has KVM. That was tested on this machine's Docker, not over SSH. Podman and Kubernetes places cannot yet.
+
 ## A machine over SSH, at AWS or at home
 
 Every Linux machine that you can reach over SSH can be a place: AWS EC2, Google Cloud, Azure, Hetzner, or a computer at home.

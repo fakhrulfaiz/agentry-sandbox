@@ -29,12 +29,12 @@ pnpm lint && pnpm build
 | `src/places/bootstrap.ts` | The setup inside a sandbox, the same for every place |
 | `src/store/` | Postgres, SQLite and memory, with one set of tests |
 | `src/envd/` | Talking to envd, and the small server for sandboxes without a container |
-| `images/` | The images: standard, browser, desktop, envd, network, DeepSeek Harness's helper |
+| `images/` | The images: standard, browser, desktop, envd, network, virtual machines, DeepSeek Harness's helper |
 | `web/` | The page |
 
 ## Images
 
-`pnpm images:build` builds all of them. A merge to `main` publishes them for amd64 and arm64.
+`pnpm images:build` builds all of them. A merge to `main` publishes them for amd64 and arm64 (`images/vm` only for amd64).
 
 | Image (`ghcr.io/fakhrulfaiz/...`) | |
 |---|---|

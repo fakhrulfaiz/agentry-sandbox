@@ -73,6 +73,8 @@ export interface Usage {
   max_memory_mb: number
 }
 
+export type Isolation = "standard" | "strong" | "vm"
+
 export interface Place {
   id: string
   name: string
@@ -80,7 +82,11 @@ export interface Place {
   default: boolean
   available: boolean
   reason?: string
-  capabilities: { isolated: boolean; network_modes: string[] }
+  capabilities: {
+    isolated: boolean
+    network_modes: string[]
+    isolation: Isolation[]
+  }
 }
 
 export interface NewSandbox {
@@ -90,6 +96,7 @@ export interface NewSandbox {
   template?: {
     image?: string
     network?: "open" | "off"
+    isolation?: Isolation
     env?: Record<string, string>
   }
 }

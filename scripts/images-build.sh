@@ -14,3 +14,5 @@ docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox:1 images/sandbox
 docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1 images/sandbox-browser
 docker build -t ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1 images/sandbox-desktop
 docker build -t ghcr.io/fakhrulfaiz/agentry-network:1 images/network
+# Only runs on x86-64.
+[ "$(uname -m)" != x86_64 ] || docker build -t ghcr.io/fakhrulfaiz/agentry-vm:1 images/vm

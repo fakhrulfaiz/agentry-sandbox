@@ -1,0 +1,13 @@
+#!/bin/busybox sh
+# The first program of the machine: finds its two disks and hands over to the system on the first.
+B=/bin/busybox
+$B mount -t proc proc /proc; $B mount -t sysfs sys /sys; $B mount -t devtmpfs dev /dev
+for m in virtio_mmio virtio_pci virtio_console virtio_blk virtio_net virtio_balloon virtio_rng ext4 overlay; do $B modprobe $m 2>/dev/null; done
+n=0; while [ ! -b /dev/vdb ] && [ $n -lt 100 ]; do $B sleep 0.02; n=$((n+1)); done
+$B mount -t ext4 -o noatime,discard /dev/vda /root || { echo "vm: the system disk cannot be read"; $B poweroff -f; }
+W=$($B sed -n 's/.*agentry\.workspace=\([^ ]*\).*/\1/p' /proc/cmdline | $B base64 -d)
+$B mkdir -p /root/proc /root/sys /root/dev /root/run /root/tmp "/root$W"
+$B chmod 1777 /root/tmp
+$B mount -t ext4 -o noatime,discard /dev/vdb "/root$W" || { echo "vm: the disk with the files cannot be read"; $B poweroff -f; }
+for d in proc sys dev; do $B mount --move /$d /root/$d; done
+exec $B switch_root /root /opt/agentry/vm/tini-static -- /opt/agentry/vm/busybox sh /opt/agentry/vm/guest

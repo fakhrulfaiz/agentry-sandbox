@@ -49,7 +49,8 @@ describe.skipIf(!dockerAvailable)('network guard', () => {
   })
 
   it('a sandbox reaches the internet', async () => {
-    expect((await sh(a, curlCode('https://example.com'))).stdout).toContain('200')
+    // One slow answer of an outside server is not a broken guard.
+    await expect.poll(async () => (await sh(a, curlCode('https://example.com'))).stdout, { timeout: 40_000, interval: 1000 }).toContain('200')
   })
 
   // Docker Desktop only: relies on host.docker.internal resolving (not on native Linux).
