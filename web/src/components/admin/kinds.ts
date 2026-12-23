@@ -82,7 +82,7 @@ export const KINDS: Record<string, PlaceKind> = {
       {
         key: "aws_key_id",
         label: "AWS access key ID",
-        note: "Of a user that may only see, start and stop this machine. The README has the policy.",
+        note: "Of a user that may only see, start and stop this machine. docs/places.md has the policy.",
         secret: true,
         required: true,
         when: AWS,
@@ -136,7 +136,7 @@ export const KINDS: Record<string, PlaceKind> = {
         label: "Kubeconfig",
         type: "area",
         secret: true,
-        note: "With a token or certificate in it, best of a service account made for this (see the README). Leave it empty only when this service runs in that cluster itself.",
+        note: "With a token or certificate in it, best of a service account made for this (see docs/places.md). Leave it empty only when this service runs in that cluster itself.",
       },
       {
         key: "namespace",
@@ -164,7 +164,7 @@ export const KINDS: Record<string, PlaceKind> = {
   proxmox: {
     name: "Proxmox",
     about:
-      "Each sandbox is a virtual machine, cloned from a template that you prepare once (see the README).",
+      "Each sandbox is a virtual machine, cloned from a template that you prepare once (see docs/places.md).",
     confirm: "certificate",
     fields: [
       {

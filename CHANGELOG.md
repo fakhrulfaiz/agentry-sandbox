@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- 2026-12-23: **Kubernetes**, **Podman** and **Proxmox** places. Kubernetes and Podman were tested on real ones, Proxmox against a stand-in. See the README for what each needs.
+- 2026-12-23: A new README, and documentation by topic in `docs/`: using it, places, desktops, snapshots, security, settings, how it works, development.
+- 2026-12-23: **Kubernetes**, **Podman** and **Proxmox** places. Kubernetes and Podman were tested on real ones, Proxmox against a stand-in. See `docs/places.md` for what each needs.
 - 2026-12-23: **Docker Sandboxes** places work now: through Docker's Sandboxes API, in Docker's cloud or with `sbx` on this machine, signed in with an access token on the page. The earlier version could not run anything. Tested against a stand-in.
 - 2026-12-23: A **Docker over SSH** machine at AWS can be turned on and off as needed (`power`). The place is then **Asleep** (`asleep`), and a create may say `starting_machine`. Tested against a stand-in.
 - 2026-12-23: The form for places shows what each kind needs and where its key is made. New packages: `ws`, `yaml`.

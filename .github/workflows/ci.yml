@@ -61,6 +61,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
+      # The page shares envd's generated client with the service, which needs the packages of the service.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
       - run: pnpm install --ignore-workspace --frozen-lockfile
       - run: pnpm lint
       - run: pnpm build

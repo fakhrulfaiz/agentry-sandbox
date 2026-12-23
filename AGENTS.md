@@ -6,6 +6,8 @@
 
 A standalone service that creates hardened Docker sandboxes on demand. Every sandbox runs E2B's open-source `envd` (Apache-2.0, pinned, unmodified), and callers reach it only through this service's authenticated relay. Every sandbox also gets DeepSeek Harness's remote helper and Node at `/opt/agentry/dsh` (image `agentry/dsh-runtime:<dsh version>`, installed unmodified from npm, injected like envd; `manifest.json` lists paths and digests), which the Agentry API's `@agentry/api/sandbox-runtime` drives over envd. The Agentry API (`~/code/dsh-agents-api`) uses it as its `sandbox` environment provider; the web app never talks to it directly.
 
+`README.md` and `docs/` are for people who use the service: plain words, no history, one page per topic. Designs go in `docs/superpowers/specs/`. Change the page of a topic together with its behaviour, and say in `docs/places.md` what a kind of place was tested on.
+
 Design: `~/code/agentry-web/docs/superpowers/specs/2026-11-25-agentry-sandbox-design.md`. Plan 1: `~/code/agentry-web/docs/superpowers/plans/2026-11-25-agentry-sandbox-service.md`.
 
 ## Rules
