@@ -4,6 +4,7 @@
 
 ## 0.5.0 - 2026-12-23
 
+- 2026-12-23: Fix: sandboxes on Docker had no internet when the host's name server has a private address or is Azure's (`168.63.129.16`): the firewall blocked every name lookup. Port 53 of exactly those servers is open now.
 - 2026-12-23: A [tutorial](docs/tutorial.md).
 - 2026-12-23: Fix: with the key of `pnpm standalone`, an MCP client had a user of its own: it did not see the sandboxes of the page, nor the page its. They are the same now. Ones made that way before belong to the user `mcp`; an admin finds them under **All sandboxes**.
 - 2026-12-23: **Full virtual machines** (`isolation: vm`) on Docker places with KVM: a sandbox with a kernel of its own, in which Docker can run. **Publish the new image `agentry-vm:1` before deploying this version.** New settings `AGENTRY_SANDBOX_VM_IMAGE` and `AGENTRY_SANDBOX_VM_DISK_GB`, new progress stage `making_disk`. See `docs/using.md`.

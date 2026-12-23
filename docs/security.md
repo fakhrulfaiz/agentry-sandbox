@@ -27,6 +27,8 @@ Two places have **no wall**: [this computer](using.md#without-a-container) and [
 | `sites` | Only the hosts in `allowed_sites`, such as `github.com`, `*.github.com` or `api.example.com:8443` (at most 200) |
 | `off` | Nothing |
 
+Names are looked up at the host's own name server. When that is on your own network, such as your router, the firewall lets a sandbox reach its port 53 and nothing else there.
+
 Nothing connects **in**: there is no public port and no SSH. You reach a sandbox only through this service.
 
 `sites` works through a proxy (one container for each Docker machine). It does not open HTTPS, resolves names itself, and refuses names that lead to a private address. Programs find it through `HTTP_PROXY` and `HTTPS_PROXY`; one that ignores those reaches nothing. What a sandbox asked for is kept for 7 days: host, port, allowed or not, and bytes, never paths or contents (`GET /v1/sandboxes/{id}/network-log`). Name lookups still go to Docker's resolver.

@@ -12,11 +12,12 @@
  * also restores them after the Docker host restarts.
  */
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import type Docker from 'dockerode'
 import type { SandboxConfig } from '../config.ts'
 import type { NetworkGuard } from './types.ts'
 import type { EnsureImage } from '../places/images.ts'
-import { BLOCKED_RANGES } from '../../images/network/policy.ts'
+import { BLOCKED_RANGES, isBlockedIp } from '../../images/network/policy.ts'
 import { createEgressProxy, NETWORK_IMAGE, type EgressProxy } from './egress-proxy.ts'
 
 /** Private, link-local, shared, reserved and multicast ranges, plus cloud metadata hosts: sandboxes reach the public internet only (defined with the egress proxy, which refuses the same ranges). */
@@ -30,8 +31,24 @@ const isNotFound = (e: unknown) => (e as { statusCode?: number }).statusCode ===
 /** Shell that adds a rule unless present (`add CHAIN args…` inserts at the top of CHAIN). */
 const PRELUDE = `set -e
 add() { chain=$1; shift; iptables -C "$chain" "$@" 2>/dev/null || iptables -I "$chain" 1 "$@"; }
+# Like add, but just above the rules tagged TAG: under those of single sandboxes, which may be stricter.
+add_above() { tag=$1; chain=$2; shift 2; iptables -C "$chain" "$@" 2>/dev/null && return 0; at=$(iptables -S "$chain" | grep '^-A' | grep -nF -- "--comment $tag " | head -1 | cut -d: -f1); [ -n "$at" ] || at=1; iptables -I "$chain" "$at" "$@"; }
 drop_tagged() { for chain in DOCKER-USER INPUT; do iptables -S "$chain" | grep -F -- "--comment $1" | sed 's/^-A /-D /' | while read -r rule; do eval iptables "$rule"; done; done; }
 `
+
+/**
+ * The name servers that Docker asks from inside a sandbox's network, from the note it leaves in `/etc/resolv.conf`; only
+ * those on addresses we block. Those written as `host(...)` it asks from the host, past our rules.
+ */
+export function blockedNameServers(resolvConf: string): string[] {
+  const list = /^# ExtServers: \[([^\]]*)\]/mu.exec(resolvConf)?.[1] ?? ''
+  return list.split(/\s+/u).filter((ip) => isIP(ip) === 4 && isBlockedIp(ip))
+}
+
+/** Lets a network ask those name servers, and nothing else there. Without it nothing in the network finds any name. */
+export function nameServerRules(subnet: string, tag: string, servers: string[]): string {
+  return servers.flatMap((ip) => ['udp', 'tcp'].map((proto) => `add_above ${tag} DOCKER-USER -s ${subnet} -d ${ip} -p ${proto} --dport 53 -m comment --comment ${tag} -j RETURN`)).join('\n')
+}
 
 /** `dns`: the address on the host that answers names for this network (Podman's; Docker answers inside the sandbox). */
 function subnetRules(subnet: string, tag: string, dns?: string): string {
@@ -81,6 +98,26 @@ export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure
         const logs = (await container.logs({ stdout: true, stderr: true })).toString('utf8')
         throw new Error(`network guard failed (exit ${String(StatusCode)}): ${logs.trim().slice(-400)}`)
       }
+    } finally {
+      await container.remove({ force: true }).catch(() => {})
+    }
+  }
+
+  /**
+   * Which name servers have to be let through on a network (a router at home, the ones of Azure and AWS). Read in a container
+   * of ours and not in the sandbox, which could name any address of the host's network there. A computer changes networks,
+   * so it is not remembered for long.
+   */
+  let servers: { list: string[]; at: number } | undefined
+  async function nameServers(netName: string): Promise<string[]> {
+    if (servers && Date.now() - servers.at < 300_000) return servers.list
+    await ensure?.(GUARD_IMAGE)
+    const container = await docker.createContainer({ Image: GUARD_IMAGE, Entrypoint: ['/bin/cat'], Cmd: ['/etc/resolv.conf'], Tty: true, Labels: { 'agentry.netguard': 'true' }, HostConfig: { NetworkMode: netName, CapDrop: ['ALL'] } })
+    try {
+      await container.start()
+      await container.wait()
+      servers = { list: blockedNameServers((await container.logs({ stdout: true, stderr: false })).toString('utf8')), at: Date.now() }
+      return servers.list
     } finally {
       await container.remove({ force: true }).catch(() => {})
     }
@@ -175,7 +212,8 @@ echo "pruned=$n"`
         listed.set(containerId, net.IPAddress)
       }
       if (!config.egress) return proxy ? { proxy: `http://${proxy.ip}:${String(proxy.port)}` } : undefined
-      const parts = [subnet ? subnetRules(subnet, `agentry-n-${netName}`, chain === 'FORWARD' ? await gatewayOf(netName) : undefined) : '', `drop_tagged ${tag}`]
+      const names = subnet && network && chain === 'DOCKER-USER' ? nameServerRules(subnet, `agentry-n-${netName}`, await nameServers(netName)) : ''
+      const parts = [subnet ? subnetRules(subnet, `agentry-n-${netName}`, chain === 'FORWARD' ? await gatewayOf(netName) : undefined) : '', names, `drop_tagged ${tag}`]
       if (proxy && net.IPAddress) {
         parts.push(...sitesRules(net.IPAddress, proxy.ip, proxy.port, tag))
       } else if (!network && net.IPAddress) {

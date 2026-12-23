@@ -11,6 +11,7 @@ import type { Handle } from '../src/places/driver.ts'
 import { createDockerDriver, dockerDshRuntime } from '../src/places/drivers/docker.ts'
 import type { TemplateSpec } from '../src/store/types.ts'
 import { docker, dockerAvailable } from './support/docker.ts'
+import { reachesInternet } from './support/internet.ts'
 
 const cfg = loadConfig({ AGENTRY_SANDBOX_DATABASE_URL: 'postgres://x@localhost/x', AGENTRY_SANDBOX_API_KEYS: `sha256:${'a'.repeat(64)}`, AGENTRY_SANDBOX_SECRET: 's'.repeat(32) })
 const OWNER = `test-vm-${randomBytes(4).toString('hex')}`
@@ -49,9 +50,8 @@ describe.skipIf(!kvm)('full virtual machines (needs KVM)', () => {
   })
 
   it('reaches the internet but not the network of the host', async () => {
-    const get = (url: string) => `curl -s -o /dev/null --max-time 10 --retry 2 --retry-connrefused -w '%{http_code}' ${url} || true`
-    expect(await sh(get('https://example.com'))).toBe('200')
-    expect(await sh(get('http://169.254.169.254/').replace('10 --retry 2', '3'))).toBe('000')
+    await reachesInternet(sh)
+    expect(await sh("curl -s -o /dev/null --max-time 3 -w '%{http_code}' http://169.254.169.254/ || true")).toBe('000')
     const gateway = (await docker().getNetwork(handle.network!).inspect()).IPAM!.Config![0]!.Gateway!
     expect(await sh(`(exec 3<>/dev/tcp/${gateway}/22) 2>&1 | grep -q refused && echo open; timeout 3 bash -c 'exec 3<>/dev/tcp/${gateway}/80' 2>/dev/null && echo open; echo done`)).toBe('done')
   })

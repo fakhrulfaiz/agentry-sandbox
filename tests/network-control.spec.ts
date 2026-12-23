@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type Docker from 'dockerode'
 import { decide, isBlockedIp, normalizeSites, siteAllowed } from '../images/network/policy.ts'
 import { createProxy } from '../images/network/proxy.ts'
-import { createNetworkGuard, sitesRules } from '../src/backends/network-guard.ts'
+import { blockedNameServers, createNetworkGuard, nameServerRules, sitesRules } from '../src/backends/network-guard.ts'
 import { networkModeOf, NO_KVM_MESSAGE, NO_RUNSC_MESSAGE } from '../src/backends/network-mode.ts'
 import { parseProxyLog, proxyAddressIn } from '../src/backends/egress-proxy.ts'
 import { loadConfig } from '../src/config.ts'
@@ -97,6 +97,18 @@ describe('the proxy refuses blocked ranges whatever the list says', () => {
   })
 })
 
+describe('name servers on the network of the host', () => {
+  it('are let through on port 53 only, and only those that Docker asks from inside the network', () => {
+    const conf = (servers: string) => `nameserver 127.0.0.11\r\noptions ndots:0\r\n\r\n# ExtServers: [${servers}]\r\n`
+    expect(blockedNameServers(conf('192.168.1.1 8.8.8.8 host(10.0.0.2) fe80::1'))).toEqual(['192.168.1.1'])
+    expect(blockedNameServers(conf('168.63.129.16'))).toEqual(['168.63.129.16'])
+    expect(blockedNameServers('nameserver 10.0.0.1\n')).toEqual([])
+    const rules = nameServerRules('10.213.4.0/24', 'agentry-n-x', ['192.168.1.1']).split('\n')
+    expect(rules).toHaveLength(2)
+    expect(rules.every((r) => r.includes('-s 10.213.4.0/24 -d 192.168.1.1 ') && r.includes('--dport 53 '))).toBe(true)
+  })
+})
+
 describe('guard rules for "only these sites"', () => {
   it('drop every new connection from the sandbox except to the proxy address and port', () => {
     const rules = sitesRules('10.213.4.7', '10.213.4.254', 3128, 'agentry-c-abc')
@@ -137,7 +149,7 @@ describe('guard rules for "only these sites"', () => {
     const out = await guard.applyFor('c0ffee0123456789', { network: true, sites: { sandboxId: 'sbx_1', allowed: ['github.com'] } })
     expect(out).toEqual({ proxy: 'http://10.213.4.254:3128' })
     expect(events).toEqual(['attach agentry-sbx-aaaaaaaaaaaa', 'set 10.213.4.7 sbx_1 github.com'])
-    expect(scripts[0]).toContain('add DOCKER-USER -s 10.213.4.7 -d 10.213.4.254 -p tcp --dport 3128')
+    expect(scripts.at(-1)).toContain('add DOCKER-USER -s 10.213.4.7 -d 10.213.4.254 -p tcp --dport 3128')
     await guard.releaseFor('c0ffee0123456789')
     expect(events.at(-1)).toBe('remove 10.213.4.7')
   })

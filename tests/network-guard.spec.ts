@@ -12,6 +12,7 @@ import { createEnvdClient } from '../src/envd/client.ts'
 import { runInEnvd } from '../src/envd/run.ts'
 import { envdToken } from '../src/envd/token.ts'
 import { docker, dockerAvailable, dockerDesktop } from './support/docker.ts'
+import { reachesInternet } from './support/internet.ts'
 
 const cfg = loadConfig({ AGENTRY_SANDBOX_DATABASE_URL: 'postgres://x@localhost/x', AGENTRY_SANDBOX_API_KEYS: `sha256:${'a'.repeat(64)}`, AGENTRY_SANDBOX_SECRET: 's'.repeat(32) })
 const OWNER = `test-net-${randomBytes(4).toString('hex')}`
@@ -49,8 +50,7 @@ describe.skipIf(!dockerAvailable)('network guard', () => {
   })
 
   it('a sandbox reaches the internet', async () => {
-    // One slow answer of an outside server is not a broken guard.
-    await expect.poll(async () => (await sh(a, curlCode('https://example.com'))).stdout, { timeout: 40_000, interval: 1000 }).toContain('200')
+    await reachesInternet(async (script) => (await sh(a, script)).stdout)
   })
 
   // Docker Desktop only: relies on host.docker.internal resolving (not on native Linux).
