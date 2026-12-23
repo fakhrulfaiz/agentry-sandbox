@@ -16,6 +16,11 @@ export interface Sandbox {
   image: string
   workspace_path: string
   error: string | null
+  keep_running: boolean
+  /** Frozen while nobody uses it. Using it wakes it. */
+  asleep?: true
+  /** Its computer does not answer: `state` is only what was last known. */
+  unreachable?: { place: string; reason: string; last_seen_at: number | null }
   progress?: { stage: string; step?: number; steps?: number; detail?: string }
 }
 
@@ -145,6 +150,9 @@ export const api = {
   create: (body: NewSandbox) => call<Sandbox>("POST", "/sandboxes", body),
   start: (id: string) => call<Sandbox>("POST", `${at(id)}/start`),
   stop: (id: string) => call<Sandbox>("POST", `${at(id)}/stop`),
+  keepRunning: (id: string, on: boolean) =>
+    call<Sandbox>("PUT", `${at(id)}/keep-running`, { on }),
+  check: (id: string) => call<Sandbox>("POST", `${at(id)}/check`),
   remove: (id: string) => call<void>("DELETE", at(id)),
   sites: (id: string) =>
     call<NetworkLog>("GET", `${at(id)}/network-log?group=host&limit=500`),
@@ -167,6 +175,8 @@ export const api = {
 
 export const screenSocket = (id: string) =>
   `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1${at(id)}/ports/6080/`
+/** The screen now. Looking neither wakes a desktop nor keeps it awake. */
+export const pictureUrl = (id: string) => `/v1${at(id)}/screen?at=${Date.now()}`
 export const snapshotUrl = (id: string) =>
   `/v1/snapshots/${encodeURIComponent(id)}/download`
 export const fileUrl = (id: string, path: string) =>

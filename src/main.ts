@@ -10,6 +10,7 @@ import pg from 'pg'
 import { createDockerDriver } from './places/drivers/docker.ts'
 import { dockerSshFactory } from './places/drivers/docker-ssh.ts'
 import { dockerSbxFactory } from './places/drivers/docker-sbx.ts'
+import { daytonaFactory } from './places/drivers/daytona.ts'
 import { e2bFactory } from './places/drivers/e2b.ts'
 import { sshMachineFactory } from './places/drivers/ssh-machine.ts'
 import { createThisComputerDriver } from './places/drivers/this-computer.ts'
@@ -51,7 +52,7 @@ async function main(): Promise<void> {
   const docker = new Docker()
   const guard = createNetworkGuard(docker, config, createEnsureImage(docker))
   const local = createDockerDriver(config, guard, docker, docker, { ensure: createEnsureImage(docker) })
-  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory(), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }), ...(thisComputerDir !== null ? { [THIS_COMPUTER]: () => createThisComputerDriver({ root: thisComputerDir, secret: config.secret }) } : {}) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
+  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory(), daytona: daytonaFactory(config), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }), ...(thisComputerDir !== null ? { [THIS_COMPUTER]: () => createThisComputerDriver({ root: thisComputerDir, secret: config.secret }) } : {}) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
   const service = createSandboxService({ store, places, config })
   await service.loadSettings()
   await service.recoverSnapshots()

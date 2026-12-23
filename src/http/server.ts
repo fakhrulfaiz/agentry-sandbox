@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises'
 import { ArchiveError } from '../snapshots/archive.ts'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
 import { HostKeyChangedError, type Driver } from '../places/driver.ts'
-import { LOCAL_PLACE_ID, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
+import { LOCAL_PLACE_ID, type Place, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
 import { normalizeSites } from '../../images/network/policy.ts'
@@ -21,6 +21,7 @@ import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, Snap
 import { handleMcp } from '../mcp/handler.ts'
 import { createOwnerKeys, keyToWire } from './owner-keys.ts'
 import { createPage } from './page.ts'
+import { createPictures } from './picture.ts'
 import { relay } from './relay.ts'
 import { createSessions, INERT, mayUse, sameOrigin, type Role } from './session.ts'
 import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
@@ -168,7 +169,7 @@ const progressToWire = (p: Progress) => ({
   updated_at: sec(p.updatedAt),
 })
 
-const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
+const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | undefined) => ({
   id: r.id,
   object: 'sandbox',
   name: r.name,
@@ -186,7 +187,18 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
   created_at: sec(r.createdAt),
   started_at: sec(r.startedAt),
   last_used_at: sec(r.lastUsedAt),
+  keep_running: r.keepRunning ?? false,
+  // Frozen in place while nobody uses it; any use wakes it.
+  ...(r.state === 'running' && r.handle.paused === 'true' ? { asleep: true } : {}),
+  ...unreachableToWire(r, place),
 })
+
+/** Set while the computer of a sandbox does not answer: `state` is then only what was last known. */
+function unreachableToWire(r: SandboxRecord, place: Place | undefined): { unreachable?: { place: string; reason: string; last_seen_at: number | null } } {
+  if (!place) return { unreachable: { place: r.backend, reason: 'the place is no longer configured', last_seen_at: null } }
+  const known = place.known()
+  return !known || known.ok ? {} : { unreachable: { place: place.name, reason: known.reason, last_seen_at: sec(known.seenAt ?? null) } }
+}
 
 /** A snapshot as the API shows it. Where it is kept and its provider handle stay inside the service. */
 const snapshotToWire = (s: SnapshotRecord) => ({
@@ -250,6 +262,9 @@ export const ROUTES: Route[] = [
   { method: 'PUT', openapi: '/v1/sandboxes/{id}/network' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/start' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/stop' },
+  { method: 'POST', openapi: '/v1/sandboxes/{id}/check' },
+  { method: 'PUT', openapi: '/v1/sandboxes/{id}/keep-running' },
+  { method: 'GET', openapi: '/v1/sandboxes/{id}/screen' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/reset' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/snapshots' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/restore' },
@@ -320,6 +335,13 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   const ownerKeys = createOwnerKeys(store)
   const sessions = createSessions(config.secret)
   const page = createPage()
+  /** A sandbox as the API shows it. Its place is asked in the background when that was long ago, so no list waits for a computer that is off. */
+  const wire = (r: SandboxRecord) => {
+    const place = places.get(r.backend)
+    void place?.probe()
+    return sandboxToWire(r, config.defaultImage, place)
+  }
+  const pictures = createPictures(service)
   const bearerOf = (req: http.IncomingMessage): string | undefined => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
 
   /** The admin surface takes only admin keys; an API key is refused there (and an admin key is refused on /v1). */
@@ -479,8 +501,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           cfg.mode = 'local'
         }
         const secrets = b.secrets !== undefined ? secretsField(b.secrets) : undefined
-        // The E2B key is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
-        if (rec.kind === 'e2b' && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
+        // The key of a hosted service is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
+        if ((rec.kind === 'e2b' || rec.kind === 'daytona') && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
         if (secrets) effective = secrets
         patch.config = cfg
         if (secrets) patch.secrets = Object.keys(secrets).length > 0 ? sealSecrets(config.secret, secrets) : null
@@ -538,15 +560,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       } }
     }
     if (a === 'sandboxes') {
-      if (!id && method === 'GET') return { status: 200, body: list((await service.listEverything()).map((r) => ({ ...sandboxToWire(r, config.defaultImage), owner: r.owner }))) }
+      if (!id && method === 'GET') return { status: 200, body: list((await service.listEverything()).map((r) => ({ ...wire(r), owner: r.owner }))) }
       const owner = id ? await service.ownerOf(id) : undefined
       if (!id || owner === undefined) throw new NotFoundError(`sandbox ${id ?? ''} not found`)
       if (!action && method === 'DELETE') {
         await service.destroy(owner, id, { force: query.get('force') === 'true' })
         return { status: 200, body: { id, object: 'sandbox.deleted', deleted: true } }
       }
-      if (action === 'start' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.start(owner, id), config.defaultImage), owner } }
-      if (action === 'stop' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.stop(owner, id), config.defaultImage), owner } }
+      if (action === 'start' && method === 'POST') return { status: 200, body: { ...wire(await service.start(owner, id)), owner } }
+      if (action === 'stop' && method === 'POST') return { status: 200, body: { ...wire(await service.stop(owner, id)), owner } }
       if (action === 'network-log' && method === 'GET') {
         const number = (key: string): number | undefined => {
           const v = query.get(key)
@@ -690,7 +712,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     }
     if (a === 'sandboxes') {
       if (!id) {
-        if (method === 'GET') return { status: 200, body: list((await service.list(ctx.owner)).map((r) => sandboxToWire(r, config.defaultImage))) }
+        if (method === 'GET') return { status: 200, body: list((await service.list(ctx.owner)).map((r) => wire(r))) }
         if (method === 'POST') {
           const body = await ctx.body()
           const templateId = body.template_id
@@ -701,10 +723,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const place = body.place === undefined ? undefined : placeIdFromWire(body.place, 'place')
           const snapshot = body.snapshot === undefined ? undefined : snapshotIdFromWire(body.snapshot, 'snapshot')
           const r = await service.create(ctx.owner, { name: name(body), ...(templateId ? { templateId } : {}), ...(place ? { place } : {}), ...(snapshot ? { snapshot } : {}), template })
-          return { status: 201, body: sandboxToWire(r, config.defaultImage) }
+          return { status: 201, body: wire(r) }
         }
       } else if (!action) {
-        if (method === 'GET') return { status: 200, body: sandboxToWire(await service.get(ctx.owner, id), config.defaultImage) }
+        if (method === 'GET') return { status: 200, body: wire(await service.get(ctx.owner, id)) }
         if (method === 'DELETE') {
           await service.destroy(ctx.owner, id)
           return { status: 204 }
@@ -725,12 +747,26 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (since !== undefined && Number.isNaN(since)) throw invalid('since must be epoch seconds or an ISO time')
         const log = await service.networkLog(ctx.owner, id, { limit, ...(since !== undefined ? { since: since * 1000 } : {}), ...(group ? { group: 'host' as const } : {}) })
         return { status: 200, body: { object: 'list', logged: log.logged, data: log.data } }
+      } else if (method === 'GET' && action === 'screen' && rest.length === 0) {
+        const png = await pictures(ctx.owner, id)
+        if (!png) throw new HttpError(409, 'no_picture', 'there is no picture of its screen now')
+        ctx.res.writeHead(200, { ...INERT, 'content-type': 'image/png', 'content-length': png.length, 'cache-control': 'no-store' })
+        ctx.res.end(png)
+        return 'handled'
+      } else if (method === 'POST' && action === 'check' && rest.length === 0) {
+        const r = await service.get(ctx.owner, id)
+        await places.get(r.backend)?.probe({ fresh: true })
+        return { status: 200, body: wire(r) }
+      } else if (method === 'PUT' && action === 'keep-running' && rest.length === 0) {
+        const { on } = await ctx.body()
+        if (typeof on !== 'boolean') throw invalid('on must be true or false')
+        return { status: 200, body: wire(await service.keepRunning(ctx.owner, id, on)) }
       } else if (method === 'PUT' && action === 'desktop-browser' && rest.length === 0) {
         const b = await ctx.body()
         if (b.browser !== undefined && (typeof b.browser !== 'string' || !(DESKTOP_BROWSERS as readonly string[]).includes(b.browser))) throw invalid(`browser must be one of ${DESKTOP_BROWSERS.join(', ')}`)
         if (b.firefox !== undefined && typeof b.firefox !== 'boolean') throw invalid('firefox must be true or false')
         if (b.browser === undefined && b.firefox === undefined) throw invalid('send browser or firefox')
-        return { status: 200, body: sandboxToWire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) }), config.defaultImage) }
+        return { status: 200, body: wire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) })) }
       } else if (method === 'PUT' && action === 'network' && rest.length === 0) {
         const b = await ctx.body()
         const net = b.network
@@ -741,7 +777,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           try { allowedSites = normalizeSites(b.allowed_sites) } catch (e) { throw invalid(`allowed_sites ${e instanceof Error ? e.message : 'is not valid'}`) }
         }
         if (net === undefined && allowedSites === undefined) throw invalid('send network or allowed_sites')
-        return { status: 200, body: sandboxToWire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) }), config.defaultImage) }
+        return { status: 200, body: wire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) })) }
       } else if (action === 'envd') {
         await relay(service, ctx.owner, id, rest.join('/'), ctx.req, ctx.res)
         return 'handled'
@@ -753,13 +789,13 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         return { status: 202, body: snapshotToWire(await service.snapshot(ctx.owner, id, snapshotInputFromWire(await ctx.body()))) }
       } else if (method === 'POST' && action === 'restore' && rest.length === 0) {
         const snapshot = snapshotIdFromWire((await ctx.body()).snapshot, 'snapshot')
-        return { status: 200, body: sandboxToWire(await service.restore(ctx.owner, id, snapshot), config.defaultImage) }
+        return { status: 200, body: wire(await service.restore(ctx.owner, id, snapshot)) }
       } else if (method === 'POST' && (action === 'start' || action === 'stop' || action === 'reset') && rest.length === 0) {
-        if (action === 'start') return { status: 200, body: sandboxToWire(await service.start(ctx.owner, id), config.defaultImage) }
-        if (action === 'stop') return { status: 200, body: sandboxToWire(await service.stop(ctx.owner, id), config.defaultImage) }
+        if (action === 'start') return { status: 200, body: wire(await service.start(ctx.owner, id)) }
+        if (action === 'stop') return { status: 200, body: wire(await service.stop(ctx.owner, id)) }
         const body = await ctx.body()
         if (body.keep_workspace !== undefined && typeof body.keep_workspace !== 'boolean') throw invalid('keep_workspace must be true or false')
-        return { status: 200, body: sandboxToWire(await service.reset(ctx.owner, id, { keepWorkspace: body.keep_workspace !== false }), config.defaultImage) }
+        return { status: 200, body: wire(await service.reset(ctx.owner, id, { keepWorkspace: body.keep_workspace !== false })) }
       }
     }
     if (a === 'snapshots' && id === 'import' && !action && method === 'POST') {

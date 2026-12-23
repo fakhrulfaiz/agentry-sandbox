@@ -42,6 +42,12 @@ export interface AdminPlace {
     template?: string
     timeout_s?: number
     docker_username?: string
+    snapshot?: string
+    image?: string
+    target?: string
+    api_url?: string
+    disk_gb?: number
+    idle_minutes?: number
   }
 }
 export interface AccessKey {

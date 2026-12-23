@@ -152,6 +152,10 @@ export interface SandboxService {
   endpoint(owner: string, id: string): Promise<{ baseUrl: string; token: string; headers?: Record<string, string>; release?: () => void; /** Maps the requested envd user (SSH machine: `agent` is the login user). */ envdUser?: (requested: string) => string }>
   /** A byte stream to a port inside the sandbox (starts a stopped sandbox); throws PortPreviewUnsupportedError on places that cannot. */
   portConnect(owner: string, id: string, port: number): Promise<Duplex>
+  /** A byte stream to a port of a sandbox that is awake, only to look at it: it is not started, thawed or counted as used. Undefined when it is not awake. */
+  peek(owner: string, id: string, port: number): Promise<Duplex | undefined>
+  /** On: the idle sweep neither freezes nor stops it. */
+  keepRunning(owner: string, id: string, on: boolean): Promise<SandboxRecord>
   /** Marks a connection to the sandbox as open; the idle sweep skips it until the returned function is called. */
   beginUse(id: string): () => void
   sweepIdle(): Promise<string[]>
@@ -875,7 +879,8 @@ export function createSandboxService(deps: {
         const r = await store.sandboxes.getAny(snapshot.id)
         if (!r || r.state !== 'running') return
         const last = r.lastUsedAt ?? r.startedAt ?? r.createdAt
-        if (!inUse.has(r.id) && last <= now() - config.idleStopMinutes * 60_000) {
+        const idle = !inUse.has(r.id) && r.keepRunning !== true
+        if (idle && last <= now() - config.idleStopMinutes * 60_000) {
           try {
             const place = placeOf(r)
             if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
@@ -890,7 +895,7 @@ export function createSandboxService(deps: {
         // Still running: keep its network rules in place (a host firewall reload drops them).
         const place = places.get(r.backend)
         // Idle long enough: freeze it in place (memory, windows and half-filled forms kept); any use thaws it.
-        if (place?.driver.pause && config.pauseMinutes > 0 && r.handle.paused !== 'true' && !inUse.has(r.id) && last <= now() - config.pauseMinutes * 60_000) {
+        if (place?.driver.pause && config.pauseMinutes > 0 && r.handle.paused !== 'true' && idle && last <= now() - config.pauseMinutes * 60_000) {
           try {
             await call(place, () => place.driver.pause!(dh(r)))
             await save(r, { handle: { ...r.handle, paused: 'true' } })
@@ -1141,6 +1146,25 @@ export function createSandboxService(deps: {
       const place = placeOf(r)
       if (!place.driver.portConnect) throw new PortPreviewUnsupportedError(place.name)
       return call(place, () => place.driver.portConnect!(dh(r), port))
+    },
+
+    async peek(owner, id, port) {
+      const r = await load(owner, id)
+      const place = placeOf(r)
+      const known = place.known()
+      if (known && !known.ok) throw new PlaceUnavailableError(place.name, known.reason)
+      if (r.state !== 'running' || r.handle.paused === 'true') return undefined
+      if (!place.driver.portConnect) throw new PortPreviewUnsupportedError(place.name)
+      return call(place, () => place.driver.portConnect!(dh(r), port))
+    },
+
+    keepRunning(owner, id, on) {
+      return locked(id, async () => {
+        const r = await load(owner, id)
+        // Using the switch is a use: turned off, it gets the usual time before it stops.
+        const saved = await save(r, { keepRunning: on, lastUsedAt: now() })
+        return on && saved.state === 'running' ? thaw(saved) : saved
+      })
     },
 
     beginUse(id) {

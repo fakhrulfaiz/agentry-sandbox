@@ -17,6 +17,7 @@ import { Dialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { admin, type OwnedSandbox } from "@/lib/admin"
+import { stateOf } from "@/components/state"
 import { said, STATES } from "@/lib/api"
 
 export function AllSandboxes() {
@@ -93,11 +94,15 @@ export function AllSandboxes() {
               <Named name={s.name} id={s.id} />
               <td>{s.owner}</td>
               <Mark
-                good={s.state === "running"}
-                bad={s.state === "failed"}
-                note={s.error}
+                good={s.state === "running" && !s.unreachable && !s.asleep}
+                bad={s.state === "failed" && !s.unreachable}
+                note={
+                  s.unreachable
+                    ? `${s.unreachable.place} does not answer`
+                    : (s.error ?? (s.keep_running ? "Kept running" : null))
+                }
               >
-                {STATES[s.state]}
+                {stateOf(s)}
               </Mark>
               <td
                 title={s.image}

@@ -1,14 +1,14 @@
 import {
   BoxIcon,
   CameraIcon,
-  CheckIcon,
   GlobeIcon,
   LaptopIcon,
-  LoaderCircleIcon,
   LogOutIcon,
   MonitorIcon,
+  PinIcon,
   PlayIcon,
   PlusIcon,
+  RotateCwIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
@@ -21,7 +21,9 @@ import { Files } from "@/components/files"
 import { Field, Problem, Quiet } from "@/components/form"
 import { NetworkSites } from "@/components/network-log"
 import { NewSandboxForm } from "@/components/new-sandbox"
+import { ago } from "@/components/parts"
 import { Screen } from "@/components/screen"
+import { State } from "@/components/state"
 import { ThemeButton } from "@/components/theme-button"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,7 +43,6 @@ import {
   said,
   type Session,
   SIGNED_OUT,
-  STATES,
 } from "@/lib/api"
 import { viewsOf } from "@/views"
 
@@ -63,33 +64,6 @@ const STAGES: Record<string, string> = {
 }
 const kindIcon = (s: Sandbox) =>
   s.place === HERE ? LaptopIcon : isDesktop(s) ? MonitorIcon : BoxIcon
-
-function State({ state }: { state: Sandbox["state"] }) {
-  const busy = state === "provisioning" || state === "deleting"
-  const Icon = busy
-    ? LoaderCircleIcon
-    : state === "running"
-      ? CheckIcon
-      : state === "failed"
-        ? XIcon
-        : SquareIcon
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground",
-        busy && "text-primary",
-        state === "running" && "text-ok",
-        state === "failed" && "text-destructive"
-      )}
-    >
-      <Icon
-        aria-hidden
-        className={cn("size-3.5", busy && "motion-safe:animate-spin")}
-      />
-      {STATES[state]}
-    </span>
-  )
-}
 
 function SignIn({ onDone }: { onDone: (who: Session) => void }) {
   const [key, setKey] = useState("")
@@ -154,12 +128,13 @@ function Detail(props: {
         props.onChanged()
       })
   }
-  const running = s.state === "running" && !doing
+  const lost = s.unreachable
+  const running = s.state === "running" && !doing && !lost
   return (
     <section aria-label={s.name} className="flex min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3">
         <h2 className="min-w-0 truncate text-lg font-semibold">{s.name}</h2>
-        <State state={s.state} />
+        <State of={s} />
         <Problem>{problem}</Problem>
         <p role="status" className="text-sm text-muted-foreground">
           {done}
@@ -168,7 +143,32 @@ function Detail(props: {
           <Button size="sm" variant="ghost" onClick={() => setLog(true)}>
             <GlobeIcon /> Network log
           </Button>
-          {s.state === "running" && (
+          {!lost && s.state !== "provisioning" && s.state !== "deleting" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={cn(
+                s.keep_running && "text-primary [&_svg]:fill-current"
+              )}
+              disabled={!!doing}
+              title={
+                s.keep_running
+                  ? "It stays on while nobody uses it. Press to let it rest again."
+                  : "It rests when nobody uses it. Press to keep it on; it then uses memory all the time."
+              }
+              onClick={() => {
+                setProblem("")
+                setDone("")
+                api
+                  .keepRunning(s.id, !s.keep_running)
+                  .catch((e) => setProblem(said(e)))
+                  .finally(props.onChanged)
+              }}
+            >
+              <PinIcon /> Keep running: {s.keep_running ? "on" : "off"}
+            </Button>
+          )}
+          {!lost && s.state === "running" && (
             <Button
               size="sm"
               variant="ghost"
@@ -186,7 +186,7 @@ function Detail(props: {
               <CameraIcon /> Snapshot
             </Button>
           )}
-          {s.state === "running" ? (
+          {lost ? null : s.state === "running" ? (
             <Button
               size="sm"
               variant="outline"
@@ -226,7 +226,28 @@ function Detail(props: {
       <Dialog open={log} onOpenChange={setLog}>
         {log && <NetworkSites name={s.name} ask={() => api.sites(s.id)} />}
       </Dialog>
-      {running ? (
+      {lost ? (
+        <div className="grid max-w-prose justify-items-start gap-3 p-4 text-sm">
+          <p className="font-medium">
+            {lost.place} does not answer, so this sandbox cannot be opened now.
+          </p>
+          <p className="text-muted-foreground">
+            {lost.last_seen_at
+              ? `It last answered ${ago(lost.last_seen_at).replace("Just", "just")}. `
+              : ""}
+            Is that computer on, and connected? Nothing in the sandbox is
+            deleted.
+          </p>
+          <p className="text-xs text-muted-foreground">{lost.reason}</p>
+          <Button
+            size="sm"
+            disabled={!!doing}
+            onClick={() => act("Asking…", () => api.check(s.id))}
+          >
+            <RotateCwIcon /> {doing || "Try again"}
+          </Button>
+        </div>
+      ) : running ? (
         <>
           <div
             role="tablist"
@@ -387,7 +408,7 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
                   >
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                    <State state={s.state} />
+                    <State of={s} />
                   </button>
                 )
               })}
@@ -447,7 +468,13 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
           </div>
         )}
         {view ? (
-          view.show(who)
+          view.show(who, {
+            all,
+            onOpen: (id) => {
+              setChosen(id)
+              go("")
+            },
+          })
         ) : current ? (
           <Detail
             key={current.id}

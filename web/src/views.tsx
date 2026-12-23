@@ -6,6 +6,7 @@ import {
   KeyRoundIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  LayoutGridIcon,
   type LucideIcon,
   ServerIcon,
   SlidersHorizontalIcon,
@@ -17,9 +18,16 @@ import { Limits } from "@/components/admin/limits"
 import { Overview } from "@/components/admin/overview"
 import { Places } from "@/components/admin/places"
 import { AllSandboxes } from "@/components/admin/sandboxes"
+import { Screens } from "@/components/screens"
 import { Snapshots } from "@/components/snapshots"
 import { Usage } from "@/components/usage"
-import type { Session } from "@/lib/api"
+import type { Sandbox, Session } from "@/lib/api"
+
+/** The person's own sandboxes, and how to open one. */
+interface Mine {
+  all: Sandbox[] | undefined
+  onOpen: (id: string) => void
+}
 
 interface Entry {
   id: string
@@ -28,10 +36,18 @@ interface Entry {
   for: Session["role"][]
   /** About the person's own sandboxes: not for somebody who has none of their own. */
   own?: boolean
-  show: (who: Session) => React.ReactNode
+  show: (who: Session, mine: Mine) => React.ReactNode
 }
 
 const VIEWS: Entry[] = [
+  {
+    id: "screens",
+    name: "Screens",
+    icon: LayoutGridIcon,
+    for: ["user", "admin"],
+    own: true,
+    show: (_, mine) => <Screens {...mine} />,
+  },
   {
     id: "snapshots",
     name: "Snapshots",

@@ -79,6 +79,8 @@ export interface SandboxRecord {
   createdAt: number
   startedAt: number | null
   lastUsedAt: number | null
+  /** The idle sweep neither freezes nor stops it. Absent: false. */
+  keepRunning?: boolean
 }
 
 export interface TemplateRecord {
@@ -140,7 +142,7 @@ export interface SnapshotRecord {
 
 export type SnapshotPatch = Partial<Pick<SnapshotRecord, 'name' | 'state' | 'handle' | 'handleSecrets' | 'sizeBytes' | 'error' | 'expiresAt'>>
 
-export type SandboxPatch = Partial<Pick<SandboxRecord, 'owner' | 'name' | 'template' | 'templateId' | 'state' | 'handle' | 'handleSecrets' | 'error' | 'progress' | 'startedAt' | 'lastUsedAt'>>
+export type SandboxPatch = Partial<Pick<SandboxRecord, 'owner' | 'name' | 'template' | 'templateId' | 'state' | 'handle' | 'handleSecrets' | 'error' | 'progress' | 'startedAt' | 'lastUsedAt' | 'keepRunning'>>
 export type TemplatePatch = Partial<Pick<TemplateRecord, 'name' | 'spec' | 'updatedAt'>>
 
 export interface Store {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 2026-12-23: Daytona places (`daytona`): sandboxes at Daytona, added with an API key on the page. Tested only against a stand-in so far. See the README.
+- 2026-12-23: When a place does not answer, its sandboxes say so instead of looking broken: `unreachable` with the place, the reason and when it was last seen, and **Try again** on the page (`POST /v1/sandboxes/{id}/check`). It takes two missed answers.
+- 2026-12-23: **Keep running** for one sandbox (`PUT /v1/sandboxes/{id}/keep-running`, `keep_running`): it is neither paused nor stopped when idle. New migration `0007_keep_running.sql`.
+- 2026-12-23: **Screens** on the page: small pictures of all desktops (`GET /v1/sandboxes/{id}/screen`). Looking does not wake a sandbox or count as use.
+- 2026-12-23: The live screen and other ports also work on E2B, through envd. The shared setup no longer fails when the workspace folder does not exist yet.
 - 2026-12-23: `AGENTRY_SANDBOX_ADMIN_OWNER` names the user whose own sandboxes the page opens for the admin key. A stopped Docker sandbox whose network was removed meanwhile starts again: it joins its owner's network as it is now.
 - 2026-12-23: One page for everybody. The separate admin page is gone; `/admin` leads to the page. The key decides the role (`/v1/session` answers `role`: `user` or `admin`), and the page shows each role its views (`web/src/views.tsx`). Everybody has their own sandboxes, and now also their snapshots (save, restore, download, delete), network logs and usage. Only an admin has the overview, all sandboxes and snapshots, places, access keys and limits. `/v1/admin/*` also accepts the cookie of a page signed in with an admin key; changes need the page's own Origin. The standalone service prints an address with the admin key.
 - 2026-12-23: A page for people on `/`: make, start, stop and delete sandboxes, a terminal, files, and the live screen of a desktop with **Take control**. Sign in with an access key; it becomes a signed cookie (`/v1/session`) that ends when the key is revoked. What a sandbox answers through the relay can no longer run as a page of the service (`Content-Security-Policy: sandbox`), and with the cookie only the screen's ports (6080, 6081) can be opened. The source is in `web/`, the built page in `src/page/`.

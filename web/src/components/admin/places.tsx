@@ -41,6 +41,7 @@ const KINDS: Record<
   },
   "docker-sbx": { name: "Docker Sandboxes (sbx)", secret: "docker_pat" },
   e2b: { name: "E2B", secret: "api_key" },
+  daytona: { name: "Daytona", secret: "api_key" },
 }
 const NAMES: Record<string, string> = {
   docker: "Docker on this machine",
@@ -60,6 +61,11 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
     url: old?.config.url ?? "",
     template: old?.config.template ?? "",
     timeout: String(old?.config.timeout_s ?? ""),
+    snapshot: old?.config.snapshot ?? "",
+    image: old?.config.image ?? "",
+    target: old?.config.target ?? "",
+    disk: String(old?.config.disk_gb ?? ""),
+    idle: String(old?.config.idle_minutes ?? ""),
     username: old?.config.docker_username ?? "",
     secret: "",
   })
@@ -99,12 +105,23 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
               template: c.template.trim() || "base",
               ...(c.timeout ? { timeout_s: Number(c.timeout) } : {}),
             }
-          : {
-              mode: "local",
-              ...(c.username.trim()
-                ? { docker_username: c.username.trim() }
-                : {}),
-            },
+          : kind === "daytona"
+            ? {
+                ...(old?.config.api_url
+                  ? { api_url: old.config.api_url }
+                  : {}),
+                ...(c.snapshot.trim() ? { snapshot: c.snapshot.trim() } : {}),
+                ...(c.image.trim() ? { image: c.image.trim() } : {}),
+                ...(c.target.trim() ? { target: c.target.trim() } : {}),
+                ...(c.disk ? { disk_gb: Number(c.disk) } : {}),
+                ...(c.idle ? { idle_minutes: Number(c.idle) } : {}),
+              }
+            : {
+                mode: "local",
+                ...(c.username.trim()
+                  ? { docker_username: c.username.trim() }
+                  : {}),
+              },
       ...(c.secret.trim() ? { secrets: { [secretName]: c.secret } } : {}),
     }
   }
@@ -257,6 +274,63 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
                 />
               )}
             </Field>
+          </>
+        )}
+        {kind === "daytona" && (
+          <>
+            <Field label="Daytona API key" note={keep}>
+              {(id) => (
+                <Input
+                  id={id}
+                  type="password"
+                  autoComplete="new-password"
+                  required={touched && !old}
+                  {...set("secret")}
+                />
+              )}
+            </Field>
+            <Field
+              label="Image (optional)"
+              note="Daytona must be able to download it. Empty: the usual image of this service."
+            >
+              {(id) => (
+                <Input id={id} placeholder="debian:12" {...set("image")} />
+              )}
+            </Field>
+            <Field
+              label="Daytona snapshot (optional)"
+              note="A computer you prepared at Daytona. It is used instead of the image."
+            >
+              {(id) => <Input id={id} {...set("snapshot")} />}
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Region">
+                {(id) => <Input id={id} placeholder="us" {...set("target")} />}
+              </Field>
+              <Field label="Disk in GB">
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="number"
+                    min={1}
+                    max={1000}
+                    {...set("disk")}
+                  />
+                )}
+              </Field>
+              <Field label="Idle minutes">
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="number"
+                    min={5}
+                    max={1440}
+                    placeholder="60"
+                    {...set("idle")}
+                  />
+                )}
+              </Field>
+            </div>
           </>
         )}
         {kind === "docker-sbx" && (

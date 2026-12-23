@@ -17,6 +17,7 @@ interface SandboxRow {
   created_at: Date
   started_at: Date | null
   last_used_at: Date | null
+  keep_running: boolean
 }
 interface PlaceRow {
   id: string
@@ -74,6 +75,7 @@ const sandboxOf = (r: SandboxRow): SandboxRecord => ({
   createdAt: r.created_at.getTime(),
   startedAt: ms(r.started_at),
   lastUsedAt: ms(r.last_used_at),
+  ...(r.keep_running ? { keepRunning: true } : {}),
 })
 const templateOf = (r: TemplateRow): TemplateRecord => ({ id: r.id, owner: r.owner, name: r.name, spec: r.spec, createdAt: r.created_at.getTime(), updatedAt: r.updated_at.getTime() })
 
@@ -122,6 +124,7 @@ const SANDBOX_COLUMNS: Record<keyof SandboxPatch, Column> = {
   progress: ['progress', (v) => (v === null ? null : JSON.stringify(v))],
   startedAt: ['started_at', (v) => ts((v as number | null) ?? null)],
   lastUsedAt: ['last_used_at', (v) => ts((v as number | null) ?? null)],
+  keepRunning: ['keep_running', (v) => v],
 }
 const PLACE_COLUMNS: Record<keyof PlacePatch, Column> = {
   name: ['name', (v) => v],
@@ -189,9 +192,9 @@ export function createPostgresStore(pool: pg.Pool, opts: { ownsPool: boolean } =
     sandboxes: {
       async insert(r) {
         await pool.query(
-          `insert into sandboxes (id, owner, name, backend, template, template_id, state, handle, handle_secrets, error, created_at, started_at, last_used_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-          [r.id, r.owner, r.name, r.backend, JSON.stringify(r.template), r.templateId, r.state, JSON.stringify(r.handle), r.handleSecrets, r.error, ts(r.createdAt), ts(r.startedAt), ts(r.lastUsedAt)],
+          `insert into sandboxes (id, owner, name, backend, template, template_id, state, handle, handle_secrets, error, created_at, started_at, last_used_at, keep_running)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          [r.id, r.owner, r.name, r.backend, JSON.stringify(r.template), r.templateId, r.state, JSON.stringify(r.handle), r.handleSecrets, r.error, ts(r.createdAt), ts(r.startedAt), ts(r.lastUsedAt), r.keepRunning ?? false],
         )
       },
       get: getSandbox,

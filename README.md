@@ -138,6 +138,7 @@ What each kind of place does itself (the `workspace` snapshot above works on all
 |---|---|---|---|
 | Docker (local, over SSH) | yes: `docker commit` of the container (paused for the commit) plus a copy of the workspace volume | no | on the place's Docker host: volume `agentry-snap-<id>`, image `agentry-snap:<id>`. A disk snapshot restores in place (the container is rebuilt from the image, the workspace volume emptied and refilled) or into a new sandbox on the same place. The Docker places also take a native `workspace` snapshot (a volume copy by a helper container with no network), which restores on that place only. |
 | E2B | yes (E2B snapshot) | yes | at E2B, as a template; restoring makes a new E2B sandbox from it and removes the old one (E2B cannot rewind one). **Not confirmed against live E2B:** the snapshot route (`POST /sandboxes/{id}/snapshots`), creating from a snapshot id as `templateID` and deleting with `DELETE /templates/{id}` follow the plan and are tested only against the fake E2B. |
+| Daytona | no | no | `workspace` snapshots use the generic path (kept on the service host) |
 | SSH machine | no | no | `workspace` snapshots use the generic path (kept on the service host); a copy kept on the machine itself is not built |
 
 MCP clients get `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`. Not built: audit events and metrics for snapshots (they wait for the audit log and metrics work).
@@ -175,6 +176,28 @@ A place of kind "E2B (hosted)" runs sandboxes on [E2B](https://e2b.dev)'s hosted
 - **Limits are E2B's:** for example 10 running sandboxes on the Hobby plan; set the place's "most sandboxes running at once" to mirror them. A 429 from E2B surfaces as an error with its `Retry-After`; nothing retries in a loop.
 - **Not available:** GPUs and CPU/memory settings (they come from the E2B template), and no host key to confirm. The shared setup copies DSH's runtime through envd, so the template must be Debian-like with glibc on amd64 (E2B's default is).
 - `config`: `template`, optional `timeout_s`, `api_url`, `sandbox_host`; secret `api_key`.
+
+## Daytona places
+
+A place of kind "Daytona" runs sandboxes on [Daytona](https://www.daytona.io)'s hosted sandboxes. Add it under **Places** with a Daytona API key; everything else is optional. The key is stored encrypted and never returned. **Tested against a stand-in for Daytona only, not yet with a real account:** run `AGENTRY_SANDBOX_TEST_DAYTONA_KEY=... pnpm vitest run tests/daytona.live.spec.ts` once with yours (it makes one sandbox and deletes it).
+
+- **Image or snapshot:** a sandbox starts from `image` (default: this service's usual image), or from `snapshot`, a Daytona snapshot you prepared. Daytona must be able to download the image, so a private or local one does not work. A template's own `image` wins over both. With a snapshot, CPUs and memory come from it.
+- **envd:** Daytona does not have it, so the service uploads it and starts it as root. The image must run as root or have `sudo` without a password, on amd64.
+- **Stop keeps files, not memory:** Daytona stops a sandbox after `idle_minutes` (default 60) without use, also when this service is off. While one is in use or set to keep running, the service tells Daytona so.
+- **Reach:** envd is reached at the sandbox's own preview address with its preview token, which is kept sealed and never returned. Other ports go through envd, so nothing is made public.
+- **Reset deletes all files**, as at E2B: reset with `keep_workspace: false`. Changing `api_url` needs the API key again. Network modes are `open` and `off`. No GPUs.
+- `config`: optional `image`, `snapshot`, `target` (region), `disk_gb`, `idle_minutes`, `api_url`; secret `api_key`.
+
+## A machine at AWS, or at any other provider
+
+Every Linux machine that you can reach over SSH can be a place: AWS EC2, Google Cloud, Azure, Hetzner, or a computer at home.
+
+1. Make the machine (for EC2: Ubuntu, amd64, at least 30 GB of disk) with an SSH key made only for this. Let its firewall (EC2: the *security group*) accept port 22 from this service's address only, and nothing else.
+2. Give it a fixed address (EC2: an *Elastic IP*), or the address changes each time it is stopped.
+3. Install Docker on it and let the user use it: `sudo usermod -aG docker ubuntu`.
+4. On the page, **Places**, **Add a place**, **Docker over SSH**: the address `ssh://ubuntu@<address>:22` and the private key. Press **Test the connection**, compare the host key with what the machine shows for `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, and save.
+
+Do not give the machine an IAM role: sandboxes in Docker cannot ask for its keys, but an agent on a **Machine over SSH** might. The service does not start or stop the machine: it costs money until you stop it at the provider. While it is off, its sandboxes show **Can't be reached** and nothing is lost.
 
 ## Third-party
 
