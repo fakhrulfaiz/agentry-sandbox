@@ -12,6 +12,7 @@ import { createEnvdClient } from '../src/envd/client.ts'
 import { runInEnvd } from '../src/envd/run.ts'
 import { envdToken } from '../src/envd/token.ts'
 import { docker, dockerAvailable, dockerDesktop } from './support/docker.ts'
+import { reachesInternet } from './support/internet.ts'
 
 const cfg = loadConfig({ AGENTRY_SANDBOX_DATABASE_URL: 'postgres://x@localhost/x', AGENTRY_SANDBOX_API_KEYS: `sha256:${'a'.repeat(64)}`, AGENTRY_SANDBOX_SECRET: 's'.repeat(32) })
 const OWNER = `test-net-${randomBytes(4).toString('hex')}`
@@ -49,7 +50,7 @@ describe.skipIf(!dockerAvailable)('network guard', () => {
   })
 
   it('a sandbox reaches the internet', async () => {
-    expect((await sh(a, curlCode('https://example.com'))).stdout).toContain('200')
+    await reachesInternet(async (script) => (await sh(a, script)).stdout)
   })
 
   // Docker Desktop only: relies on host.docker.internal resolving (not on native Linux).
@@ -81,7 +82,7 @@ describe.skipIf(!dockerAvailable)('network guard', () => {
   })
 
   it("stopping or deleting a sandbox removes its own rules, and the owner's network goes with the last sandbox (I6)", async () => {
-    const rules = async (tag: string) => (await runOnce(GUARD_IMAGE, [`iptables -S DOCKER-USER; iptables -S INPUT`], undefined, { privileged: true, hostNet: true })).output.split('\n').filter((l) => l.includes(tag)).length
+    const rules = async (tag: string) => (await runOnce(GUARD_IMAGE, [`iptables -S DOCKER-USER; iptables -S INPUT`], undefined, { privileged: true, hostNet: true, entrypoint: ['sh', '-c'] })).output.split('\n').filter((l) => l.includes(tag)).length
     const offId = newId()
     const offHandle = await backend.create(offId, OWNER, { network: false })
     const tag = `agentry-c-${offHandle.containerId!.slice(0, 12)}`

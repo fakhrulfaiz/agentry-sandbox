@@ -22,8 +22,8 @@ import type { Readable } from 'node:stream'
 import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.ts'
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
-import { networkModeOf, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
-import { normalizeSites } from '../images/egress/policy.ts'
+import { networkModeOf, NO_KVM_MESSAGE, NO_RUNSC_MESSAGE } from './backends/network-mode.ts'
+import { normalizeSites } from '../images/network/policy.ts'
 import { bootstrap } from './places/bootstrap.ts'
 import { assignGpus } from './places/gpus.ts'
 import { HostKeyChangedError, TransientPlaceError, type Driver, type Handle, type SnapshotRef } from './places/driver.ts'
@@ -152,6 +152,10 @@ export interface SandboxService {
   endpoint(owner: string, id: string): Promise<{ baseUrl: string; token: string; headers?: Record<string, string>; release?: () => void; /** Maps the requested envd user (SSH machine: `agent` is the login user). */ envdUser?: (requested: string) => string }>
   /** A byte stream to a port inside the sandbox (starts a stopped sandbox); throws PortPreviewUnsupportedError on places that cannot. */
   portConnect(owner: string, id: string, port: number): Promise<Duplex>
+  /** A byte stream to a port of a sandbox that is awake, only to look at it: it is not started, thawed or counted as used. Undefined when it is not awake. */
+  peek(owner: string, id: string, port: number): Promise<Duplex | undefined>
+  /** On: the idle sweep neither freezes nor stops it. */
+  keepRunning(owner: string, id: string, on: boolean): Promise<SandboxRecord>
   /** Marks a connection to the sandbox as open; the idle sweep skips it until the returned function is called. */
   beginUse(id: string): () => void
   sweepIdle(): Promise<string[]>
@@ -875,7 +879,8 @@ export function createSandboxService(deps: {
         const r = await store.sandboxes.getAny(snapshot.id)
         if (!r || r.state !== 'running') return
         const last = r.lastUsedAt ?? r.startedAt ?? r.createdAt
-        if (!inUse.has(r.id) && last <= now() - config.idleStopMinutes * 60_000) {
+        const idle = !inUse.has(r.id) && r.keepRunning !== true
+        if (idle && last <= now() - config.idleStopMinutes * 60_000) {
           try {
             const place = placeOf(r)
             if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
@@ -890,7 +895,7 @@ export function createSandboxService(deps: {
         // Still running: keep its network rules in place (a host firewall reload drops them).
         const place = places.get(r.backend)
         // Idle long enough: freeze it in place (memory, windows and half-filled forms kept); any use thaws it.
-        if (place?.driver.pause && config.pauseMinutes > 0 && r.handle.paused !== 'true' && !inUse.has(r.id) && last <= now() - config.pauseMinutes * 60_000) {
+        if (place?.driver.pause && config.pauseMinutes > 0 && r.handle.paused !== 'true' && idle && last <= now() - config.pauseMinutes * 60_000) {
           try {
             await call(place, () => place.driver.pause!(dh(r)))
             await save(r, { handle: { ...r.handle, paused: 'true' } })
@@ -901,6 +906,11 @@ export function createSandboxService(deps: {
         }
         if (place?.driver.maintain) await place.driver.maintain(r.id, dh(r), r.template).catch(() => {})
       })
+    }
+    const after = await store.sandboxes.listAll()
+    for (const p of places.list()) {
+      if (!p.driver.rest || !up.has(p.id)) continue
+      await p.driver.rest(after.some((r) => r.backend === p.id && (isRunning(r) || r.state === 'provisioning'))).catch((e: unknown) => console.warn(`[agentry-sandbox] could not turn off the machine of ${p.name}: ${message(e)}`))
     }
     void refillPool()
     return stopped
@@ -954,7 +964,17 @@ export function createSandboxService(deps: {
         if (gpus !== undefined && gpus !== 0) throw new LimitError('GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
         if (!place.driver.capabilities.isolation.includes('strong')) throw new LimitError(`place '${place.name}' does not offer strong isolation`)
       }
+      if (template.isolation === 'vm') {
+        if (gpus !== undefined && gpus !== 0) throw new LimitError('a full virtual machine cannot use GPUs')
+        if (template.profileKey !== undefined) throw new LimitError('a full virtual machine cannot use a saved browser profile yet')
+        if (!place.driver.capabilities.isolation.includes('vm')) throw new LimitError(`place '${place.name}' does not offer full virtual machines`)
+        if (from && from.place !== 'service') throw new LimitError(`a full virtual machine cannot start from a ${from.level} snapshot kept on its place`)
+      }
       await mustAvailable(place)
+      if (template.isolation === 'vm') {
+        const probed = await place.probe()
+        if (probed.ok && probed.vm === false) throw new LimitError(NO_KVM_MESSAGE)
+      }
       if (template.isolation === 'strong') {
         const probed = await place.probe()
         if (probed.ok && probed.runsc === false) throw new LimitError(NO_RUNSC_MESSAGE)
@@ -965,8 +985,10 @@ export function createSandboxService(deps: {
         const claimed = await claimFromPool(owner, input.name, template, templateId, place)
         if (claimed) return claimed
       }
+      const id = `sbx_${randomBytes(16).toString('hex')}`
+      if (template.workspacePath === undefined && place.driver.defaultWorkspace) template = { ...template, workspacePath: place.driver.defaultWorkspace(id) }
       const record: SandboxRecord = {
-        id: `sbx_${randomBytes(16).toString('hex')}`,
+        id,
         owner,
         name: input.name,
         backend: place.id,
@@ -1141,6 +1163,25 @@ export function createSandboxService(deps: {
       return call(place, () => place.driver.portConnect!(dh(r), port))
     },
 
+    async peek(owner, id, port) {
+      const r = await load(owner, id)
+      const place = placeOf(r)
+      const known = place.known()
+      if (known && !known.ok) throw new PlaceUnavailableError(place.name, known.reason)
+      if (r.state !== 'running' || r.handle.paused === 'true') return undefined
+      if (!place.driver.portConnect) throw new PortPreviewUnsupportedError(place.name)
+      return call(place, () => place.driver.portConnect!(dh(r), port))
+    },
+
+    keepRunning(owner, id, on) {
+      return locked(id, async () => {
+        const r = await load(owner, id)
+        // Using the switch is a use: turned off, it gets the usual time before it stops.
+        const saved = await save(r, { keepRunning: on, lastUsedAt: now() })
+        return on && saved.state === 'running' ? thaw(saved) : saved
+      })
+    },
+
     beginUse(id) {
       inUse.set(id, (inUse.get(id) ?? 0) + 1)
       let done = false
@@ -1294,6 +1335,7 @@ export function createSandboxService(deps: {
       if (!SNAPSHOT_LEVELS.includes(level)) throw new LimitError(`level must be one of ${SNAPSHOT_LEVELS.join(', ')}`)
       const place = placeOf(r)
       const generic = level === 'workspace' && snaps.dir !== null
+      if (!generic && r.template.isolation === 'vm') throw new LimitError(`${level} snapshots of a full virtual machine are not possible${snaps.dir !== null ? '; save its files (level workspace) instead' : ''}`)
       if (!generic && !nativeLevels(place).includes(level)) {
         if (level === 'workspace') throw new SnapshotsOffError()
         const can = levelsOf(place)

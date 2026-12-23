@@ -15,6 +15,8 @@
  * Config `{ template, api_url, sandbox_host, timeout_s }`, secrets `{ api_key }`.
  */
 import { networkModeOf } from '../../backends/network-mode.ts'
+import { createEnvdClient } from '../../envd/client.ts'
+import { connectThroughEnvd } from '../../envd/port.ts'
 import type { TemplateSpec } from '../../store/types.ts'
 import { TransientPlaceError, type Driver, type Handle, type SnapshotRef } from '../driver.ts'
 import type { DriverFactory } from '../registry.ts'
@@ -313,6 +315,11 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       return { baseUrl: host, token, headers: { 'E2b-Sandbox-Id': e2bId, 'E2b-Sandbox-Port': ENVD_PORT } }
     },
 
+    async portConnect(handle, port) {
+      const { baseUrl, token, headers } = await driver.envdEndpoint(handle)
+      return connectThroughEnvd(createEnvdClient({ baseUrl, accessToken: token!, headers: headers! }), 'agent', port)
+    },
+
     async listManaged() {
       const out: { id: string; owner: string; handle: Handle }[] = []
       for (const s of await listAll()) {
@@ -332,7 +339,7 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
   return driver
 }
 
-const URL_FIELD = (v: unknown, field: string, fallback: string): string => {
+export const urlField = (v: unknown, field: string, fallback: string): string => {
   const raw = v === undefined || v === '' ? fallback : v
   if (typeof raw !== 'string') throw new Error(`${field} must be a URL`)
   let u: URL
@@ -356,7 +363,7 @@ export function e2bFactory(deps: E2bDeps = {}): DriverFactory {
     const timeoutS = c.timeout_s === undefined ? 3_600 : c.timeout_s
     if (typeof timeoutS !== 'number' || !Number.isInteger(timeoutS) || timeoutS < 60 || timeoutS > 86_400) throw new Error('timeout_s must be a whole number of seconds between 60 and 86400')
     return createE2bDriver(
-      { apiKey: secrets.api_key, template, apiUrl: URL_FIELD(c.api_url, 'api_url', 'https://api.e2b.app'), sandboxHost: URL_FIELD(c.sandbox_host, 'sandbox_host', 'https://sandbox.e2b.app'), timeoutS },
+      { apiKey: secrets.api_key, template, apiUrl: urlField(c.api_url, 'api_url', 'https://api.e2b.app'), sandboxHost: urlField(c.sandbox_host, 'sandbox_host', 'https://sandbox.e2b.app'), timeoutS },
       deps,
     )
   }

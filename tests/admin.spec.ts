@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createSandboxService, validateLimits } from '../src/sandboxes.ts'
-import { readFileSync } from 'node:fs'
 import { createFakeDriver } from '../src/places/drivers/fake.ts'
 import { startTestService, type TestService } from '../src/testing.ts'
 
@@ -16,29 +15,18 @@ const asOwner = (s: TestService, owner: string, path: string, init: RequestInit 
   fetch(`${s.url}${path}`, { ...init, headers: { authorization: `Bearer ${s.key}`, 'x-agentry-owner': owner, 'content-type': 'application/json' } })
 
 describe('admin surface', () => {
-  it('is off without admin keys: the page says how to turn it on and the API answers 404', async () => {
+  it('is off without admin keys, and its old address opens the page', async () => {
     svc = await startTestService()
-    const page = await fetch(`${svc.url}/admin`)
-    expect(page.status).toBe(200)
-    expect(await page.text()).toContain('AGENTRY_SANDBOX_ADMIN_KEYS')
+    const page = await fetch(`${svc.url}/admin`, { redirect: 'manual' })
+    expect([page.status, page.headers.get('location')]).toEqual([302, '/#/overview'])
     expect((await fetch(`${svc.url}/v1/admin/overview`, { headers: { authorization: `Bearer ${svc.key}` } })).status).toBe(404)
   })
 
-  it('serves the page with a strict content policy, and keeps admin and API keys apart', async () => {
+  it('keeps admin and API keys apart', async () => {
     svc = await startTestService(ADMIN)
-    const page = await fetch(`${svc.url}/admin`)
-    expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
-    expect(await page.text()).toContain('Sandbox admin')
     expect((await fetch(`${svc.url}/v1/admin/overview`, { headers: { authorization: `Bearer ${svc.key}` } })).status).toBe(401)
     expect((await fetch(`${svc.url}/v1/sandboxes`, { headers: { authorization: `Bearer ${adminKey}`, 'x-agentry-owner': 'a' } })).status).toBe(401)
     expect((await admin(svc, '/v1/admin/overview')).status).toBe(200)
-  })
-
-  it('offers the SSH machine place kind with its no-isolation warning', async () => {
-    svc = await startTestService(ADMIN)
-    const html = await (await fetch(`${svc.url}/admin`)).text()
-    expect(html).toContain('value="ssh-machine">Machine over SSH')
-    expect(html).toContain('No isolation between sandboxes. Requires passwordless sudo and iptables.')
   })
 
   it('lists every owner and starts, stops and deletes any sandbox', async () => {
@@ -189,12 +177,5 @@ describe('admin places', () => {
     const r = await admin(svc, '/v1/admin/places/local', { method: 'DELETE' })
     expect(r.status).toBe(400)
     expect(((await r.json()) as { error: { code: string } }).error.code).toBe('invalid_request')
-  })
-
-  it('admin page has a Places section and an add-place form with a host key confirmation step', async () => {
-    svc = await startTestService(ADMIN)
-    const html = await (await fetch(`${svc.url}/admin`)).text()
-    for (const id of ['id="places"', 'id="place-form"', 'id="place-hostkey-confirm"']) expect(html).toContain(id)
-    expect(readFileSync(new URL('../src/admin/index.html', import.meta.url), 'utf8')).toContain('Docker over SSH')
   })
 })

@@ -69,7 +69,15 @@ export function storeContract(name: string, make: () => Promise<Store>) {
       store = await make()
     })
 
-    it('get by another owner returns undefined', async () => {
+    it('remembers which sandboxes are kept running', async () => {
+    const r = sandbox()
+    await store.sandboxes.insert(r)
+    expect((await store.sandboxes.get(r.id, r.owner))!.keepRunning ?? false).toBe(false)
+    expect((await store.sandboxes.update(r.id, r.owner, { keepRunning: true }))!.keepRunning).toBe(true)
+    expect((await store.sandboxes.get(r.id, r.owner))!.keepRunning).toBe(true)
+  })
+
+  it('get by another owner returns undefined', async () => {
       const r = sandbox()
       await store.sandboxes.insert(r)
       expect(await store.sandboxes.get(r.id, 'alice')).toEqual(r)

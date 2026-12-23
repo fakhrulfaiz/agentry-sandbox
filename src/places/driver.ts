@@ -22,7 +22,7 @@ export interface Capabilities {
   network: boolean
   /** The network modes a template may ask for here (E2B has its own network settings: `open` and `off` only). */
   networkModes: NetworkMode[]
-  /** The isolation levels a template may ask for here (`strong` is gVisor; the probe says whether `runsc` is installed). */
+  /** The isolation levels a template may ask for here (`strong` is gVisor; `vm` a whole virtual machine; the probe says whether `runsc` and KVM are there). */
   isolation: Isolation[]
   resources: boolean
   gpu: boolean
@@ -37,7 +37,7 @@ export interface Capabilities {
 }
 
 /** `hostKeyChanged` marks a remote host whose key no longer matches the pinned one (HTTP 409 `place_host_key_changed`). */
-export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean } | { ok: false; reason: string; hostKeyChanged?: true }
+export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean; /** Docker places: whether whole virtual machines can run there; absent while it is not known. */ vm?: boolean; /** Its machine is turned off and starts when a sandbox there does. */ asleep?: true } | { ok: false; reason: string; hostKeyChanged?: true }
 
 /** What an image ships, from its `org.agentry.*` labels. */
 export interface ImageInfo {
@@ -73,6 +73,8 @@ export interface Driver {
   agentUser?: string
   /** Maps the `X-Envd-User` a caller asked for to the envd user (SSH machine: `agent` becomes the login user). */
   envdUser?(requested: string): string
+  /** The workspace of a sandbox whose caller named none (absent: `/workspace`). */
+  defaultWorkspace?(id: string): string
   /** Extra environment for envd's `/init` (SSH machine: `CUDA_VISIBLE_DEVICES` from `handle.gpuIds`). */
   envdEnv?(handle: Handle): Record<string, string>
   /** Why a template field is not supported here (appended to the 400 naming it). */
@@ -122,6 +124,8 @@ export interface Driver {
   collectNetworkLog?(sinceMs: number): Promise<ProxyLogLine[]>
   /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). May return the handle as it now should be (Docker: with or without its proxy). */
   maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<Handle | void>
+  /** Called about once a minute. `active`: a sandbox runs or is being made here. A place whose machine costs money may turn it off after a while without. */
+  rest?(active: boolean): Promise<void>
   /** Frees what an owner held once their last sandbox is gone (Docker: their network). */
   releaseOwner?(owner: string): Promise<void>
   /** Takes a native snapshot of a sandbox (only for levels listed in `capabilities.snapshots`); returns where it is kept. */

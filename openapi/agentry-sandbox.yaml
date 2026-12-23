@@ -236,6 +236,44 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/check:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    post:
+      summary: Ask its computer again whether it answers
+      description: Answers within a few seconds. See `unreachable`.
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/keep-running:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    put:
+      summary: Keep a sandbox running while nobody uses it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Sandbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/screen:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    get:
+      summary: What is on the screen of a desktop now
+      description: Looking does not start or wake the sandbox and does not count as using it. `no_picture` 409 when it is not running, asleep, or has no screen.
+      responses:
+        "200":
+          description: The picture.
+          content:
+            image/png: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/desktop-browser:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
     put:
@@ -433,7 +471,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
     post:
       summary: Admin. Add a place
-      description: "`host_key` is the fingerprint a successful test returned; it is pinned (SSH kinds only; an `e2b` place needs none)."
+      description: "`host_key` is the fingerprint a successful test returned; it is pinned (needed for `docker-ssh`, `ssh-machine` and `proxmox`, where it is the SHA-256 of the certificate; the others have none)."
       security: [{ bearer: [] }]
       requestBody:
         required: true
@@ -444,7 +482,7 @@ paths:
               required: [name, kind, config]
               properties:
                 name: { type: string }
-                kind: { enum: [docker-ssh, ssh-machine, e2b] }
+                kind: { enum: [docker-ssh, ssh-machine, podman, kubernetes, proxmox, docker-sbx, e2b, daytona] }
                 config: { type: object }
                 secrets: { type: object, additionalProperties: { type: string }, description: Sealed at rest and never returned. }
                 host_key: { type: string, pattern: "^SHA256:" }
@@ -617,7 +655,7 @@ components:
           description: "`open` (default): the internet directly. `sites`: only `allowed_sites`, through the service's egress proxy (Docker places; the sandbox gets HTTP(S)_PROXY and nothing else leaves it). `off`: no outbound connections. Both forms are accepted (true is `open`, false is `off`, or the words); answers give a boolean for `open` and `off` and `sites` for the third."
           oneOf: [{ type: boolean }, { enum: [open, sites, off] }]
         allowed_sites: { type: array, maxItems: 200, items: { type: string }, description: "For `sites`: `github.com`, `*.github.com` (subdomains, not the bare host), `api.example.com:8443` (default ports 80 and 443). Private ranges stay blocked whatever the list says. Changing a template's list applies to its running sandboxes within seconds." }
-        isolation: { enum: [standard, strong], description: "`strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
+        isolation: { enum: [standard, strong, vm], description: "`vm` is a whole virtual machine with its own kernel, on Docker places whose machine has KVM (not with GPUs or a saved browser profile; only `workspace` snapshots). `strong` runs the container under gVisor (runsc); the place must have it installed (else the create fails: `This place can't run strong isolation: gVisor (runsc) is not installed on it`). Not for templates with GPUs (400). Default: the service's AGENTRY_SANDBOX_RUNTIME." }
         files:
           type: array
           items:
@@ -653,12 +691,22 @@ components:
         created_at: { type: integer }
         started_at: { type: [integer, "null"] }
         last_used_at: { type: [integer, "null"] }
+        keep_running: { type: boolean, description: The idle sweep neither freezes nor stops it. }
+        asleep: { const: true, description: "Frozen while nobody uses it (`state` stays `running`); any use wakes it." }
+        unreachable:
+          type: object
+          description: Present while the computer of the sandbox does not answer. `state` is then only what was last known.
+          required: [place, reason, last_seen_at]
+          properties:
+            place: { type: string, description: Name of the place. }
+            reason: { type: string }
+            last_seen_at: { type: [integer, "null"], description: When it last answered. }
     Progress:
       type: object
       description: Where a provisioning sandbox is in its setup. Present only while `state` is `provisioning`.
       required: [stage, updated_at]
       properties:
-        stage: { enum: [pulling_image, starting, preparing, installing_packages, copying_runtime, writing_files, running_setup, finishing] }
+        stage: { enum: [starting_machine, pulling_image, making_disk, starting, preparing, installing_packages, copying_runtime, writing_files, running_setup, finishing] }
         step: { type: integer, description: "`running_setup` only: the setup command being run (1-based)." }
         steps: { type: integer, description: "`running_setup` only: how many setup commands there are." }
         detail: { type: string, description: "`running_setup` only: the command, cut to 120 characters." }
@@ -700,13 +748,14 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { enum: [docker, docker-ssh, ssh-machine, e2b] }
+        kind: { enum: [docker, docker-ssh, ssh-machine, podman, kubernetes, proxmox, docker-sbx, e2b, daytona, this-computer] }
         enabled: { type: boolean }
         default: { type: boolean }
         max_running: { type: [integer, "null"] }
-        config: { type: object, description: "Connection settings (for docker-ssh and ssh-machine: `url` and the pinned `host_key`; for e2b: `template`, optional `api_url`, `sandbox_host`, `timeout_s`; the E2B API key is a secret `api_key`)." }
+        config: { type: object, description: "Connection settings (for docker-ssh and ssh-machine: `url` and the pinned `host_key`; for e2b: `template`, optional `api_url`, `sandbox_host`, `timeout_s`; for daytona: optional `snapshot`, `image`, `target`, `api_url`, `disk_gb`, `idle_minutes`; the API key of both is a secret `api_key`). Those of the other kinds, and `power` of docker-ssh, are in the README." }
         has_secrets: { type: boolean }
         available: { type: boolean }
+        asleep: { const: true, description: Its machine is off and starts when a sandbox there does. }
         reason: { type: string }
         gpus: { $ref: "#/components/schemas/Gpus" }
         sandboxes: { type: integer }
@@ -719,6 +768,7 @@ components:
         gpus: { $ref: "#/components/schemas/Gpus" }
         kind: { type: string }
         available: { type: boolean }
+        asleep: { const: true, description: Its machine is off and starts when a sandbox there does. }
         version: { type: string }
         reason: { type: string }
         capabilities:
@@ -734,8 +784,8 @@ components:
             envdBuiltIn: { type: boolean }
             runsAsRoot: { type: boolean }
             templateFields: { type: array, items: { type: string } }
-            network_modes: { type: array, items: { enum: [open, sites, off] }, description: "The network modes a template may use here (E2B: `open` and `off`)." }
-            isolation: { type: array, items: { enum: [standard, strong] }, description: "`strong` is listed only where gVisor (runsc) is installed." }
+            network_modes: { type: array, items: { enum: [open, sites, off] }, description: "The network modes a template may use here (E2B and Daytona: `open` and `off`)." }
+            isolation: { type: array, items: { enum: [standard, strong, vm] }, description: "`strong` is listed only where gVisor (runsc) is installed, `vm` only where KVM is there." }
         snapshots:
           type: array
           items: { enum: [workspace, disk, memory] }

@@ -131,8 +131,8 @@ function selfUrl(req: http.IncomingMessage): string {
   return `http://${address.includes(':') ? `[${address}]` : address}:${String(req.socket.localPort ?? 80)}`
 }
 
-/** Handles one `/mcp` request; `key` is the caller's owner-bound key (already verified by the caller of this function). */
-export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, key: string, readBody: () => Promise<Record<string, unknown>>): Promise<void> {
+/** Handles one `/mcp` request; `who` is the caller's key and whose sandboxes it opens (already verified by the caller of this function). */
+export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, who: { key: string; owner: string }, readBody: () => Promise<Record<string, unknown>>): Promise<void> {
   if (req.method !== 'POST') return reply(res, 405, rpcError(null, -32000, 'use POST'))
   const message = (await readBody()) as { jsonrpc?: string; id?: unknown; method?: string; params?: Args }
   const { id, method, params = {} } = message
@@ -145,7 +145,7 @@ export async function handleMcp(req: http.IncomingMessage, res: http.ServerRespo
   if (method === 'tools/call') {
     const tool = TOOLS.find((t) => t.name === params.name)
     if (!tool) return reply(res, 200, rpcError(id, -32602, `unknown tool "${String(params.name)}"`))
-    const api = createSandboxApi({ url: selfUrl(req), key, owner: 'mcp', timeoutMs: 660_000 })
+    const api = createSandboxApi({ url: selfUrl(req), ...who, timeoutMs: 660_000 })
     try {
       return reply(res, 200, { jsonrpc: '2.0', id, result: text(await tool.run(api, (params.arguments ?? {}) as Args)) })
     } catch (error) {

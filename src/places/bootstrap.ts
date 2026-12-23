@@ -112,7 +112,9 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
     const workspaceKept = first && handle.recreated === 'true'
     const copyDsh = source !== null && handle.dsh !== ref
     const must = async (user: string, script: string, what: string, cwd?: string) => {
-      const r = await runInEnvd(envd, user, script, { ...(cwd ? { cwd } : {}), ...(spec.env ? { env: spec.env } : {}) })
+      // The workspace, where commands start otherwise, may not be there before root's first step made it.
+      const at = cwd ?? (user === 'root' ? '/' : undefined)
+      const r = await runInEnvd(envd, user, script, { ...(at ? { cwd: at } : {}), ...(spec.env ? { env: spec.env } : {}) })
       if (r.code !== 0) throw new Error(`${what} failed (exit ${String(r.code)}): ${(r.stderr || r.stdout).trim().slice(-500)}`)
     }
     const report = opts.progress ?? (() => {})

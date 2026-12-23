@@ -1,0 +1,12 @@
+# Runs in a container of the sandbox's image: writes its files to /opt/agentry/vm-disk/base.img as an ext4 disk.
+set -eu
+T=/opt/agentry/vm; B=$T/busybox; O=/opt/agentry/vm-disk
+export LD_LIBRARY_PATH=$T/lib LC_ALL=C.UTF-8 LOCPATH=$T/lib/locale
+$B mkdir -p /lib/modules
+for v in $T/modules/*; do [ -e "/lib/modules/${v##*/}" ] || $B ln -s "$v" "/lib/modules/${v##*/}"; done
+$B truncate -s "$DISK" $O/base.part
+# One file system only: not /proc, /dev, or this volume.
+( $T/lib/ld-linux-x86-64.so.2 $T/lib/bsdtar --one-file-system -C / -cf - . || echo bad > $O/failed ) \
+ | $T/lib/ld-linux-x86-64.so.2 $T/lib/mke2fs -q -F -t ext4 -E lazy_itable_init=1,root_owner=0:0 -d - $O/base.part
+[ ! -e $O/failed ]
+$B mv $O/base.part $O/base.img

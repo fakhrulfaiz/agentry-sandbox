@@ -1,0 +1,55 @@
+# Security
+
+An agent in a sandbox may do anything there. This page says what keeps it there.
+
+## The wall
+
+| `isolation` | What it is | For |
+|---|---|---|
+| `standard` | A container: Docker's default seccomp profile, few capabilities, no privileges, no folders of the host, no Docker socket, limits on CPUs, memory and processes | Your own agents |
+| `strong` | The same under gVisor, which answers most system calls itself in place of the host's kernel. Not with GPUs | Code you do not trust |
+| `vm` | [A full virtual machine](using.md#a-full-virtual-machine) with its own kernel, on Docker places with KVM | Other people's agents |
+| A place with virtual machines | The same, made by [Proxmox or Docker Sandboxes](places.md) | Other people's agents |
+
+Containers share the kernel of their host. A hole in that kernel can let a program out of a `standard` sandbox.
+
+To get out of a virtual machine, a program needs a hole in QEMU or KVM. It then finds itself in a container with no capabilities, no folders of the host and only `/dev/kvm`. The network rules below hold outside the machine, so being root in it does not change them.
+
+**gVisor** must be installed on the machine by you: get `runsc` from [gVisor](https://gvisor.dev/docs/user_guide/install/), then `sudo runsc install` and `sudo systemctl restart docker`. `docker info --format '{{json .Runtimes}}'` shows it. Where it is missing, `strong` is refused, never replaced by `standard`.
+
+Two places have **no wall**: [this computer](using.md#without-a-container) and [a machine without containers](places.md#a-machine-without-containers).
+
+## The network
+
+| `network` | A sandbox reaches |
+|---|---|
+| `open` | The internet. Not the host, not your own network, not the metadata addresses of cloud providers, not other sandboxes |
+| `sites` | Only the hosts in `allowed_sites`, such as `github.com`, `*.github.com` or `api.example.com:8443` (at most 200) |
+| `off` | Nothing |
+
+Names are looked up at the host's own name server. When that is on your own network, such as your router, the firewall lets a sandbox reach its port 53 and nothing else there.
+
+Nothing connects **in**: there is no public port and no SSH. You reach a sandbox only through this service.
+
+`sites` works through a proxy (one container for each Docker machine). It does not open HTTPS, resolves names itself, and refuses names that lead to a private address. Programs find it through `HTTP_PROXY` and `HTTPS_PROXY`; one that ignores those reaches nothing. What a sandbox asked for is kept for 7 days: host, port, allowed or not, and bytes, never paths or contents (`GET /v1/sandboxes/{id}/network-log`). Name lookups still go to Docker's resolver.
+
+`PUT /v1/sandboxes/{id}/network` changes the network of one sandbox, at once when it runs. Programs that are already running keep their old proxy settings until the sandbox is started again.
+
+The rules are the host's firewall (`iptables`), checked again every minute. `AGENTRY_SANDBOX_EGRESS=off` turns them off; do that only when something else does this work.
+
+## Keys
+
+- **Of the service:** only SHA-256 hashes are stored. The key you sign in with becomes a signed cookie of 7 days, which ends when the key is revoked. Changes need the page's own origin.
+- **Of each sandbox:** the helper inside answers only with a token made from the service's secret and the sandbox's id. It is not stored and not given to callers.
+- **Of places:** encrypted with the service's secret, never returned, not even to an admin.
+- **What you put into a sandbox** (`env`, files) can be read by the agent in it. Give it only keys that may leak, with the least rights.
+
+## Who sees what
+
+Each sandbox and snapshot belongs to one owner. Those of others answer 404, as if they did not exist. An access key belongs to one owner; an admin key also manages everything. A key of the whole service (`AGENTRY_SANDBOX_API_KEYS`) may name any owner, so give it to programs like the Agentry API and not to people.
+
+## Running it for others
+
+- The service listens on `127.0.0.1`. Put a proxy with HTTPS in front before others use it.
+- Who may use the Docker socket is as good as root on that machine. Give the service a machine of its own, or a remote [place](places.md).
+- Turn off [this computer](using.md#without-a-container), set [limits](settings.md#limits), and use `strong`, `vm` or a place with virtual machines.

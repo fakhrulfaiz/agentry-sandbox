@@ -5,12 +5,18 @@
  * running and are adopted again on the next start.
  */
 import Docker from 'dockerode'
+import { mkdir } from 'node:fs/promises'
 import pg from 'pg'
 import { createDockerDriver } from './places/drivers/docker.ts'
 import { dockerSshFactory } from './places/drivers/docker-ssh.ts'
 import { dockerSbxFactory } from './places/drivers/docker-sbx.ts'
+import { daytonaFactory } from './places/drivers/daytona.ts'
 import { e2bFactory } from './places/drivers/e2b.ts'
+import { kubernetesFactory } from './places/drivers/kubernetes.ts'
+import { podmanFactory } from './places/drivers/podman.ts'
+import { proxmoxFactory } from './places/drivers/proxmox.ts'
 import { sshMachineFactory } from './places/drivers/ssh-machine.ts'
+import { createThisComputerDriver } from './places/drivers/this-computer.ts'
 import { createPlaceRegistry } from './places/registry.ts'
 import { createNetworkGuard } from './backends/network-guard.ts'
 import { createEnsureImage } from './places/images.ts'
@@ -19,20 +25,37 @@ import { createServer } from './http/server.ts'
 import { createSandboxService } from './sandboxes.ts'
 import { migrate } from './store/migrate.ts'
 import { createPostgresStore } from './store/postgres.ts'
+import { createSqliteStore } from './store/sqlite.ts'
+import type { Store } from './store/types.ts'
 
 const log = (msg: string, extra?: unknown) => console.log(`[agentry-sandbox] ${msg}${extra === undefined ? '' : ` ${JSON.stringify(extra)}`}`)
+
+const THIS_COMPUTER = 'this-computer'
+
+async function openStore(url: string): Promise<Store> {
+  if (url.startsWith('sqlite:')) return createSqliteStore(url.slice('sqlite:'.length))
+  const pool = new pg.Pool({ connectionString: url })
+  const applied = await migrate(pool)
+  if (applied.length > 0) log('migrated', applied)
+  return createPostgresStore(pool)
+}
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env)
   const host = process.env.AGENTRY_SANDBOX_HOST?.trim() || '127.0.0.1'
-  const pool = new pg.Pool({ connectionString: config.databaseUrl })
-  const applied = await migrate(pool)
-  if (applied.length > 0) log('migrated', applied)
-  const store = createPostgresStore(pool)
+  const store = await openStore(config.databaseUrl)
+  const { thisComputerDir } = config
+  if (thisComputerDir !== null) {
+    await mkdir(thisComputerDir, { recursive: true, mode: 0o700 })
+    if (!(await store.places.get(THIS_COMPUTER))) {
+      const t = Date.now()
+      await store.places.insert({ id: THIS_COMPUTER, name: 'This computer (not isolated)', kind: THIS_COMPUTER, config: {}, secrets: null, enabled: true, isDefault: false, maxRunning: null, gpus: null, createdAt: t, updatedAt: t })
+    }
+  }
   const docker = new Docker()
   const guard = createNetworkGuard(docker, config, createEnsureImage(docker))
   const local = createDockerDriver(config, guard, docker, docker, { ensure: createEnsureImage(docker) })
-  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory(), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
+  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory(), daytona: daytonaFactory(config), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), kubernetes: kubernetesFactory(config), podman: podmanFactory(config), proxmox: proxmoxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }), ...(thisComputerDir !== null ? { [THIS_COMPUTER]: () => createThisComputerDriver({ root: thisComputerDir, secret: config.secret }) } : {}) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
   const service = createSandboxService({ store, places, config })
   await service.loadSettings()
   await service.recoverSnapshots()
@@ -54,8 +77,11 @@ async function main(): Promise<void> {
   void service.refillPool()
 
   const server = createServer({ config, service, store, places })
-  await new Promise<void>((resolve) => server.listen(config.port, host, resolve))
-  if (config.adminKeyHashes.length > 0) log(`admin page on http://${host}:${String(config.port)}/admin`)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new ConfigError(`port ${String(config.port)} is already in use; set AGENTRY_SANDBOX_PORT to another one`) : e))
+    server.listen(config.port, host, resolve)
+  })
+  if (config.adminKeyHashes.length > 0) log(`sign in with an admin key on http://${host}:${String(config.port)}/ to manage the service`)
   log(`listening on http://${host}:${String(config.port)} (envd reach: ${config.envdReach}, runtime: ${config.runtime}, egress guard: ${config.egress ? 'on' : 'off'}, limits: ${JSON.stringify({ ...service.limits(), owners: Object.keys(service.limits().owners).length })})`)
 
   const sweep = setInterval(() => {
@@ -82,7 +108,12 @@ async function main(): Promise<void> {
     log('shutting down')
     clearInterval(sweep)
     clearInterval(netLog)
-    server.close(() => void store.close().then(() => process.exit(0)))
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+    // Programs on this computer end with the service; containers keep running.
+    void Promise.allSettled(places.list().map((p) => p.driver.close?.()))
+      .then(() => closed)
+      .then(() => store.close())
+      .then(() => process.exit(0))
     setTimeout(() => process.exit(0), 10_000).unref()
   }
   process.on('SIGTERM', shutdown)

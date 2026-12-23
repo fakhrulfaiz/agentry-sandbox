@@ -44,11 +44,15 @@ export function createOwnerKeys(store: Store) {
       await save(all.filter((r) => r.id !== id))
       return true
     },
-    /** The owner a presented key belongs to, or undefined. */
-    async ownerOf(key: string): Promise<string | undefined> {
+    /** The record of a presented key, or undefined. */
+    async find(key: string): Promise<OwnerKeyRecord | undefined> {
       if (!key.startsWith(KEY_PREFIX)) return undefined
       const hash = sha(key)
-      return (await load()).find((r) => r.hash === hash)?.owner
+      return (await load()).find((r) => r.hash === hash)
+    },
+    /** The owner a presented key belongs to, or undefined. */
+    async ownerOf(key: string): Promise<string | undefined> {
+      return (await this.find(key))?.owner
     },
   }
 }

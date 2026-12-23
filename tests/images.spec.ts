@@ -25,7 +25,7 @@ const NAMES = [
   'ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13',
   'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4',
   'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
-  'ghcr.io/fakhrulfaiz/agentry-netguard:1',
+  'ghcr.io/fakhrulfaiz/agentry-network:1',
 ]
 const BROWSER_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-sandbox-browser:1'
 const DESKTOP_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-sandbox-desktop:1'

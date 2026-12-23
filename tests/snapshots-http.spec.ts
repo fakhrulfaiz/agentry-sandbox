@@ -134,7 +134,6 @@ describe('admin snapshots', () => {
       expect((await admin(`/v1/admin/snapshots/${base.id}`, { method: 'DELETE' })).status).toBe(200)
       expect((await admin(`/v1/admin/snapshots/${base.id}`, { method: 'DELETE' })).status).toBe(404)
       expect(await svc.store.snapshots.get(base.id, 'alice')).toBeUndefined()
-      expect(await (await fetch(`${svc.url}/admin`)).text()).toContain('Snapshots')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

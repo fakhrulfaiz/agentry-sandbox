@@ -185,7 +185,7 @@ describe('ssh', () => {
     const adminKey = 'admin-key-for-c1'
     const svc = await startTestService({ AGENTRY_SANDBOX_ADMIN_KEYS: `sha256:${createHash('sha256').update(adminKey).digest('hex')}` }, undefined, { 'docker-ssh': dockerSshFactory(config) })
     cleanups.push(() => svc.close())
-    // The body admin/index.html sends: config.url and secrets.private_key.
+    // The body the page sends: config.url and secrets.private_key.
     const r = await fetch(`${svc.url}/v1/admin/places/test`, { method: 'POST', headers: { authorization: `Bearer ${adminKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'docker-ssh', config: { url: `ssh://u@127.0.0.1:${String(server.port)}` }, secrets: { private_key: user.private } }) })
     expect(r.status).toBe(200)
     expect(((await r.json()) as { host_key?: string }).host_key).toBe(fingerprint(blobOf(hostKeyA.public)))

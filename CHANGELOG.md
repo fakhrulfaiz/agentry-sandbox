@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-23
+
+- 2026-12-23: Fix: sandboxes on Docker found no names, so had no internet, when `/etc/resolv.conf` of the host names a server on a private address or Azure's (`168.63.129.16`): the firewall blocked every lookup. Hosts that list `127.0.0.53` were not affected. Port 53 of exactly those servers is open now.
+- 2026-12-23: A [tutorial](docs/tutorial.md).
+- 2026-12-23: Fix: with the key of `pnpm standalone`, an MCP client had a user of its own: it did not see the sandboxes of the page, nor the page its. They are the same now. Ones made that way before belong to the user `mcp`; an admin finds them under **All sandboxes**.
+- 2026-12-23: **Full virtual machines** (`isolation: vm`) on Docker places with KVM: a sandbox with a kernel of its own, in which Docker can run. **Publish the new image `agentry-vm:1` before deploying this version.** New settings `AGENTRY_SANDBOX_VM_IMAGE` and `AGENTRY_SANDBOX_VM_DISK_GB`, new progress stage `making_disk`. See `docs/using.md`.
+- 2026-12-23: A new README, and documentation by topic in `docs/`: using it, places, desktops, snapshots, security, settings, how it works, development.
+- 2026-12-23: **Kubernetes**, **Podman** and **Proxmox** places. Kubernetes and Podman were tested on real ones, Proxmox against a stand-in. See `docs/places.md` for what each needs.
+- 2026-12-23: **Docker Sandboxes** places work now: through Docker's Sandboxes API, in Docker's cloud or with `sbx` on this machine, signed in with an access token on the page. The earlier version could not run anything. Tested against a stand-in.
+- 2026-12-23: A **Docker over SSH** machine at AWS can be turned on and off as needed (`power`). The place is then **Asleep** (`asleep`), and a create may say `starting_machine`. Tested against a stand-in.
+- 2026-12-23: The form for places shows what each kind needs and where its key is made. New packages: `ws`, `yaml`.
+- 2026-12-23: Daytona places (`daytona`): sandboxes at Daytona, added with an API key on the page. Tested only against a stand-in so far. See the README.
+- 2026-12-23: When a place does not answer, its sandboxes say so instead of looking broken: `unreachable` with the place, the reason and when it was last seen, and **Try again** on the page (`POST /v1/sandboxes/{id}/check`). It takes two missed answers.
+- 2026-12-23: **Keep running** for one sandbox (`PUT /v1/sandboxes/{id}/keep-running`, `keep_running`): it is neither paused nor stopped when idle. New migration `0007_keep_running.sql`.
+- 2026-12-23: **Screens** on the page: small pictures of all desktops (`GET /v1/sandboxes/{id}/screen`). Looking does not wake a sandbox or count as use.
+- 2026-12-23: The live screen and other ports also work on E2B, through envd. The shared setup no longer fails when the workspace folder does not exist yet.
+- 2026-12-23: `AGENTRY_SANDBOX_ADMIN_OWNER` names the user whose own sandboxes the page opens for the admin key. A stopped Docker sandbox whose network was removed meanwhile starts again: it joins its owner's network as it is now.
+- 2026-12-23: One page for everybody. The separate admin page is gone; `/admin` leads to the page. The key decides the role (`/v1/session` answers `role`: `user` or `admin`), and the page shows each role its views (`web/src/views.tsx`). Everybody has their own sandboxes, and now also their snapshots (save, restore, download, delete), network logs and usage. Only an admin has the overview, all sandboxes and snapshots, places, access keys and limits. `/v1/admin/*` also accepts the cookie of a page signed in with an admin key; changes need the page's own Origin. The standalone service prints an address with the admin key.
+- 2026-12-23: A page for people on `/`: make, start, stop and delete sandboxes, a terminal, files, and the live screen of a desktop with **Take control**. Sign in with an access key; it becomes a signed cookie (`/v1/session`) that ends when the key is revoked. What a sandbox answers through the relay can no longer run as a page of the service (`Content-Security-Policy: sandbox`), and with the cookie only the screen's ports (6080, 6081) can be opened. The source is in `web/`, the built page in `src/page/`.
+- 2026-12-23: Run the service on its own with one command: `pnpm standalone` makes its keys and keeps everything in `~/.agentry-sandbox`. No Postgres, no settings, no DeepSeek helper. New: a SQLite store (`AGENTRY_SANDBOX_DATABASE_URL=sqlite:<file>`; Postgres is unchanged and stays the choice with Agentry) and `AGENTRY_SANDBOX_DEFAULT_OWNER`.
+- 2026-12-23: Sandboxes without a container: the place `this-computer`, off unless `AGENTRY_SANDBOX_THIS_COMPUTER=on` (`pnpm standalone` turns it on). Not isolated. It speaks envd's protocol from a small server on 127.0.0.1, because envd needs root to start programs. No terminals or folder watching yet, and not on Windows.
+- 2026-12-23: **Publish `agentry-network:1` before deploying this version.** One image replaces `agentry-netguard` and `agentry-egress`. A running `agentry-egress` container keeps its old image and keeps working.
+- 2026-12-23: A port that is already in use is reported in one sentence.
+
 ## 0.4.1 - 2026-12-19
 
 - 2026-12-19: **Publish the helper image `agentry-dsh-runtime` 0.3.0-rc.4 before deploying Agentry API 0.7.0; the API refuses a helper of another version.** The helper image is now built at 0.3.0-rc.4. DSH runtime helper moves from DeepSeek Harness 0.2.2-rc.1 to 0.3.0-rc.4, matching the Agentry API's DSH pin (`dsh-v0.3.0-rc.4`). `images/dsh-runtime` `DSH_VERSION`, the default `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` (`ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4`), `images-build.sh`, `images.yml`, README and tests follow. An older helper connects without a clear error, then rc.4-only calls (for example `fs.writeBytes`) fail.

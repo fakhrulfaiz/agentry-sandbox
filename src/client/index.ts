@@ -17,8 +17,8 @@ export interface WireTemplate {
   network?: boolean | 'open' | 'sites' | 'off'
   /** For `sites`: `host`, `*.host` (subdomains), optional `:port` (default 80 and 443); at most 200. */
   allowed_sites?: string[]
-  /** `strong` runs under gVisor (runsc); not for templates with GPUs. */
-  isolation?: 'standard' | 'strong'
+  /** `strong` runs under gVisor (runsc), `vm` as a whole virtual machine (needs KVM); neither for templates with GPUs. */
+  isolation?: 'standard' | 'strong' | 'vm'
   files?: { path: string; content: string }[]
   resources?: { cpus?: number; memory_mb?: number }
   place?: string
@@ -27,7 +27,7 @@ export interface WireTemplate {
 
 /** Where a provisioning sandbox is in its setup; `step`, `steps` and `detail` come with `running_setup` only. */
 export interface WireProgress {
-  stage: 'pulling_image' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
+  stage: 'starting_machine' | 'pulling_image' | 'making_disk' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
   step?: number
   steps?: number
   detail?: string
@@ -55,6 +55,12 @@ export interface WireSandbox {
   created_at: number
   started_at: number | null
   last_used_at: number | null
+  /** The idle sweep neither freezes nor stops it. */
+  keep_running: boolean
+  /** Frozen while nobody uses it; any use wakes it. */
+  asleep?: true
+  /** Set while its computer does not answer; `state` is then only what was last known. */
+  unreachable?: { place: string; reason: string; last_seen_at: number | null }
 }
 
 export interface WireNetworkLog {
@@ -143,6 +149,10 @@ export interface SandboxApi {
   create(body: { name: string; template_id?: string; template?: WireTemplate; workspace_path?: string; profile_key?: string; place?: string; snapshot?: string }): Promise<WireSandbox>
   start(id: string): Promise<WireSandbox>
   stop(id: string): Promise<WireSandbox>
+  /** On: it is neither frozen nor stopped when nobody uses it. */
+  keepRunning(id: string, on: boolean): Promise<WireSandbox>
+  /** Asks its computer again whether it answers (see `unreachable`). */
+  check(id: string): Promise<WireSandbox>
   reset(id: string, opts: { keepWorkspace: boolean }): Promise<WireSandbox>
   remove(id: string): Promise<void>
   /** Starts a snapshot (answers `saving`; poll `getSnapshot` until `ready` or `failed`). */
@@ -201,6 +211,8 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     create: (body) => call('POST', '/v1/sandboxes', body),
     start: (id) => call('POST', `/v1/sandboxes/${seg(id)}/start`),
     stop: (id) => call('POST', `/v1/sandboxes/${seg(id)}/stop`),
+    keepRunning: (id, on) => call('PUT', `/v1/sandboxes/${seg(id)}/keep-running`, { on }),
+    check: (id) => call('POST', `/v1/sandboxes/${seg(id)}/check`),
     reset: (id, { keepWorkspace }) => call('POST', `/v1/sandboxes/${seg(id)}/reset`, { keep_workspace: keepWorkspace }),
     remove: (id) => call('DELETE', `/v1/sandboxes/${seg(id)}`),
     snapshot: (id, body = {}) => call('POST', `/v1/sandboxes/${seg(id)}/snapshots`, body),

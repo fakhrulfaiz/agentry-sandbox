@@ -8,19 +8,22 @@ import { Duplex, PassThrough } from 'node:stream'
 import Docker from 'dockerode'
 import type { SandboxConfig } from '../../config.ts'
 import { createEnvdClient } from '../../envd/client.ts'
+import { connectThroughEnvd } from '../../envd/port.ts'
+import { envdToken } from '../../envd/token.ts'
 import { envdArchive, treeArchive } from '../../backends/envd-binary.ts'
 import type { GpuInfo, SnapshotLevel, TemplateSpec } from '../../store/types.ts'
-import { networkModeOf, runtimeFor } from '../../backends/network-mode.ts'
+import { networkModeOf, NO_KVM_MESSAGE, runtimeFor } from '../../backends/network-mode.ts'
 import { parseNvidiaSmi } from '../gpus.ts'
 import { createEnsureImage, type EnsureImage } from '../images.ts'
 import type { Driver, Handle, ImageInfo, NetworkGuard, StartContext } from '../driver.ts'
+import { createVmParts } from './docker-vm.ts'
 import { cacheKey, cacheTag, CACHE_REPO, LABEL_BASE, LABEL_KEY, pruneList, type CacheImage } from '../template-cache.ts'
 
 const ENVD_PORT = '49983/tcp'
 const DEFAULT_WORKSPACE = '/workspace'
 const workspaceOf = (spec: TemplateSpec) => spec.workspacePath ?? DEFAULT_WORKSPACE
 /** Docker's default capability set minus NET_RAW: enough for sudo, package managers and chown. */
-const CAP_ADD = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'MKNOD']
+export const CAP_ADD = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'MKNOD']
 
 /** The variables that make a program use the egress proxy (curl, npm, pip and git read these; the desktop browser scripts do too). */
 export function proxyEnv(url: string): Record<string, string> {
@@ -73,6 +76,11 @@ export interface DockerDriverOptions {
 export function createDockerDriver(config: SandboxConfig, network: NetworkGuard, client: Docker = dockerClient(config), puller: Docker = dockerClient(config, undefined), options: DockerDriverOptions = {}): Driver {
 
   const ensureImage = options.ensure ?? createEnsureImage(client, puller)
+
+  const vm = createVmParts(config, client, puller, ensureImage)
+  /** The answer of the last look for KVM; unknown until there is one. */
+  let vmAble: boolean | undefined
+  const lookForKvm = () => vm.able().then((yes) => (vmAble = yes))
 
   /** The GPUs found by `discoverGpus` (remembered, even when there are none: a probe runs a container). */
   let gpuCache: GpuInfo[] = []
@@ -138,6 +146,8 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
    * network, over SSH too, and also reaches servers bound to loopback only). The exec runs bash's `/dev/tcp`.
    */
   async function portConnect(handle: Handle, port: number): Promise<Duplex> {
+    // An exec would run beside the machine, not in it.
+    if (handle.vm) return connectThroughEnvd(createEnvdClient({ ...(await envdEndpoint(handle)), accessToken: envdToken(config.secret, handle.vm) }), 'agent', port)
     const container = client.getContainer(handle.containerId!)
     const script = `exec 3<>/dev/tcp/127.0.0.1/${String(Math.trunc(port))} || exit 111; exec 4<&0; cat <&4 >&3 & cat <&3; kill $! 2>/dev/null; exit 0`
     const exec = await container.exec({ Cmd: ['bash', '-c', script], AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: false })
@@ -213,6 +223,27 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     return next
   }
 
+  /**
+   * A stopped container does not keep its owner's network in use, so the network can be removed meanwhile
+   * (`docker network prune`, another service on this Docker). Docker remembers it by id and then refuses to start:
+   * puts the container on the owner's network as it is now.
+   */
+  async function onLiveNetwork(info: Docker.ContainerInspectInfo, handle: Handle): Promise<Handle> {
+    const [name, attached] = Object.entries(info.NetworkSettings?.Networks ?? {})[0] ?? []
+    if (!name || !attached?.NetworkID) return handle
+    try {
+      await client.getNetwork(attached.NetworkID).inspect()
+      return handle
+    } catch (e) {
+      if (!isNotFound(e)) throw e
+    }
+    const owner = handle.owner ?? info.Config.Labels['agentry.sandbox.owner'] ?? ''
+    const net = await network.networkFor(owner)
+    await client.getNetwork(name).disconnect({ Container: info.Id, Force: true }).catch((e: unknown) => { if (!isNotFound(e)) throw e })
+    await client.getNetwork(net).connect({ Container: info.Id })
+    return { ...handle, network: net }
+  }
+
   async function stopContainer(containerId: string): Promise<void> {
     try {
       // A frozen container cannot act on the stop signal.
@@ -263,7 +294,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
   /** The cache key for a create and whether its image exists; undefined when the cache is off or cannot be consulted (never fails a create). */
   async function cacheLookup(spec: TemplateSpec, ctx: StartContext | undefined): Promise<{ key: string; base: string; hit: boolean } | undefined> {
-    if (!config.templateCache || !ctx?.runtimeRef) return undefined
+    if (!config.templateCache || !ctx?.runtimeRef || spec.isolation === 'vm') return undefined
     try {
       const base = (await client.getImage(spec.image ?? config.defaultImage).inspect()).Id
       const arch = ((await client.version()) as { Arch?: string }).Arch ?? ''
@@ -322,8 +353,11 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
   async function makeContainer(id: string, owner: string, spec: TemplateSpec, gpuIds: string[], volume: string, ownsVolume: boolean, provisioned = 'false', recreated = false, ctx?: StartContext): Promise<Handle> {
     const image = spec.image ?? config.defaultImage
     const progress = ctx?.progress
+    const asVm = spec.isolation === 'vm'
+    if (asVm && !(await lookForKvm())) throw new Error(NO_KVM_MESSAGE)
     if (progress && !(await imageExists(image).catch(() => true))) progress({ stage: 'pulling_image' })
     await ensureImage(image)
+    const disk = asVm ? await vm.systemDisk(image, () => progress?.({ stage: 'making_disk' })) : undefined
     progress?.({ stage: 'starting' })
     const cache = await cacheLookup(spec, ctx)
     const net = await network.networkFor(owner)
@@ -332,6 +366,11 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     const imageId = (await client.getImage(image).inspect().catch(() => undefined))?.Id
     const cpus = spec.resources?.cpus ?? config.resources.cpus
     const memory = spec.resources?.memoryMb ? spec.resources.memoryMb * 1024 * 1024 : config.resources.memoryBytes
+    const published = config.envdReach === 'loopback' ? { PortBindings: { [ENVD_PORT]: [{ HostIp: '127.0.0.1', HostPort: '' }] } } : {}
+    const createMachine = (from: string) => {
+      const m = vm.container({ disk: from, files: volume, workspace: workspaceOf(spec), cpus, memory })
+      return client.createContainer({ ...m, name: containerName(id), Labels: { ...labels(id, owner), 'agentry.sandbox.vm': 'true' }, ExposedPorts: { [ENVD_PORT]: {} }, HostConfig: { ...m.HostConfig, NetworkMode: net, ...published } })
+    }
     const createFrom = (from: string) => client.createContainer({
       name: containerName(id),
       Image: from,
@@ -353,7 +392,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         NetworkMode: net,
         Mounts: [{ Type: 'volume', Source: volume, Target: workspaceOf(spec) }, ...(profileVolume ? [{ Type: 'volume' as const, Source: profileVolume, Target: PROFILES_PATH }] : [])],
         ...(gpuIds.length > 0 ? { DeviceRequests: [{ Driver: 'nvidia', DeviceIDs: gpuIds, Capabilities: [['gpu', 'utility', 'compute']] }] } : {}),
-        ...(config.envdReach === 'loopback' ? { PortBindings: { [ENVD_PORT]: [{ HostIp: '127.0.0.1', HostPort: '' }] } } : {}),
+        ...published,
       },
     })
     let hit = cache?.hit === true
@@ -368,11 +407,11 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         hit = false
       }
     }
-    container ??= await createFrom(image)
+    container ??= await (disk ? createMachine(disk) : createFrom(image))
     const cacheHandle: Handle = cache ? { cacheKey: cache.key, cacheBase: cache.base, cache: hit ? 'hit' : 'miss' } : {}
     try {
-      await container.putArchive(await envdArchive(client, config.envdImage, ensureImage), { path: '/' })
-      return await boot(id, { containerId: container.id, volume, network: net, provisioned, ...(imageId ? { imageId } : {}), ...cacheHandle, ...(recreated ? { recreated: 'true' } : {}) }, spec)
+      if (!disk) await container.putArchive(await envdArchive(client, config.envdImage, ensureImage), { path: '/' })
+      return await boot(id, { ...(disk ? { vm: id } : {}), containerId: container.id, volume, network: net, provisioned, ...(imageId ? { imageId } : {}), ...cacheHandle, ...(recreated ? { recreated: 'true' } : {}) }, spec)
     } catch (e) {
       // Fail closed: nothing half-made stays behind, running or not.
       await removeAll(container.id, ownsVolume ? volume : undefined).catch(() => {})
@@ -436,7 +475,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
   return {
     kind: options.kind ?? 'docker',
-    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong'], resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] },
+    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong', 'vm'], resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] },
 
     envdEnv: (handle) => (handle.proxy ? proxyEnv(handle.proxy) : {}),
 
@@ -449,7 +488,9 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         const v = await client.version()
         // gVisor is installed when the daemon lists the `runsc` runtime.
         const runtimes = Object.keys(((await client.info().catch(() => ({}))) as { Runtimes?: Record<string, unknown> }).Runtimes ?? {})
-        return { ok: true as const, version: v.Version, gpus: gpuCache, runsc: runtimes.includes('runsc') }
+        // Looking for KVM runs a container, so it goes on by itself and the next probe has the answer.
+        if (options.discovery !== false) void lookForKvm().catch(() => {})
+        return { ok: true as const, version: v.Version, gpus: gpuCache, runsc: runtimes.includes('runsc'), ...(vmAble === undefined ? {} : { vm: vmAble }) }
       } catch (e) {
         return { ok: false as const, reason: `Docker is not reachable: ${(e as Error).message}` }
       }
@@ -457,6 +498,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
     async discoverGpus() {
       if (options.discovery === false) return []
+      await lookForKvm().catch(() => {})
       return discoverGpus().catch(() => [] as GpuInfo[])
     },
 
@@ -551,7 +593,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
           await removeAll(handle.containerId!, undefined)
           return await makeContainer(id, owner, spec, ctx.gpuIds, handle.volume ?? volumeName(id), false, 'false', true)
         }
-        return await boot(id, handle, spec)
+        return await boot(id, info.State.Running ? handle : await onLiveNetwork(info, handle), spec)
       } catch (e) {
         await stopContainer(handle.containerId!).catch(() => {})
         throw e
@@ -642,7 +684,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         id: c.Labels['agentry.sandbox.id'] ?? '',
         owner: c.Labels['agentry.sandbox.owner'] ?? '',
         // The network a pool entry was moved to is not its label-time `NetworkMode`: read the one it is on now.
-        handle: { containerId: c.Id, volume: volumeName(c.Labels['agentry.sandbox.id'] ?? ''), network: Object.keys(c.NetworkSettings?.Networks ?? {})[0] ?? c.HostConfig?.NetworkMode ?? '', provisioned: 'true', ...(c.State === 'paused' ? { paused: 'true' } : {}) },
+        handle: { containerId: c.Id, volume: volumeName(c.Labels['agentry.sandbox.id'] ?? ''), network: Object.keys(c.NetworkSettings?.Networks ?? {})[0] ?? c.HostConfig?.NetworkMode ?? '', provisioned: 'true', ...(c.Labels['agentry.sandbox.vm'] ? { vm: c.Labels['agentry.sandbox.id'] ?? '' } : {}), ...(c.State === 'paused' ? { paused: 'true' } : {}) },
       }))
     },
   }

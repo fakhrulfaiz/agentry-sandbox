@@ -10,7 +10,9 @@ import type Docker from 'dockerode'
 import type { EnsureImage } from '../places/images.ts'
 import type { NetworkLogEntry } from '../store/types.ts'
 
-export const EGRESS_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-egress:1'
+/** One image for both network helpers: this proxy, and the short-lived firewall helper of `network-guard.ts`. */
+export const NETWORK_IMAGE = 'ghcr.io/fakhrulfaiz/agentry-network:1'
+export const EGRESS_IMAGE = NETWORK_IMAGE
 export const EGRESS_CONTAINER = 'agentry-egress'
 export const EGRESS_PORT = 3128
 const TABLE_DIR = '/run/egress'

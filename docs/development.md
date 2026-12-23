@@ -1,0 +1,64 @@
+# Development
+
+You need Node 24, pnpm 11 and Docker.
+
+```sh
+pnpm install
+pnpm standalone        # its own keys and database; or `pnpm dev` with the settings in docs/settings.md
+pnpm typecheck
+pnpm test              # tests that need Docker, a key or a cluster skip themselves without it
+```
+
+## The page
+
+Its source is `web/` and its built files are `src/page/`, which are in the repository, so running the service needs no build. Commit both together.
+
+```sh
+cd web && pnpm install --ignore-workspace
+pnpm dev               # uses the service at SANDBOX_URL (default: port 3090)
+pnpm lint && pnpm build
+```
+
+## The code
+
+| | |
+|---|---|
+| `src/sandboxes.ts` | What the service does: create, start, stop, sleep, limits, snapshots |
+| `src/http/` | Routes, sign-in, the relay to a sandbox |
+| `src/places/drivers/` | One file for each kind of place. They implement `Driver` in `src/places/driver.ts` |
+| `src/places/bootstrap.ts` | The setup inside a sandbox, the same for every place |
+| `src/store/` | Postgres, SQLite and memory, with one set of tests |
+| `src/envd/` | Talking to envd, and the small server for sandboxes without a container |
+| `images/` | The images: standard, browser, desktop, envd, network, virtual machines, DeepSeek Harness's helper |
+| `web/` | The page |
+
+## Images
+
+`pnpm images:build` builds all of them. A merge to `main` publishes them for amd64 and arm64 (`images/vm` only for amd64).
+
+| Image (`ghcr.io/fakhrulfaiz/...`) | |
+|---|---|
+| `agentry-sandbox:1` | The default for sandboxes |
+| `agentry-sandbox-browser:1`, `agentry-sandbox-desktop:1` | With Chromium; with a [screen](desktops.md) |
+| `agentry-envd`, `agentry-dsh-runtime` | Put into every sandbox: [envd and the helper](how-it-works.md) |
+| `agentry-network:1` | Sets the firewall rules, and is the proxy for `sites` |
+| `agentry-sandbox-service` | The service itself |
+
+In WSL, use a Docker configuration without credentials for pulling and building (`DOCKER_CONFIG`), as the Windows credential helper fails there.
+
+## Tests on real places
+
+They skip themselves without these. Each makes one sandbox and deletes it.
+
+| File | Variables |
+|---|---|
+| `tests/kubernetes.live.spec.ts` | `AGENTRY_SANDBOX_TEST_KUBECONFIG` (uses the namespace `agentry-test`) |
+| `tests/podman.live.spec.ts` | `AGENTRY_SANDBOX_TEST_PODMAN` (see the top of the file) |
+| `tests/docker-sbx.live.spec.ts` | `AGENTRY_SANDBOX_TEST_DOCKER_USER`, `AGENTRY_SANDBOX_TEST_DOCKER_TOKEN` |
+| `tests/daytona.live.spec.ts` | `AGENTRY_SANDBOX_TEST_DAYTONA_KEY` |
+| `tests/e2b.live.spec.ts` | see the top of the file |
+| `tests/store-postgres.spec.ts` | `AGENTRY_SANDBOX_TEST_DATABASE_URL` (an empty database) |
+
+## Releases
+
+A merge to `main` with a new version in `package.json` and a section for it in `CHANGELOG.md` publishes the image of the service and a GitHub release.

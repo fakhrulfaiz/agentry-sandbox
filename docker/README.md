@@ -36,7 +36,7 @@ run the service from source there (`pnpm dev`).
 `AGENTRY_SANDBOX_KEY` and `AGENTRY_SANDBOX_ADMIN_KEY` are plain keys here; the entrypoint stores their
 SHA-256 hashes in `AGENTRY_SANDBOX_API_KEYS` / `_ADMIN_KEYS` (set those yourself to override).
 `POSTGRES_PASSWORD` (with `POSTGRES_HOST`, `_PORT`, `_USER`, `_DB`) builds the database URL unless
-`AGENTRY_SANDBOX_DATABASE_URL` is set. Every other `AGENTRY_SANDBOX_*` variable is in the main README.
+`AGENTRY_SANDBOX_DATABASE_URL` is set. Every other `AGENTRY_SANDBOX_*` variable is in `docs/settings.md`.
 Migrations run at startup.
 
 ## Build and CI

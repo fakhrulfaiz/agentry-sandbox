@@ -7,21 +7,23 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { ArchiveError } from '../snapshots/archive.ts'
-import { fileURLToPath } from 'node:url'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
 import { HostKeyChangedError, type Driver } from '../places/driver.ts'
-import { LOCAL_PLACE_ID, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
+import { LOCAL_PLACE_ID, type Place, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
-import { normalizeSites } from '../../images/egress/policy.ts'
+import { normalizeSites } from '../../images/network/policy.ts'
 import { networkModeOf } from '../backends/network-mode.ts'
 import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateRecord, TemplateSpec } from '../store/types.ts'
 import { handleMcp } from '../mcp/handler.ts'
 import { createOwnerKeys, keyToWire } from './owner-keys.ts'
+import { createPage } from './page.ts'
+import { createPictures } from './picture.ts'
 import { relay } from './relay.ts'
+import { createSessions, INERT, mayUse, sameOrigin, type Role } from './session.ts'
 import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
 
 class PlaceInUseError extends Error {
@@ -109,7 +111,7 @@ export function templateFromWire(v: unknown): TemplateSpec {
     }
   }
   if (w.isolation !== undefined) {
-    if (w.isolation !== 'standard' && w.isolation !== 'strong') throw invalid("template.isolation must be 'standard' or 'strong'")
+    if (w.isolation !== 'standard' && w.isolation !== 'strong' && w.isolation !== 'vm') throw invalid("template.isolation must be 'standard', 'strong' or 'vm'")
     t.isolation = w.isolation
   }
   if (w.files !== undefined) {
@@ -136,6 +138,7 @@ export function templateFromWire(v: unknown): TemplateSpec {
     }
     t.resources = res
   }
+  if (t.isolation === 'vm' && t.gpus !== undefined && t.gpus !== 0) throw invalid('template.isolation: a full virtual machine cannot use GPUs')
   if (t.isolation === 'strong' && t.gpus !== undefined && t.gpus !== 0) throw invalid('template.isolation: GPU templates cannot use strong isolation (gVisor does not fully support GPUs)')
   return t
 }
@@ -167,7 +170,7 @@ const progressToWire = (p: Progress) => ({
   updated_at: sec(p.updatedAt),
 })
 
-const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
+const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | undefined) => ({
   id: r.id,
   object: 'sandbox',
   name: r.name,
@@ -185,7 +188,21 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string) => ({
   created_at: sec(r.createdAt),
   started_at: sec(r.startedAt),
   last_used_at: sec(r.lastUsedAt),
+  keep_running: r.keepRunning ?? false,
+  // Frozen in place while nobody uses it; any use wakes it.
+  ...(r.state === 'running' && r.handle.paused === 'true' ? { asleep: true } : {}),
+  ...unreachableToWire(r, place),
 })
+
+/** Kinds whose machine is only trusted by the key or certificate that an admin confirmed. */
+const PINNED = new Set(['docker-ssh', 'ssh-machine', 'proxmox'])
+
+/** Set while the computer of a sandbox does not answer: `state` is then only what was last known. */
+function unreachableToWire(r: SandboxRecord, place: Place | undefined): { unreachable?: { place: string; reason: string; last_seen_at: number | null } } {
+  if (!place) return { unreachable: { place: r.backend, reason: 'the place is no longer configured', last_seen_at: null } }
+  const known = place.known()
+  return !known || known.ok ? {} : { unreachable: { place: place.name, reason: known.reason, last_seen_at: sec(known.seenAt ?? null) } }
+}
 
 /** A snapshot as the API shows it. Where it is kept and its provider handle stay inside the service. */
 const snapshotToWire = (s: SnapshotRecord) => ({
@@ -221,16 +238,6 @@ const HOST_KEY = /^SHA256:[A-Za-z0-9+/]{20,}={0,2}$/
 
 const list = <T>(data: T[]) => ({ object: 'list', data })
 
-/** The admin page (one HTML file, no build), read once at startup. */
-function loadAdminPage(): string {
-  try {
-    return readFileSync(fileURLToPath(new URL('../admin/index.html', import.meta.url)), 'utf8')
-  } catch {
-    return ADMIN_OFF_PAGE
-  }
-}
-const ADMIN_OFF_PAGE = '<!doctype html><meta charset="utf-8"><title>Agentry Sandbox</title><p style="font:16px system-ui;margin:3rem">The admin page is off. Set <code>AGENTRY_SANDBOX_ADMIN_KEYS</code> and restart the service.</p>'
-
 // ---- routing -------------------------------------------------------------
 
 interface Ctx {
@@ -259,6 +266,9 @@ export const ROUTES: Route[] = [
   { method: 'PUT', openapi: '/v1/sandboxes/{id}/network' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/start' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/stop' },
+  { method: 'POST', openapi: '/v1/sandboxes/{id}/check' },
+  { method: 'PUT', openapi: '/v1/sandboxes/{id}/keep-running' },
+  { method: 'GET', openapi: '/v1/sandboxes/{id}/screen' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/reset' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/snapshots' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/restore' },
@@ -289,10 +299,10 @@ export const ROUTES: Route[] = [
   { method: 'DELETE', openapi: '/v1/admin/snapshots/{id}' },
 ]
 
-/** A place's capabilities as it can use them now: `strong` isolation only when gVisor (`runsc`) is installed on its host. */
+/** A place's capabilities as it can use them now: `strong` only when gVisor (`runsc`) is installed on its host, `vm` only when KVM is there. */
 function capabilitiesOf(driver: Driver, probed: ProbeResult): Record<string, unknown> {
   const { networkModes, ...c } = driver.capabilities
-  return { ...c, network_modes: networkModes, isolation: probed.ok && probed.runsc === false ? c.isolation.filter((i) => i !== 'strong') : c.isolation }
+  return { ...c, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
 }
 
 const MAX_BODY = 1024 * 1024
@@ -326,8 +336,16 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
   const keyHashes = config.apiKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
   const adminHashes = config.adminKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
-  const adminPage = loadAdminPage()
   const ownerKeys = createOwnerKeys(store)
+  const sessions = createSessions(config.secret)
+  const page = createPage()
+  /** A sandbox as the API shows it. Its place is asked in the background when that was long ago, so no list waits for a computer that is off. */
+  const wire = (r: SandboxRecord) => {
+    const place = places.get(r.backend)
+    void place?.probe()
+    return sandboxToWire(r, config.defaultImage, place)
+  }
+  const pictures = createPictures(service)
   const bearerOf = (req: http.IncomingMessage): string | undefined => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
 
   /** The admin surface takes only admin keys; an API key is refused there (and an admin key is refused on /v1). */
@@ -386,7 +404,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       return {
         id: p.id, name: p.name, kind: p.kind, enabled: p.enabled, default: p.isDefault, max_running: p.maxRunning,
         config: p.id === LOCAL_PLACE_ID ? {} : rec?.config ?? {}, has_secrets: rec?.secrets != null,
-        available: probed.ok, ...(probed.ok ? {} : { reason: probed.reason }),
+        available: probed.ok, ...(probed.ok ? (probed.asleep ? { asleep: true } : {}) : { reason: probed.reason }),
         gpus: gpusWire(probed.ok && probed.gpus && probed.gpus.length > 0 ? probed.gpus : p.gpus), sandboxes: all.filter((r) => r.backend === p.id).length,
       }
     }
@@ -421,12 +439,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (b.kind === 'docker') throw invalid('the local Docker place is built in')
       const cfg = { ...objectField(b.config, 'config') }
       if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
-      if ((b.kind === 'docker-ssh' || b.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
-      if (b.kind === 'docker-sbx') {
-        const mode = cfg.mode ?? 'local'
-        if (mode !== 'local') throw invalid("mode must be 'local'")
-        cfg.mode = 'local'
-      }
+      if (PINNED.has(b.kind) && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
       const secrets = secretsField(b.secrets)
       const driver = buildDriver(b.kind, cfg, secrets)
       let gpus: GpuInfo[] | null = null
@@ -480,15 +493,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
         // A save that leaves the key out keeps the pinned one; a remote place never ends up unpinned.
         if (cfg.host_key === undefined && rec.config.host_key !== undefined) cfg.host_key = rec.config.host_key
-        if ((rec.kind === 'docker-ssh' || rec.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
-        if (rec.kind === 'docker-sbx') {
-          const mode = cfg.mode ?? 'local'
-          if (mode !== 'local') throw invalid("mode must be 'local'")
-          cfg.mode = 'local'
-        }
+        if (PINNED.has(rec.kind) && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
         const secrets = b.secrets !== undefined ? secretsField(b.secrets) : undefined
-        // The E2B key is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
-        if (rec.kind === 'e2b' && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
+        // The key of a hosted service is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
+        if ((rec.kind === 'e2b' || rec.kind === 'daytona') && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
+        if (rec.kind === 'proxmox' && !secrets?.token && String(cfg.url ?? '') !== String(rec.config.url ?? '')) throw invalid('re-enter the API token when changing the address')
         if (secrets) effective = secrets
         patch.config = cfg
         if (secrets) patch.secrets = Object.keys(secrets).length > 0 ? sealSecrets(config.secret, secrets) : null
@@ -546,15 +555,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       } }
     }
     if (a === 'sandboxes') {
-      if (!id && method === 'GET') return { status: 200, body: list((await service.listEverything()).map((r) => ({ ...sandboxToWire(r, config.defaultImage), owner: r.owner }))) }
+      if (!id && method === 'GET') return { status: 200, body: list((await service.listEverything()).map((r) => ({ ...wire(r), owner: r.owner }))) }
       const owner = id ? await service.ownerOf(id) : undefined
       if (!id || owner === undefined) throw new NotFoundError(`sandbox ${id ?? ''} not found`)
       if (!action && method === 'DELETE') {
         await service.destroy(owner, id, { force: query.get('force') === 'true' })
         return { status: 200, body: { id, object: 'sandbox.deleted', deleted: true } }
       }
-      if (action === 'start' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.start(owner, id), config.defaultImage), owner } }
-      if (action === 'stop' && method === 'POST') return { status: 200, body: { ...sandboxToWire(await service.stop(owner, id), config.defaultImage), owner } }
+      if (action === 'start' && method === 'POST') return { status: 200, body: { ...wire(await service.start(owner, id)), owner } }
+      if (action === 'stop' && method === 'POST') return { status: 200, body: { ...wire(await service.stop(owner, id)), owner } }
       if (action === 'network-log' && method === 'GET') {
         const number = (key: string): number | undefined => {
           const v = query.get(key)
@@ -631,6 +640,48 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     return keyHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))
   }
 
+  /** Who a session is: whose sandboxes it opens (nobody's for an admin without `adminOwner`), and what it may do besides. */
+  interface Person { owner: string | null; role: Role }
+
+  /** The key a presented token is, as a session remembers it, with who that is. */
+  async function identify(token: string): Promise<Person & { key: string } | undefined> {
+    const digest = createHash('sha256').update(token).digest()
+    if (adminHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))) return { owner: config.adminOwner, key: keyId('admin', digest), role: 'admin' }
+    const bound = await ownerKeys.find(token)
+    if (bound) return { owner: bound.owner, key: bound.id, role: 'user' }
+    if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('service', digest), role: 'user' }
+    return undefined
+  }
+  const keyId = (kind: 'service' | 'admin', digest: Buffer) => `${kind}:${digest.toString('hex').slice(0, 16)}`
+
+  /** Who the page's session is, while the key it was opened with is still good. */
+  async function personOf(req: http.IncomingMessage): Promise<Person | undefined> {
+    const s = sessions.read(req)
+    if (!s) return undefined
+    const admin = s.key.startsWith('admin:')
+    const good = admin || s.key.startsWith('service:')
+      ? (admin ? config.adminOwner : config.defaultOwner) === s.owner && (admin ? adminHashes : keyHashes).some((h) => keyId(admin ? 'admin' : 'service', h) === s.key)
+      : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
+    return good ? { owner: s.owner, role: admin ? 'admin' : 'user' } : undefined
+  }
+
+  /** Whose request this is: a service key names its owner, an owner's key is its owner, and so is the page's cookie. */
+  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean }> {
+    if (authorized(req)) {
+      const named = req.headers['x-agentry-owner'] ?? config.defaultOwner
+      if (typeof named !== 'string' || !named.trim()) throw new HttpError(400, 'owner_required', 'X-Agentry-Owner is required')
+      if (named.trim() === POOL_OWNER) throw new HttpError(400, 'owner_required', 'that owner name is reserved')
+      return { owner: named.trim(), cookie: false }
+    }
+    const token = bearerOf(req)
+    // A key that was sent and is wrong is never replaced by the cookie.
+    const owner = token === undefined ? (await personOf(req))?.owner : await ownerKeys.ownerOf(token)
+    if (owner === undefined || owner === null) throw new HttpError(401, 'unauthorized', 'a valid API key is required')
+    const refused = token === undefined ? mayUse(req, path, upgrade) : undefined
+    if (refused) throw new HttpError(403, 'forbidden', refused)
+    return { owner, cookie: token === undefined }
+  }
+
   const name = (body: Record<string, unknown>): string => {
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) throw invalid('name is required (1-200 characters)')
     return body.name.trim()
@@ -647,7 +698,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const info = probed.ok && p.driver.describeImage ? await p.driver.describeImage(config.defaultImage).catch(() => undefined) : undefined
         const gpus = probed.ok && probed.gpus && probed.gpus.length > 0 ? probed.gpus : p.gpus
         return {
-          id: p.id, name: p.name, default: p.isDefault, kind: p.kind, available: probed.ok, ...(probed.ok ? { version: probed.version } : { reason: probed.reason }),
+          id: p.id, name: p.name, default: p.isDefault, kind: p.kind, available: probed.ok, ...(probed.ok ? { version: probed.version, ...(probed.asleep ? { asleep: true } : {}) } : { reason: probed.reason }),
           ...(gpus.length > 0 ? { gpus: gpusWire(gpus) } : {}), capabilities: capabilitiesOf(p.driver, probed), snapshots: service.snapshotLevels(p.id),
           default_image: { name: config.defaultImage, ...(info ?? {}) },
         }
@@ -656,7 +707,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     }
     if (a === 'sandboxes') {
       if (!id) {
-        if (method === 'GET') return { status: 200, body: list((await service.list(ctx.owner)).map((r) => sandboxToWire(r, config.defaultImage))) }
+        if (method === 'GET') return { status: 200, body: list((await service.list(ctx.owner)).map((r) => wire(r))) }
         if (method === 'POST') {
           const body = await ctx.body()
           const templateId = body.template_id
@@ -667,10 +718,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const place = body.place === undefined ? undefined : placeIdFromWire(body.place, 'place')
           const snapshot = body.snapshot === undefined ? undefined : snapshotIdFromWire(body.snapshot, 'snapshot')
           const r = await service.create(ctx.owner, { name: name(body), ...(templateId ? { templateId } : {}), ...(place ? { place } : {}), ...(snapshot ? { snapshot } : {}), template })
-          return { status: 201, body: sandboxToWire(r, config.defaultImage) }
+          return { status: 201, body: wire(r) }
         }
       } else if (!action) {
-        if (method === 'GET') return { status: 200, body: sandboxToWire(await service.get(ctx.owner, id), config.defaultImage) }
+        if (method === 'GET') return { status: 200, body: wire(await service.get(ctx.owner, id)) }
         if (method === 'DELETE') {
           await service.destroy(ctx.owner, id)
           return { status: 204 }
@@ -691,12 +742,26 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (since !== undefined && Number.isNaN(since)) throw invalid('since must be epoch seconds or an ISO time')
         const log = await service.networkLog(ctx.owner, id, { limit, ...(since !== undefined ? { since: since * 1000 } : {}), ...(group ? { group: 'host' as const } : {}) })
         return { status: 200, body: { object: 'list', logged: log.logged, data: log.data } }
+      } else if (method === 'GET' && action === 'screen' && rest.length === 0) {
+        const png = await pictures(ctx.owner, id)
+        if (!png) throw new HttpError(409, 'no_picture', 'there is no picture of its screen now')
+        ctx.res.writeHead(200, { ...INERT, 'content-type': 'image/png', 'content-length': png.length, 'cache-control': 'no-store' })
+        ctx.res.end(png)
+        return 'handled'
+      } else if (method === 'POST' && action === 'check' && rest.length === 0) {
+        const r = await service.get(ctx.owner, id)
+        await places.get(r.backend)?.probe({ fresh: true })
+        return { status: 200, body: wire(r) }
+      } else if (method === 'PUT' && action === 'keep-running' && rest.length === 0) {
+        const { on } = await ctx.body()
+        if (typeof on !== 'boolean') throw invalid('on must be true or false')
+        return { status: 200, body: wire(await service.keepRunning(ctx.owner, id, on)) }
       } else if (method === 'PUT' && action === 'desktop-browser' && rest.length === 0) {
         const b = await ctx.body()
         if (b.browser !== undefined && (typeof b.browser !== 'string' || !(DESKTOP_BROWSERS as readonly string[]).includes(b.browser))) throw invalid(`browser must be one of ${DESKTOP_BROWSERS.join(', ')}`)
         if (b.firefox !== undefined && typeof b.firefox !== 'boolean') throw invalid('firefox must be true or false')
         if (b.browser === undefined && b.firefox === undefined) throw invalid('send browser or firefox')
-        return { status: 200, body: sandboxToWire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) }), config.defaultImage) }
+        return { status: 200, body: wire(await service.chooseDesktopBrowser(ctx.owner, id, { ...(b.browser !== undefined ? { browser: b.browser as DesktopBrowser } : {}), ...(b.firefox !== undefined ? { firefox: b.firefox } : {}) })) }
       } else if (method === 'PUT' && action === 'network' && rest.length === 0) {
         const b = await ctx.body()
         const net = b.network
@@ -707,7 +772,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           try { allowedSites = normalizeSites(b.allowed_sites) } catch (e) { throw invalid(`allowed_sites ${e instanceof Error ? e.message : 'is not valid'}`) }
         }
         if (net === undefined && allowedSites === undefined) throw invalid('send network or allowed_sites')
-        return { status: 200, body: sandboxToWire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) }), config.defaultImage) }
+        return { status: 200, body: wire(await service.setNetwork(ctx.owner, id, { ...(net !== undefined ? { network: net } : {}), ...(allowedSites !== undefined ? { allowedSites } : {}) })) }
       } else if (action === 'envd') {
         await relay(service, ctx.owner, id, rest.join('/'), ctx.req, ctx.res)
         return 'handled'
@@ -719,13 +784,13 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         return { status: 202, body: snapshotToWire(await service.snapshot(ctx.owner, id, snapshotInputFromWire(await ctx.body()))) }
       } else if (method === 'POST' && action === 'restore' && rest.length === 0) {
         const snapshot = snapshotIdFromWire((await ctx.body()).snapshot, 'snapshot')
-        return { status: 200, body: sandboxToWire(await service.restore(ctx.owner, id, snapshot), config.defaultImage) }
+        return { status: 200, body: wire(await service.restore(ctx.owner, id, snapshot)) }
       } else if (method === 'POST' && (action === 'start' || action === 'stop' || action === 'reset') && rest.length === 0) {
-        if (action === 'start') return { status: 200, body: sandboxToWire(await service.start(ctx.owner, id), config.defaultImage) }
-        if (action === 'stop') return { status: 200, body: sandboxToWire(await service.stop(ctx.owner, id), config.defaultImage) }
+        if (action === 'start') return { status: 200, body: wire(await service.start(ctx.owner, id)) }
+        if (action === 'stop') return { status: 200, body: wire(await service.stop(ctx.owner, id)) }
         const body = await ctx.body()
         if (body.keep_workspace !== undefined && typeof body.keep_workspace !== 'boolean') throw invalid('keep_workspace must be true or false')
-        return { status: 200, body: sandboxToWire(await service.reset(ctx.owner, id, { keepWorkspace: body.keep_workspace !== false }), config.defaultImage) }
+        return { status: 200, body: wire(await service.reset(ctx.owner, id, { keepWorkspace: body.keep_workspace !== false })) }
       }
     }
     if (a === 'snapshots' && id === 'import' && !action && method === 'POST') {
@@ -798,6 +863,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     throw new HttpError(404, 'not_found', 'route not found')
   }
 
+  /** Sets the headers over whatever the sandbox sent, at the moment they are written. */
+  const makeInert = (res: http.ServerResponse) => {
+    const write = res.writeHead.bind(res) as (status: number, headers?: http.OutgoingHttpHeaders) => http.ServerResponse
+    res.writeHead = ((status: number, headers: http.OutgoingHttpHeaders = {}) => {
+      const { 'set-cookie': _never, 'content-security-policy': _theirs, 'x-content-type-options': _also, ...rest } = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
+      return write(status, { ...rest, ...INERT })
+    }) as typeof res.writeHead
+  }
+
   const send = (res: http.ServerResponse, status: number, body?: unknown) => {
     if (res.headersSent) return
     if (body === undefined) {
@@ -817,40 +891,53 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       try {
         if (url.pathname === '/v1/health' && method === 'GET') return send(res, 200, { ok: true })
         if ((url.pathname === '/admin' || url.pathname === '/admin/') && method === 'GET') {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
-          res.end(adminHashes.length > 0 ? adminPage : ADMIN_OFF_PAGE)
-          return
+          // It was a page of its own once.
+          res.writeHead(302, { location: '/#/overview' })
+          return res.end()
+        }
+        if (method === 'GET' && page(url.pathname, res)) return
+        if (url.pathname === '/v1/session') {
+          if (method === 'GET') {
+            const person = await personOf(req)
+            return person === undefined ? fail(res, 401, 'unauthorized', 'not signed in') : send(res, 200, { object: 'session', ...person })
+          }
+          if (!sameOrigin(req)) return fail(res, 403, 'forbidden', 'this must come from the page itself')
+          if (method === 'POST') {
+            const { key } = await readJson(req)
+            const who = typeof key === 'string' ? await identify(key.trim()) : undefined
+            if (!who) return fail(res, 401, 'unauthorized', 'That key does not work here. Use the admin key, or an access key.')
+            res.setHeader('set-cookie', sessions.open(who.owner, who.key))
+            return send(res, 200, { object: 'session', owner: who.owner, role: who.role })
+          }
+          if (method === 'DELETE') {
+            res.setHeader('set-cookie', sessions.end())
+            return send(res, 204)
+          }
         }
         if (url.pathname.startsWith('/v1/admin/')) {
           if (adminHashes.length === 0) return fail(res, 404, 'not_found', 'the admin surface is off (set AGENTRY_SANDBOX_ADMIN_KEYS)')
-          if (!adminAuthorized(req)) return fail(res, 401, 'unauthorized', 'a valid admin key is required')
+          // A key that was sent and is wrong is never replaced by the cookie.
+          if (bearerOf(req) !== undefined ? !adminAuthorized(req) : (await personOf(req))?.role !== 'admin') return fail(res, 401, 'unauthorized', 'a valid admin key is required')
+          const refused = bearerOf(req) === undefined ? mayUse(req, url.pathname) : undefined
+          if (refused) return fail(res, 403, 'forbidden', refused)
           let adminBody: Promise<Record<string, unknown>> | undefined
           const result = await dispatchAdmin(method, url.pathname, () => (adminBody ??= readJson(req)), url.searchParams)
           return send(res, result.status, result.body)
         }
         const token = bearerOf(req)
         if (url.pathname === '/mcp') {
-          // The MCP endpoint takes owner-bound keys only: the key fixes whose sandboxes the tools touch.
-          if (token === undefined || (await ownerKeys.ownerOf(token)) === undefined) {
+          // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
+          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(config.defaultOwner !== null && authorized(req)))) {
             res.setHeader('www-authenticate', 'Bearer')
-            return fail(res, 401, 'unauthorized', 'a valid access key is required (create one on the admin page)')
+            return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
-          return await handleMcp(req, res, token, () => (mcpBody ??= readJson(req)))
+          const { owner } = await ownerOf(req, url.pathname)
+          return await handleMcp(req, res, { key: token, owner }, () => (mcpBody ??= readJson(req)))
         }
-        let owner: string
-        if (authorized(req)) {
-          // A service API key (the Agentry API) names the owner it acts for.
-          const named = req.headers['x-agentry-owner']
-          if (typeof named !== 'string' || !named.trim()) return fail(res, 400, 'owner_required', 'X-Agentry-Owner is required')
-          owner = named.trim()
-          if (owner === POOL_OWNER) return fail(res, 400, 'owner_required', 'that owner name is reserved')
-        } else {
-          // An owner-bound key is its owner; any X-Agentry-Owner header is ignored.
-          const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
-          if (bound === undefined) return fail(res, 401, 'unauthorized', 'a valid API key is required')
-          owner = bound
-        }
+        const { owner, cookie } = await ownerOf(req, url.pathname)
+        // What a sandbox answers must stay inert in the page's address.
+        if (cookie && /^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(url.pathname)) makeInert(res)
         let parsed: Promise<Record<string, unknown>> | undefined
         const result = await dispatch(method, url.pathname, { owner, body: () => (parsed ??= readJson(req)), req, res }, url.searchParams)
         if (result !== 'handled') send(res, result.status, result.body)
@@ -883,20 +970,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const port = Number(m?.[2])
       if (!m || port < 1 || port > 65535) return rejectUpgrade(socket, 404, 'not_found', 'only /v1/sandboxes/{id}/ports/{port}/ accepts upgrades')
       try {
-        let owner: string
-        if (authorized(req)) {
-          const named = req.headers['x-agentry-owner']
-          if (typeof named !== 'string' || !named.trim()) return rejectUpgrade(socket, 400, 'owner_required', 'X-Agentry-Owner is required')
-          owner = named.trim()
-          if (owner === POOL_OWNER) return rejectUpgrade(socket, 400, 'owner_required', 'that owner name is reserved')
-        } else {
-          const token = bearerOf(req)
-          const bound = token === undefined ? undefined : await ownerKeys.ownerOf(token)
-          if (bound === undefined) return rejectUpgrade(socket, 401, 'unauthorized', 'a valid API key is required')
-          owner = bound
-        }
+        const { owner } = await ownerOf(req, url.pathname, true)
         await upgradePort(service, owner, decodeURIComponent(m[1]!), port, req, socket, head)
       } catch (e) {
+        if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)
         if (e instanceof NotFoundError) return rejectUpgrade(socket, 404, 'not_found', e.message)
         if (e instanceof PlaceUnavailableError) return rejectUpgrade(socket, 503, 'place_unavailable', e.message)
         if (e instanceof PortPreviewUnsupportedError) return rejectUpgrade(socket, 501, 'port_preview_unsupported', e.message)

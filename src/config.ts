@@ -3,6 +3,9 @@
  * value fails startup with a `ConfigError` that names the variable.
  */
 
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message)
@@ -27,15 +30,26 @@ export interface Limits {
 
 export interface SandboxConfig {
   port: number
+  /** `postgres://...`, or `sqlite:<file>` for one person on one computer. */
   databaseUrl: string
+  /** Whose sandboxes a request with an API key but no `X-Agentry-Owner` is about; null: the header is required. */
+  /** Whose sandboxes the page shows to somebody signed in with an admin key; null: nobody's, they only manage the service. */
+  adminOwner: string | null
+  defaultOwner: string | null
+  /** Folder of the sandboxes that run on this computer without a container; null: that place is not offered. */
+  thisComputerDir: string | null
   /** Accepted API keys as `sha256:<64 hex>`; the plaintext key is never stored. */
   apiKeyHashes: string[]
-  /** Admin keys (the /admin page and /v1/admin), same format; empty turns the admin surface off. */
+  /** Admin keys (the parts of the page that manage the service, and /v1/admin), same format; empty turns the admin surface off. */
   adminKeyHashes: string[]
   /** Derives each sandbox's envd access token (HMAC); at least 32 bytes. */
   secret: string
   docker: { socketPath?: string; host?: string }
   envdImage: string
+  /** Runs a sandbox that is a whole virtual machine (`isolation: vm`). */
+  vmImage: string
+  /** The most the system and the files of such a machine may each take, in GB; only what is written takes space. */
+  vmDiskGb: number
   /** Image holding DSH's remote helper at /opt/agentry/dsh, injected into every sandbox; empty when `none`. */
   dshRuntimeImage: string
   defaultImage: string
@@ -153,11 +167,16 @@ export function loadConfig(env: Env): SandboxConfig {
   return {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
     databaseUrl,
+    defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
+    adminOwner: env.AGENTRY_SANDBOX_ADMIN_OWNER?.trim() || env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
+    thisComputerDir: oneOf(env, 'AGENTRY_SANDBOX_THIS_COMPUTER', ['on', 'off'], 'off') === 'on' ? join(env.AGENTRY_SANDBOX_DATA_DIR?.trim() || join(homedir(), '.agentry-sandbox'), 'this-computer') : null,
     adminKeyHashes,
     apiKeyHashes,
     secret,
     docker: host ? { host } : {},
     envdImage: env.AGENTRY_SANDBOX_ENVD_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13',
+    vmImage: env.AGENTRY_SANDBOX_VM_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-vm:1',
+    vmDiskGb: integer(env, 'AGENTRY_SANDBOX_VM_DISK_GB', 20, 2),
     dshRuntimeImage: env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() === 'none' ? '' : env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4',
     defaultImage: env.AGENTRY_SANDBOX_DEFAULT_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
     idleStopMinutes: integer(env, 'AGENTRY_SANDBOX_IDLE_MINUTES', 30),

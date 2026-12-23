@@ -12,16 +12,18 @@ import { envdToken } from '../src/envd/token.ts'
 import { docker, dockerAvailable } from './support/docker.ts'
 
 const cfg = loadConfig({ AGENTRY_SANDBOX_DATABASE_URL: 'postgres://x@localhost/x', AGENTRY_SANDBOX_API_KEYS: `sha256:${'a'.repeat(64)}`, AGENTRY_SANDBOX_SECRET: 's'.repeat(32) })
-const newId = () => `sbx_test${randomBytes(14).toString('hex')}`
+/** In each id of this run, so that cleaning up never takes away what tests beside it use. */
+const RUN = `test${randomBytes(4).toString('hex')}`
+const newId = () => `sbx_${RUN}${randomBytes(10).toString('hex')}`
 const cacheKeys = new Set<string>()
 
 async function cleanup() {
   const d = docker()
   for (const c of await d.listContainers({ all: true, filters: { label: ['agentry.managed=true'] } })) {
-    if (c.Labels['agentry.sandbox.id']?.startsWith('sbx_test')) await d.getContainer(c.Id).remove({ force: true }).catch(() => {})
+    if (c.Labels['agentry.sandbox.id']?.startsWith(`sbx_${RUN}`)) await d.getContainer(c.Id).remove({ force: true }).catch(() => {})
   }
   for (const v of (await d.listVolumes()).Volumes ?? []) {
-    if (v.Name.startsWith('agentry-sbx-sbx_test')) await d.getVolume(v.Name).remove().catch(() => {})
+    if (v.Name.startsWith(`agentry-sbx-sbx_${RUN}`)) await d.getVolume(v.Name).remove().catch(() => {})
   }
   for (const k of cacheKeys) await d.getImage(cacheTag(k)).remove().catch(() => {})
   cacheKeys.clear()

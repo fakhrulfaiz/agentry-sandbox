@@ -1,0 +1,419 @@
+import { useState } from "react"
+
+import { cn } from "cn"
+
+import { Field, Problem } from "@/components/form"
+import {
+  Actions,
+  Mark,
+  Named,
+  Table,
+  useConfirm,
+  useLive,
+  View,
+} from "@/components/parts"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { admin, type AdminPlace } from "@/lib/admin"
+import { said } from "@/lib/api"
+import { connectionOf, KINDS, shown, valuesOf } from "./kinds"
+
+const NAMES: Record<string, string> = {
+  docker: "Docker on this machine",
+  "this-computer": "This computer, not isolated",
+}
+const kindName = (kind: string) => KINDS[kind]?.name ?? NAMES[kind] ?? kind
+const NEW_HOST_KEY =
+  "It shows another key or certificate than before. Test it and confirm the new one."
+const gpus = (g: AdminPlace["gpus"]) =>
+  g?.count ? `${g.count} × ${g.models.join(", ")}` : "None"
+
+function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
+  const old = props.place
+  const [kind, setKind] = useState(old?.kind ?? "docker-ssh")
+  const [name, setName] = useState(old?.name ?? "")
+  const [most, setMost] = useState(String(old?.max_running ?? ""))
+  const [values, setValues] = useState(() => valuesOf(kind, old?.config))
+  const [touched, setTouched] = useState(!old)
+  const [tested, setTested] = useState<{
+    host_key?: string
+    gpus?: AdminPlace["gpus"]
+  }>()
+  const [trusted, setTrusted] = useState(false)
+  const [doing, setDoing] = useState("")
+  const [problem, setProblem] = useState("")
+  const { about, warn, get, confirm, slow } = KINDS[kind]
+  const ready = !touched || (!!tested && (!confirm || trusted))
+  const wait = slow?.(values)
+
+  const untest = () => {
+    setTouched(true)
+    setTested(undefined)
+    setTrusted(false)
+  }
+  const connect = () => connectionOf(kind, values, old?.config)
+  const run = async (what: string, fn: () => Promise<void>) => {
+    setDoing(what)
+    setProblem("")
+    try {
+      await fn()
+    } catch (e) {
+      setProblem(said(e))
+    }
+    setDoing("")
+  }
+  const test = () =>
+    run("Testing…", async () => {
+      untest()
+      const found = await admin.testPlace({ kind, ...connect() })
+      if (!found.ok)
+        throw new Error(
+          `It could not connect: ${found.reason ?? "unknown error"}`
+        )
+      if (confirm && !found.host_key)
+        throw new Error(`It connected, but showed no ${confirm}.`)
+      setTested(found)
+    })
+  const save = () =>
+    run("Saving…", async () => {
+      const body = {
+        name: name.trim(),
+        max_running: most === "" ? null : Number(most),
+        ...(touched ? connect() : {}),
+        ...(touched && confirm ? { host_key: tested!.host_key } : {}),
+      }
+      await (old
+        ? admin.changePlace(old.id, body)
+        : admin.addPlace({ ...body, kind }))
+      props.onDone()
+    })
+  const keep = old
+    ? "Paste it again only to change or test the connection. It is never shown."
+    : "It is kept encrypted and never shown again."
+
+  return (
+    <DialogContent className="max-h-[90svh] overflow-auto">
+      <form
+        className="grid gap-4"
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{old ? `Edit ${old.name}` : "Add a place"}</DialogTitle>
+          <DialogDescription>
+            Another machine or service where sandboxes can run.
+          </DialogDescription>
+        </DialogHeader>
+        <Field label="Kind">
+          {(id) => (
+            <NativeSelect
+              id={id}
+              disabled={!!old}
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value)
+                setValues(valuesOf(e.target.value))
+                untest()
+              }}
+            >
+              {Object.entries(KINDS).map(([value, k]) => (
+                <NativeSelectOption key={value} value={value}>
+                  {k.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
+        {(about || get) && (
+          <p
+            role="note"
+            className={cn(
+              "text-sm",
+              warn ? "text-warn" : "text-muted-foreground"
+            )}
+          >
+            {about}{" "}
+            {get && (
+              <a
+                className="underline underline-offset-4"
+                href={get.href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {get.text}
+              </a>
+            )}
+          </p>
+        )}
+        <Field label="Name">
+          {(id) => (
+            <Input
+              id={id}
+              required
+              maxLength={200}
+              placeholder="GPU box"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+        </Field>
+        {shown(kind, values).map((f) => {
+          const change = (
+            e: React.ChangeEvent<
+              HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+            >
+          ) => {
+            setValues({ ...values, [f.key]: e.target.value })
+            untest()
+          }
+          const common = {
+            value: values[f.key],
+            onChange: change,
+            required: f.required && touched,
+          }
+          return (
+            <Field
+              key={f.key}
+              label={f.label}
+              note={[f.note, f.secret && keep].filter(Boolean).join(" ")}
+            >
+              {(id) =>
+                f.type === "choice" ? (
+                  <NativeSelect id={id} {...common}>
+                    {f.choices!.map(([value, text]) => (
+                      <NativeSelectOption key={value} value={value}>
+                        {text}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                ) : f.type === "area" ? (
+                  <textarea
+                    id={id}
+                    rows={5}
+                    spellCheck={false}
+                    placeholder={f.hint}
+                    className="w-full rounded-lg border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    {...common}
+                  />
+                ) : (
+                  <Input
+                    id={id}
+                    type={f.secret ? "password" : (f.type ?? "text")}
+                    autoComplete={f.secret ? "new-password" : undefined}
+                    spellCheck={false}
+                    placeholder={f.hint}
+                    min={f.min}
+                    max={f.max}
+                    {...common}
+                  />
+                )
+              }
+            </Field>
+          )
+        })}
+        <Field label="Most sandboxes running at once (optional)">
+          {(id) => (
+            <Input
+              id={id}
+              type="number"
+              min={0}
+              placeholder="No limit"
+              value={most}
+              onChange={(e) => setMost(e.target.value)}
+            />
+          )}
+        </Field>
+        {tested && (
+          <div role="status" className="grid gap-2 text-sm">
+            <p className="text-ok">It works.</p>
+            {confirm && (
+              <>
+                <p>
+                  {confirm === "certificate"
+                    ? "Fingerprint of its certificate"
+                    : "Host key"}
+                  :{" "}
+                  <span className="font-mono text-xs break-all">
+                    {tested.host_key}
+                  </span>
+                  {confirm === "host key" && (
+                    <>
+                      <br />
+                      GPUs: {gpus(tested.gpus)}
+                    </>
+                  )}
+                </p>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={trusted}
+                    onChange={(e) => setTrusted(e.target.checked)}
+                  />
+                  I trust this {confirm}. The service connects only to a machine
+                  that shows it.
+                </label>
+              </>
+            )}
+          </div>
+        )}
+        {wait && <p className="text-xs text-muted-foreground">{wait}</p>}
+        <Problem>{problem}</Problem>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            disabled={!!doing}
+            onClick={() => void test()}
+          >
+            {doing === "Testing…" ? doing : "Test the connection"}
+          </Button>
+          <Button type="submit" disabled={!!doing || !ready}>
+            {doing === "Saving…" ? doing : "Save"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  )
+}
+
+export function Places() {
+  const { found, problem, act, load } = useLive(admin.places)
+  const [form, setForm] = useState<{ place?: AdminPlace }>()
+  const [confirm, question] = useConfirm()
+  return (
+    <View
+      title="Places"
+      about="Where sandboxes run. A new sandbox goes to the default place unless it asks for another."
+      problem={problem}
+    >
+      {found && (
+        <Table
+          heads={["Name", "Kind", "State", "GPUs", "Sandboxes", ""]}
+          empty="No places."
+        >
+          {found.map((p) => (
+            <tr key={p.id}>
+              <Named
+                name={p.default ? `${p.name} (default)` : p.name}
+                id={p.id}
+              />
+              <td>{kindName(p.kind)}</td>
+              <Mark
+                good={p.enabled && p.available && !p.asleep}
+                bad={p.enabled && !p.available}
+                note={
+                  !p.available &&
+                  /(host key|certificate) changed/i.test(p.reason ?? "")
+                    ? NEW_HOST_KEY
+                    : p.asleep
+                      ? "It starts when a sandbox on it does."
+                      : p.reason
+                }
+              >
+                {!p.enabled
+                  ? "Off"
+                  : !p.available
+                    ? "Unavailable"
+                    : p.asleep
+                      ? "Asleep"
+                      : "Available"}
+              </Mark>
+              <td>{gpus(p.gpus)}</td>
+              <td>
+                {p.sandboxes}
+                {p.max_running !== null && (
+                  <div className="text-xs text-muted-foreground">
+                    {p.max_running} running at most
+                  </div>
+                )}
+              </td>
+              <Actions>
+                {!p.default && p.enabled && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void act(() => admin.changePlace(p.id, { default: true }))
+                    }
+                  >
+                    Make default
+                  </Button>
+                )}
+                {!(p.default && p.enabled) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void act(() =>
+                        admin.changePlace(p.id, { enabled: !p.enabled })
+                      )
+                    }
+                  >
+                    {p.enabled ? "Turn off" : "Turn on"}
+                  </Button>
+                )}
+                {p.kind in KINDS && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setForm({ place: p })}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive"
+                      onClick={() =>
+                        confirm({
+                          title: `Delete the place ${p.name}?`,
+                          about:
+                            "The service forgets how to connect to it. Nothing on that machine is deleted.",
+                          yes: "Delete",
+                          then: () => void act(() => admin.removePlace(p.id)),
+                        })
+                      }
+                    >
+                      Delete
+                    </Button>
+                  </>
+                )}
+              </Actions>
+            </tr>
+          ))}
+        </Table>
+      )}
+      <Button className="justify-self-start" onClick={() => setForm({})}>
+        Add a place
+      </Button>
+      <Dialog
+        open={!!form}
+        onOpenChange={(open) => !open && setForm(undefined)}
+      >
+        {form && (
+          <PlaceForm
+            place={form.place}
+            onDone={() => {
+              setForm(undefined)
+              void load()
+            }}
+          />
+        )}
+      </Dialog>
+      {question}
+    </View>
+  )
+}

@@ -46,6 +46,29 @@ jobs:
           cache-from: type=gha,scope=service
           cache-to: type=gha,mode=max,scope=service
 
+  page:
+    name: The built page is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      # The page shares envd's generated client with the service, which needs the packages of the service.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --ignore-workspace --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm build
+      - run: test -z "$(git status --porcelain ../src/page)"
+
   test:
     runs-on: ubuntu-latest
     services:
