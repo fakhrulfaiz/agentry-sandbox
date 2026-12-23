@@ -37,7 +37,7 @@ Then ask, for example, "make a sandbox, clone this repository there and run its 
 
 ## How safe is it?
 
-A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, choose **Full virtual machine** when you make the sandbox, which gives it a kernel of its own (needs KVM), or use gVisor. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
+A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, choose **Full VM** when you make the sandbox, which gives it a kernel of its own (needs KVM), or use gVisor. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
 
 ## Documentation
 

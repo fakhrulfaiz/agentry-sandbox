@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 2026-12-23: The page says what each sandbox runs in (container, gVisor, Full VM, or this computer itself): in the list, on the sandbox, under **Screens** and in **All sandboxes**. New in the API: `runs_in` of a sandbox and of a place's capabilities.
+- 2026-12-23: New dialogs. **New sandbox** asks what is in it and what it runs in, with a drawing of each, and suggests a name. All dialogs keep their title and buttons in view while the middle scrolls; the form for places groups the kinds and says why it cannot be saved yet.
+- 2026-12-23: Fix: **New sandbox** kept the choices of the last one, so the next could be a full virtual machine without anybody asking for it.
+
 ## 0.5.0 - 2026-12-23
 
 - 2026-12-23: Fix: sandboxes on Docker found no names, so had no internet, when `/etc/resolv.conf` of the host names a server on a private address or Azure's (`168.63.129.16`): the firewall blocked every lookup. Hosts that list `127.0.0.53` were not affected. Port 53 of exactly those servers is open now.

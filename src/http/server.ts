@@ -11,7 +11,7 @@ import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { ArchiveError } from '../snapshots/archive.ts'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
-import { HostKeyChangedError, type Driver } from '../places/driver.ts'
+import { HostKeyChangedError, type Driver, type RunsIn } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type Place, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
@@ -170,6 +170,14 @@ const progressToWire = (p: Progress) => ({
   updated_at: sec(p.updatedAt),
 })
 
+/** What the sandbox really runs in: what its template asks for, else what its place does by itself. */
+function runsIn(t: TemplateSpec, place: Place | undefined): RunsIn | null {
+  if (t.isolation === 'vm') return 'vm'
+  if (t.isolation === 'strong') return 'gvisor'
+  const usual = place?.driver.capabilities.runsIn ?? null
+  return t.isolation === 'standard' && usual === 'gvisor' ? 'container' : usual
+}
+
 const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | undefined) => ({
   id: r.id,
   object: 'sandbox',
@@ -181,6 +189,7 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | un
   template_id: r.templateId,
   image: r.template.image ?? defaultImage,
   workspace_path: r.template.workspacePath ?? '/workspace',
+  runs_in: runsIn(r.template, place),
   ...(r.template.profileKey ? { profile_key: r.template.profileKey } : {}),
   template: templateToWire(r.template),
   error: r.error,
@@ -301,8 +310,8 @@ export const ROUTES: Route[] = [
 
 /** A place's capabilities as it can use them now: `strong` only when gVisor (`runsc`) is installed on its host, `vm` only when KVM is there. */
 function capabilitiesOf(driver: Driver, probed: ProbeResult): Record<string, unknown> {
-  const { networkModes, ...c } = driver.capabilities
-  return { ...c, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
+  const { networkModes, runsIn: usual, ...c } = driver.capabilities
+  return { ...c, runs_in: usual, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
 }
 
 const MAX_BODY = 1024 * 1024

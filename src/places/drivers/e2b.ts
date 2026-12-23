@@ -196,6 +196,7 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       reset: true,
       keepFilesOnReset: false,
       isolated: true,
+      runsIn: 'vm',
       network: true,
       // E2B has its own network settings: no proxy list, and no gVisor choice.
       networkModes: ['open', 'off'],

@@ -15,7 +15,7 @@ Leave it running, and open the address it prints. Your key is in that address, s
 ## 2. Make a sandbox
 
 1. Press **New sandbox**.
-2. Keep **Standard**, name it `first`, and press **Create**.
+2. Keep what is chosen, name it `first`, and press **Create**.
 
 The page says what it is doing: downloading the image (only the first time), starting, preparing. When it says **Running**, open **Terminal** and type:
 
@@ -63,13 +63,13 @@ The agent's files appear under **Files** of `first`. Your own computer was not t
 
 ## 7. A stronger wall
 
-Look for **Separated by** in **New sandbox**. If **Full virtual machine** is there, make a sandbox with it and compare:
+Press **New sandbox** and choose **Full VM** under **What it runs in**. The page then shows **Full VM** beside its name. Compare:
 
 ```sh
 uname -r
 ```
 
-The answer differs from the one in `first`: this sandbox has a Linux kernel of its own, so you could even install Docker in it. If the choice is missing, your computer has no KVM; [Security](security.md) tells what else there is.
+The answer differs from the one in `first`: this sandbox has a Linux kernel of its own, so you could even install Docker in it. If Full VM cannot be chosen, your computer has no KVM; [Security](security.md) tells what else there is.
 
 ## 8. Tidy up
 

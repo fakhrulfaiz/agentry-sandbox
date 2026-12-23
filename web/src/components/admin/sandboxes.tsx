@@ -17,6 +17,7 @@ import { Dialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { admin, type OwnedSandbox } from "@/lib/admin"
+import { RunsInLabel } from "@/components/runs-in"
 import { stateOf } from "@/components/state"
 import { said, STATES } from "@/lib/api"
 
@@ -86,7 +87,7 @@ export function AllSandboxes() {
       </div>
       {found && (
         <Table
-          heads={["Name", "User", "State", "Image", "Last used", ""]}
+          heads={["Name", "User", "State", "Runs in", "Image", "Last used", ""]}
           empty={found.length ? "None fits the filter." : "No sandboxes yet."}
         >
           {shown.map((s) => (
@@ -104,6 +105,9 @@ export function AllSandboxes() {
               >
                 {stateOf(s)}
               </Mark>
+              <td>
+                <RunsInLabel of={s.runs_in} />
+              </td>
               <td
                 title={s.image}
                 className="max-w-40 font-mono text-xs break-words"

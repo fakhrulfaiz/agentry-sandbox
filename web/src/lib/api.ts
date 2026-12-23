@@ -8,6 +8,9 @@ import { Process } from "../../../src/envd/gen/process/process_pb"
 export type State =
   "provisioning" | "running" | "stopped" | "failed" | "deleting"
 
+/** What holds a sandbox. Null: only the provider knows. */
+export type RunsIn = "container" | "gvisor" | "vm" | "host"
+
 export interface Sandbox {
   id: string
   name: string
@@ -15,6 +18,7 @@ export interface Sandbox {
   state: State
   image: string
   workspace_path: string
+  runs_in: RunsIn | null
   error: string | null
   keep_running: boolean
   /** Frozen while nobody uses it. Using it wakes it. */
@@ -84,6 +88,7 @@ export interface Place {
   reason?: string
   capabilities: {
     isolated: boolean
+    runs_in: RunsIn | null
     network_modes: string[]
     isolation: Isolation[]
   }

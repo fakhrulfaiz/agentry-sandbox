@@ -684,6 +684,7 @@ components:
         state: { enum: [provisioning, running, stopped, failed, deleting] }
         template_id: { type: [string, "null"] }
         image: { type: string }
+        runs_in: { enum: [container, gvisor, vm, host, null], description: "What holds the sandbox: a container, one with gVisor, a virtual machine with a kernel of its own, or nothing (`host`, not isolated). Null when only the provider knows." }
         profile_key: { type: string, description: "Only when the sandbox was created with a profile key." }
         template: { $ref: "#/components/schemas/TemplateSpec" }
         error: { type: [string, "null"] }
@@ -778,6 +779,7 @@ components:
             reset: { type: boolean }
             keepFilesOnReset: { type: boolean }
             isolated: { type: boolean }
+            runs_in: { enum: [container, gvisor, vm, host, null], description: What a sandbox runs in here when its template does not say. }
             network: { type: boolean }
             resources: { type: boolean }
             gpu: { type: boolean }

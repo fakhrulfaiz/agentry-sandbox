@@ -15,7 +15,15 @@ export interface PlaceField {
   /** Shown, and sent, only with this value of another field. */
   when?: [string, string]
 }
+/** The headings above the kinds in the form, in this order. */
+export const GROUPS = [
+  "A machine",
+  "A cluster or server",
+  "A hosted service",
+] as const
+
 export interface PlaceKind {
+  group: (typeof GROUPS)[number]
   name: string
   about?: string
   warn?: boolean
@@ -46,6 +54,7 @@ const AWS: [string, string] = ["power.provider", "aws"]
 export const KINDS: Record<string, PlaceKind> = {
   "docker-ssh": {
     name: "Docker over SSH",
+    group: "A machine",
     about: "A Linux machine with Docker, at home or at any provider.",
     confirm: "host key",
     slow: (v) =>
@@ -108,6 +117,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   "ssh-machine": {
     name: "Machine over SSH",
+    group: "A machine",
     about:
       "Agents work directly on this machine as the SSH user, with its sudo. No isolation between sandboxes. Requires passwordless sudo and iptables.",
     warn: true,
@@ -116,6 +126,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   podman: {
     name: "Podman on this machine",
+    group: "A machine",
     about:
       "The Podman of the system (rootful). Turn it on with: sudo systemctl enable --now podman.socket. The service must be allowed to use the socket.",
     fields: [
@@ -128,6 +139,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   kubernetes: {
     name: "Kubernetes",
+    group: "A cluster or server",
     about:
       "Each sandbox is a pod. Stopping one keeps its workspace, not what was installed elsewhere.",
     fields: [
@@ -163,6 +175,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   proxmox: {
     name: "Proxmox",
+    group: "A cluster or server",
     about:
       "Each sandbox is a virtual machine, cloned from a template that you prepare once (see docs/places.md).",
     confirm: "certificate",
@@ -201,6 +214,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   "docker-sbx": {
     name: "Docker Sandboxes",
+    group: "A hosted service",
     about: "Docker's small virtual machines for agents.",
     get: {
       text: "Make an access token at Docker",
@@ -240,6 +254,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   e2b: {
     name: "E2B",
+    group: "A hosted service",
     get: { text: "Get a key at E2B", href: "https://e2b.dev/dashboard" },
     fields: [
       { key: "api_key", label: "E2B API key", secret: true, required: true },
@@ -256,6 +271,7 @@ export const KINDS: Record<string, PlaceKind> = {
   },
   daytona: {
     name: "Daytona",
+    group: "A hosted service",
     get: {
       text: "Get a key at Daytona",
       href: "https://app.daytona.io/dashboard/keys",

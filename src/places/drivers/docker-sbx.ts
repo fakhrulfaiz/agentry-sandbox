@@ -244,7 +244,7 @@ export function createDockerSbxDriver(config: SandboxConfig, place: DockerSbxPla
 
   return {
     kind: 'docker-sbx',
-    capabilities: { persistent: true, reset: true, keepFilesOnReset: false, isolated: true, network: true, networkModes: ['open'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['packages', 'setupCommands', 'env', 'files', 'resources'] },
+    capabilities: { persistent: true, reset: true, keepFilesOnReset: false, isolated: true, runsIn: 'vm', network: true, networkModes: ['open'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['packages', 'setupCommands', 'env', 'files', 'resources'] },
     fieldHints: { image: 'Docker Sandboxes start from a kit, which an admin sets for the place' },
 
     async probe() {

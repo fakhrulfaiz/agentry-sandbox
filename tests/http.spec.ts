@@ -61,6 +61,15 @@ describe('HTTP API', () => {
     expect((await s.call(`/v1/sandboxes/${id}`)).status).toBe(404)
   })
 
+  it('says what a sandbox runs in', async () => {
+    s.backend.setRunsc(true)
+    for (const [asked, runsIn] of [[undefined, 'container'], ['standard', 'container'], ['strong', 'gvisor']]) {
+      const made = await json(await s.call('/v1/sandboxes', { method: 'POST', body: JSON.stringify({ name: 'b', template: asked ? { isolation: asked } : {} }) }))
+      expect(made.runs_in).toBe(runsIn)
+      await s.call(`/v1/sandboxes/${made.id as string}`, { method: 'DELETE' })
+    }
+  })
+
   it('templates CRUD, and sandboxes made from a template', async () => {
     const t = await json(await s.call('/v1/templates', { method: 'POST', body: JSON.stringify({ name: 'py', spec: { image: 'python:3.13', network: false, env: { A: '1' } } }) }))
     expect(t).toMatchObject({ object: 'template', name: 'py', spec: { image: 'python:3.13', network: false, env: { A: '1' } } })

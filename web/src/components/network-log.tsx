@@ -1,6 +1,7 @@
 import { Problem } from "@/components/form"
 import { ago, Mark, Table, useLive } from "@/components/parts"
 import {
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -22,34 +23,38 @@ export function NetworkSites(props: {
       (seconds(b.last_at) ?? 0) - (seconds(a.last_at) ?? 0)
   )
   return (
-    <DialogContent className="sm:max-w-2xl">
-      <DialogHeader>
+    <DialogContent className={found?.logged ? "sm:max-w-2xl" : undefined}>
+      <DialogHeader className={found?.logged === false ? "pb-6" : undefined}>
         <DialogTitle>Network log of {props.name}</DialogTitle>
         <DialogDescription>
           {found?.logged === false
-            ? "Nothing is logged for this sandbox: its internet is off, or open to all sites."
+            ? "Nothing is logged for this sandbox. Only one that may use certain sites keeps a log; this one may use all sites, or none."
             : "The sites it asked for. Blocked ones come first."}
         </DialogDescription>
       </DialogHeader>
-      <Problem>{problem}</Problem>
-      {found && (
-        <div className="max-h-[60vh] overflow-auto">
-          <Table
-            heads={["Site", "Requests", "Last", "Result"]}
-            empty="Nothing yet."
-          >
-            {sites.map((s) => (
-              <tr key={`${s.host} ${s.allowed}`}>
-                <td className="font-mono">{s.host}</td>
-                <td>{s.count}</td>
-                <td>{ago(seconds(s.last_at))}</td>
-                <Mark good={s.allowed} bad={!s.allowed}>
-                  {s.allowed ? "Allowed" : "Blocked"}
-                </Mark>
-              </tr>
-            ))}
-          </Table>
-        </div>
+      {(problem || found?.logged) && (
+        <DialogBody>
+          <Problem>{problem}</Problem>
+          {found?.logged && (
+            <Table
+              heads={["Site", "Requests", "Last", "Result"]}
+              empty="It has not asked for a site yet."
+            >
+              {sites.map((s) => (
+                <tr key={`${s.host} ${s.allowed}`}>
+                  <td className="font-mono break-all">{s.host}</td>
+                  <td className="tabular-nums">{s.count}</td>
+                  <td className="whitespace-nowrap">
+                    {ago(seconds(s.last_at))}
+                  </td>
+                  <Mark good={s.allowed} bad={!s.allowed}>
+                    {s.allowed ? "Allowed" : "Blocked"}
+                  </Mark>
+                </tr>
+              ))}
+            </Table>
+          )}
+        </DialogBody>
       )}
     </DialogContent>
   )

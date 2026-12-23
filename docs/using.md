@@ -43,9 +43,9 @@ The workspace is `/workspace`, and the agent is the user `agent`, who may use `s
 
 ## A full virtual machine
 
-Choose **Separated by: Full virtual machine**, or `"isolation": "vm"` in a template. The sandbox then has a Linux kernel of its own instead of sharing the host's, and is used like any other: the same images, terminals, files, desktop, network rules, sleeping and stopping. Docker can be installed and run in it.
+Choose **Full VM** under **What it runs in**, or `"isolation": "vm"` in a template. The sandbox then has a Linux kernel of its own instead of sharing the host's, and is used like any other: the same images, terminals, files, desktop, network rules, sleeping and stopping. Docker can be installed and run in it.
 
-It needs a [Docker place](places.md) on an x86-64 machine with KVM: most computers and servers, WSL2 on Windows 11, but few machines rented from a cloud. The choice is missing where it cannot work.
+It needs a [Docker place](places.md) on an x86-64 machine with KVM: most computers and servers, WSL2 on Windows 11, but few machines rented from a cloud. Where it cannot work, it cannot be chosen. The page and `runs_in` in the API say what each sandbox runs in.
 
 | | Container | Full virtual machine |
 |---|---|---|

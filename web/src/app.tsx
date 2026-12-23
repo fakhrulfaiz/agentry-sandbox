@@ -23,6 +23,7 @@ import { NetworkSites } from "@/components/network-log"
 import { NewSandboxForm } from "@/components/new-sandbox"
 import { ago } from "@/components/parts"
 import { Screen } from "@/components/screen"
+import { RunsInLabel, WALLS } from "@/components/runs-in"
 import { State } from "@/components/state"
 import { ThemeButton } from "@/components/theme-button"
 import { Button } from "@/components/ui/button"
@@ -219,9 +220,15 @@ function Detail(props: {
             <Trash2Icon />
           </Button>
         </div>
-        {s.place === HERE && (
-          <p className="w-full text-sm text-warn">
-            Not isolated: its commands can do whatever you can.
+        {s.runs_in && (
+          <p
+            className={cn(
+              "flex w-full flex-wrap items-center gap-x-2 text-xs text-muted-foreground",
+              s.runs_in === "host" && "text-warn"
+            )}
+          >
+            <RunsInLabel of={s.runs_in} />
+            {WALLS[s.runs_in].fact}
           </p>
         )}
       </header>
@@ -409,7 +416,10 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
                     className={row(on)}
                   >
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    <span className="grid min-w-0 flex-1">
+                      <span className="truncate">{s.name}</span>
+                      <RunsInLabel of={s.runs_in} plain />
+                    </span>
                     <State of={s} />
                   </button>
                 )
@@ -500,7 +510,13 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
         )}
       </main>
       <Dialog open={making} onOpenChange={setMaking}>
-        <NewSandboxForm onCreate={(body) => void create(body)} />
+        {/* Only while it is open: each new one starts with the usual choices. */}
+        {making && (
+          <NewSandboxForm
+            names={all?.map((s) => s.name) ?? []}
+            onCreate={(body) => void create(body)}
+          />
+        )}
       </Dialog>
       <Dialog
         open={!!removing}

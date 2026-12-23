@@ -234,7 +234,7 @@ export function createProxmoxDriver(config: SandboxConfig, place: ProxmoxPlace, 
 
   return {
     kind: 'proxmox',
-    capabilities: { persistent: true, reset: true, keepFilesOnReset: false, isolated: true, network: true, networkModes: ['open', 'off'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['packages', 'setupCommands', 'env', 'network', 'files', 'resources'] },
+    capabilities: { persistent: true, reset: true, keepFilesOnReset: false, isolated: true, runsIn: 'vm', network: true, networkModes: ['open', 'off'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['packages', 'setupCommands', 'env', 'network', 'files', 'resources'] },
     fieldHints: { image: 'a Proxmox sandbox starts from the virtual machine template of its place' },
     observedHostKey: () => observed,
 

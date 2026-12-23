@@ -46,6 +46,8 @@ export interface WireSandbox {
   template_id: string | null
   image: string
   workspace_path: string
+  /** What holds it: `vm` has a kernel of its own, `host` is not isolated at all. Null when only the provider knows. */
+  runs_in: 'container' | 'gvisor' | 'vm' | 'host' | null
   /** Set when the sandbox was created with a profile key. */
   profile_key?: string
   template: WireTemplate
@@ -75,10 +77,12 @@ export interface WireCapabilities {
   reset: boolean
   keepFilesOnReset: boolean
   isolated: boolean
+  /** What a sandbox runs in here when its template does not say. */
+  runs_in?: 'container' | 'gvisor' | 'vm' | 'host' | null
   network: boolean
   /** The network modes a template may use here, and the isolation levels (`strong` is listed only where gVisor is installed). */
   network_modes?: ('open' | 'sites' | 'off')[]
-  isolation?: ('standard' | 'strong')[]
+  isolation?: ('standard' | 'strong' | 'vm')[]
   resources: boolean
   gpu: boolean
   envdBuiltIn: boolean

@@ -40,7 +40,7 @@ export function createThisComputerDriver(opts: { root: string; secret: string })
 
   return {
     kind: 'this-computer',
-    capabilities: { persistent: true, reset: false, keepFilesOnReset: false, isolated: false, network: false, networkModes: ['open'], isolation: ['standard'], resources: false, gpu: false, envdBuiltIn: true, runsAsRoot: false, templateFields: ['setupCommands', 'env', 'files'] },
+    capabilities: { persistent: true, reset: false, keepFilesOnReset: false, isolated: false, runsIn: 'host', network: false, networkModes: ['open'], isolation: ['standard'], resources: false, gpu: false, envdBuiltIn: true, runsAsRoot: false, templateFields: ['setupCommands', 'env', 'files'] },
     fieldHints: { packages: 'install them on this computer yourself', image: 'nothing here runs in a container' },
     agentUser: login,
     envdUser: () => login,

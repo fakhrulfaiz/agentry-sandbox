@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { View } from "@/components/parts"
+import { RunsInLabel } from "@/components/runs-in"
 import { State } from "@/components/state"
 import { isDesktop, pictureUrl, type Sandbox } from "@/lib/api"
 
@@ -83,6 +84,7 @@ export function Screens(props: {
               </span>
               <span className="flex items-center gap-2 px-3 py-2 text-sm font-medium">
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                <RunsInLabel of={s.runs_in} />
                 <State of={s} />
               </span>
             </button>

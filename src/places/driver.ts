@@ -13,12 +13,17 @@ import type { GpuInfo, Isolation, NetworkMode, ProgressUpdate, SnapshotLevel, Te
  */
 export type Handle = Record<string, string>
 
+/** What holds a sandbox: a container, one with gVisor's kernel in between, a virtual machine with a kernel of its own, or nothing (`host`). */
+export type RunsIn = 'container' | 'gvisor' | 'vm' | 'host'
+
 export interface Capabilities {
   persistent: boolean
   reset: boolean
   /** Reset can keep the workspace files (Docker keeps its volume; E2B kills the sandbox, so false). */
   keepFilesOnReset: boolean
   isolated: boolean
+  /** What a sandbox runs in here when its template does not say. Null when only the provider knows. */
+  runsIn: RunsIn | null
   network: boolean
   /** The network modes a template may ask for here (E2B has its own network settings: `open` and `off` only). */
   networkModes: NetworkMode[]

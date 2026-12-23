@@ -274,7 +274,7 @@ export function createKubernetesDriver(config: SandboxConfig, place: KubernetesP
 
   return {
     kind: 'kubernetes',
-    capabilities: { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'off'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'files', 'resources'] },
+    capabilities: { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, runsIn: place.runtimeClass ? null : 'container', network: true, networkModes: ['open', 'off'], isolation: ['standard'], resources: true, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'files', 'resources'] },
 
     async probe() {
       try {
