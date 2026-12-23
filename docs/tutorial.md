@@ -81,7 +81,7 @@ Delete each sandbox with the bin at the top right, and its snapshots under **Sna
 |---|---|
 | A port that is already in use | Something else uses 3090: `AGENTRY_SANDBOX_PORT=3095 pnpm standalone`, and use 3095 in step 6 too |
 | The place is not available | Start Docker, then try again |
-| You are asked to sign in | Use `admin_key` from `~/.agentry-sandbox/keys.json` |
+| You are asked to sign in | Use `admin_key` from `~/.agentry-sandbox/keys.json` ([how](keys.md#the-admin-key)) |
 | You already have so many sandboxes | Delete or stop one, or raise the [limits](settings.md#limits) |
 
 ## Next

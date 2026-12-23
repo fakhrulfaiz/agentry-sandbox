@@ -1,6 +1,6 @@
 # Places
 
-A **place** is where sandboxes run. An admin adds them on the page under **Places**, **Add a place**: fill in the form, press **Test the connection**, save. Keys are typed there, stored encrypted, and never shown again. A new sandbox goes to the default place unless it asks for another.
+A **place** is where sandboxes run. An admin adds them on the page under **Places**, **Add a place**: fill in the form, press **Test the connection**, save. Keys are typed there, stored encrypted, and never shown again. [Keys and tokens](keys.md) tells where to click to get each one. A new sandbox goes to the default place unless it asks for another.
 
 | Place | Each sandbox is | You need | Tested on |
 |---|---|---|---|
@@ -105,7 +105,7 @@ A place of kind "Proxmox" makes a virtual machine of its own for each sandbox, c
    qm resize 9000 scsi0 20G && qm template 9000
    ```
 2. **Firewall:** turn it on under **Datacenter**, **Firewall**, **Options**. First add a rule that lets you in, or you lock yourself out. No sandbox is made without it: it keeps sandboxes away from your network.
-3. **Token:** make a user and an API token for this only, with the privileges `VM.Audit VM.Clone VM.Allocate VM.PowerMgmt VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.GuestAgent.Audit VM.GuestAgent.FileRead` on a pool that holds the template, `Datastore.AllocateSpace` on the storage, `SDN.Use` on the bridge, and `Sys.Audit` on `/` (to see that the firewall is on).
+3. **Token:** make a user and an API token for this only ([the commands](keys.md#proxmox)), with the privileges `VM.Audit VM.Clone VM.Allocate VM.PowerMgmt VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.GuestAgent.Audit VM.GuestAgent.FileRead` on a pool that holds the template, `Datastore.AllocateSpace` on the storage, `SDN.Use` on the bridge, and `Sys.Audit` on `/` (to see that the firewall is on).
 4. **Places**, **Add a place**, **Proxmox**. Test it, compare the certificate's fingerprint with the one Proxmox shows for the node, and save.
 
 The service must reach the machines' addresses on port 22; they get them by DHCP. Each has an SSH key of its own, and the service reads its host key through the guest agent, so it never trusts an unknown machine. Stop shuts the machine down and keeps its disk. Network modes `open` and `off`. No GPUs. Containers of Proxmox (LXC) are not used: its API cannot run programs in them. `config`: `url`, `node`, `template`, optional `storage`, `pool`; secret `token`.

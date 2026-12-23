@@ -200,6 +200,7 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
               <Field
                 key={f.key}
                 label={f.label}
+                how={f.how}
                 note={[f.note, f.secret && keep].filter(Boolean).join(" ")}
               >
                 {(id) =>

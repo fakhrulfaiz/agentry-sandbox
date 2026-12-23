@@ -11,7 +11,7 @@ The key you sign in with decides what you see:
 | Your own sandboxes, their snapshots and network logs, your usage | yes | yes |
 | Overview, everybody's sandboxes and snapshots, places, access keys, limits | no | yes |
 
-The printed address uses the admin key, so it opens everything. The service checks the role as well, not only the page.
+The printed address uses the admin key, so it opens everything. [Keys and tokens](keys.md) tells where to find or make each. The service checks the role as well, not only the page.
 
 When the service runs for Agentry, sign in with an access key, or with an admin key to manage it. An admin key opens nobody's sandboxes there: name your own user in `AGENTRY_SANDBOX_ADMIN_OWNER` to also see your own. A key of the Agentry API does not work here.
 

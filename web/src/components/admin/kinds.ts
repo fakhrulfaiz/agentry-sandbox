@@ -7,6 +7,8 @@ export interface PlaceField {
   hint?: string
   type?: "number" | "area" | "choice"
   secret?: boolean
+  /** Where to click to get it, one step each. docs/keys.md has the same steps: change both. */
+  how?: string[]
   required?: boolean
   min?: number
   max?: number
@@ -27,7 +29,7 @@ export interface PlaceKind {
   name: string
   about?: string
   warn?: boolean
-  /** Where its key is made. */
+  /** The page where its key is made. */
   get?: { text: string; href: string }
   /** What the admin confirms before the service trusts the machine. */
   confirm?: "host key" | "certificate"
@@ -46,6 +48,11 @@ const PRIVATE_KEY: PlaceField = {
   key: "private_key",
   label: "Private key",
   type: "area",
+  how: [
+    'On your computer: ssh-keygen -t ed25519 -N "" -f agentry-key',
+    "Then: ssh-copy-id -i agentry-key.pub user@machine. For a new machine at a cloud provider, give it agentry-key.pub when you make it.",
+    "Paste all of the file agentry-key here, with its first and last line.",
+  ],
   secret: true,
   required: true,
 }
@@ -92,6 +99,12 @@ export const KINDS: Record<string, PlaceKind> = {
         key: "aws_key_id",
         label: "AWS access key ID",
         note: "Of a user that may only see, start and stop this machine. docs/places.md has the policy.",
+        how: [
+          "Open the AWS console, IAM. Under Policies, Create policy, JSON, paste the policy of docs/places.md.",
+          "Under Users, Create user, make one named agentry-sandbox and attach that policy.",
+          "Open the user, Security credentials, Create access key, Other, Next, Create access key.",
+          "Copy both parts. The secret one is shown once.",
+        ],
         secret: true,
         required: true,
         when: AWS,
@@ -147,6 +160,11 @@ export const KINDS: Record<string, PlaceKind> = {
         key: "kubeconfig",
         label: "Kubeconfig",
         type: "area",
+        how: [
+          "Run: kubectl apply -f docs/kubernetes-access.yaml. It makes a namespace, and an account that may work only there.",
+          "Make the file for that account with the command in docs/places.md, under Kubernetes.",
+          "Paste what is in agentry-kubeconfig.json here.",
+        ],
         secret: true,
         note: "With a token or certificate in it, best of a service account made for this (see docs/places.md). Leave it empty only when this service runs in that cluster itself.",
       },
@@ -190,7 +208,12 @@ export const KINDS: Record<string, PlaceKind> = {
         key: "token",
         label: "API token",
         hint: "user@pve!name=xxxxxxxx-xxxx-…",
-        note: "In Proxmox: Datacenter, Permissions, API Tokens. Its ID and its secret, with = between them.",
+        note: "Its ID and its secret, with = between them.",
+        how: [
+          "Open a shell on the Proxmox host and run the commands of docs/keys.md, under Proxmox. They make a user only for this.",
+          "The last one shows the token once, as value.",
+          "Write it here as agentry@pve!sandbox= and then the value.",
+        ],
         secret: true,
         required: true,
       },
@@ -238,7 +261,12 @@ export const KINDS: Record<string, PlaceKind> = {
       {
         key: "docker_pat",
         label: "Docker access token",
-        note: "Allow it Cloud Sandboxes for the cloud, or read access for this machine.",
+        how: [
+          "Open app.docker.com. Press your picture at the top right, then Account settings.",
+          "Press Personal access tokens, then Generate new token.",
+          "For Docker's cloud, tick Allow Cloud Sandboxes access. For this machine, choose read access under Repository permissions.",
+          "Press Generate and copy the token. It is shown once.",
+        ],
         secret: true,
       },
       {
@@ -255,9 +283,21 @@ export const KINDS: Record<string, PlaceKind> = {
   e2b: {
     name: "E2B",
     group: "A hosted service",
-    get: { text: "Get a key at E2B", href: "https://e2b.dev/dashboard" },
+    get: {
+      text: "Get a key at E2B",
+      href: "https://console.e2b.dev/?tab=keys",
+    },
     fields: [
-      { key: "api_key", label: "E2B API key", secret: true, required: true },
+      {
+        key: "api_key",
+        label: "E2B API key",
+        secret: true,
+        required: true,
+        how: [
+          "Press Get a key at E2B above, and sign in.",
+          "On the page for API keys, make a key and copy it. It starts with e2b_.",
+        ],
+      },
       { key: "template", label: "Template", hint: "base" },
       {
         key: "timeout_s",
@@ -282,6 +322,12 @@ export const KINDS: Record<string, PlaceKind> = {
         label: "Daytona API key",
         secret: true,
         required: true,
+        how: [
+          "Press Get a key at Daytona above, and sign in.",
+          "Press Create Key and give it a name.",
+          "Choose the permissions write:sandboxes and delete:sandboxes.",
+          "Press Create and copy the key.",
+        ],
       },
       {
         key: "image",

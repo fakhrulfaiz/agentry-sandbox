@@ -26,6 +26,16 @@ It prints an address with your key in it. Open that, and press **New sandbox**. 
 
 Your keys and data are in `~/.agentry-sandbox`. Nothing else is installed on your computer. To stop the service press Ctrl+C; sandboxes in Docker go on without it.
 
+## Sign in
+
+The address that `pnpm standalone` prints signs you in, and the browser remembers it for 7 days. When the page asks for a key, print yours and paste it:
+
+```sh
+node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').admin_key"
+```
+
+Did you start it with `scripts/dev.sh` or Docker? Then it is `AGENTRY_SANDBOX_ADMIN_KEY` in the `.env` it started with. [Keys and tokens](docs/keys.md) has every way, and how to make a key for somebody else.
+
 ## Give it to your agent
 
 ```sh
@@ -46,6 +56,7 @@ A normal sandbox is a hardened container. That is good for your own agents on yo
 | [Tutorial](docs/tutorial.md) | Start here: your first sandboxes, step by step |
 | [Using it](docs/using.md) | The page, templates, HTTP, MCP |
 | [Places](docs/places.md) | Where sandboxes run, and how to set up each kind |
+| [Keys and tokens](docs/keys.md) | Where to click to get each one: ours, Docker, E2B, Daytona, AWS, Proxmox |
 | [Desktops](docs/desktops.md) | Screens, control, browsers, recording |
 | [Snapshots](docs/snapshots.md) | Saving and restoring |
 | [Security](docs/security.md) | The wall, the network, keys, running it for others |

@@ -83,7 +83,12 @@ function SignIn({ onDone }: { onDone: (who: Session) => void }) {
         <h1 className="text-lg font-semibold">Agentry Sandbox</h1>
         <Field
           label="Key"
-          note="An access key, or the admin key. When the service runs on its own, it is “admin_key” in keys.json."
+          note="Your admin key, or an access key."
+          how={[
+            "Started with pnpm standalone? Open the address it printed; the key is in it. It is also “admin_key” in ~/.agentry-sandbox/keys.json.",
+            "Started with scripts/dev.sh or Docker? It is AGENTRY_SANDBOX_ADMIN_KEY in the .env file it started with.",
+            "Does somebody else run it? Ask them for an access key. They make one under Access keys.",
+          ]}
         >
           {(id) => (
             <Input
