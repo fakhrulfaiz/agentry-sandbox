@@ -11,6 +11,7 @@
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "standalone": "tsx src/standalone.ts",
+    "show-token": "tsx src/show-token.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",

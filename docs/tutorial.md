@@ -50,7 +50,7 @@ Press **Stop**, then **Start**. Your files are still there, and so is everything
 With [Claude Code](https://claude.com/claude-code), in a second terminal:
 
 ```sh
-KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 claude
 ```
@@ -81,7 +81,7 @@ Delete each sandbox with the bin at the top right, and its snapshots under **Sna
 |---|---|
 | A port that is already in use | Something else uses 3090: `AGENTRY_SANDBOX_PORT=3095 pnpm standalone`, and use 3095 in step 6 too |
 | The place is not available | Start Docker, then try again |
-| You are asked to sign in | Use `admin_key` from `~/.agentry-sandbox/keys.json` ([how](keys.md#the-admin-key)) |
+| You are asked to sign in | Run `pnpm show-token` in the same folder, and paste what it prints ([more](keys.md#the-admin-key)) |
 | You already have so many sandboxes | Delete or stop one, or raise the [limits](settings.md#limits) |
 
 ## Next

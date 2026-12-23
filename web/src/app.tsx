@@ -85,8 +85,9 @@ function SignIn({ onDone }: { onDone: (who: Session) => void }) {
           label="Key"
           note="Your admin key, or an access key."
           how={[
-            "Started with pnpm standalone? Open the address it printed; the key is in it. It is also “admin_key” in ~/.agentry-sandbox/keys.json.",
-            "Started with scripts/dev.sh or Docker? It is AGENTRY_SANDBOX_ADMIN_KEY in the .env file it started with.",
+            "Started with pnpm standalone? In the same folder run: pnpm show-token",
+            "Started with Docker? In the folder docker run: sh token.sh",
+            "Copy the last line it prints, and paste it here.",
             "Does somebody else run it? Ask them for an access key. They make one under Access keys.",
           ]}
         >

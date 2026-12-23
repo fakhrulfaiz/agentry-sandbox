@@ -28,18 +28,19 @@ Your keys and data are in `~/.agentry-sandbox`. Nothing else is installed on you
 
 ## Sign in
 
-The address that `pnpm standalone` prints signs you in, and the browser remembers it for 7 days. When the page asks for a key, print yours and paste it:
+The address that `pnpm standalone` prints signs you in, and the browser remembers it for 7 days. When the page asks for a key, print your token and paste it:
 
 ```sh
-node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').admin_key"
+pnpm show-token              # with pnpm standalone
+sh docker/token.sh           # with Docker
 ```
 
-Did you start it with `scripts/dev.sh` or Docker? Then it is `AGENTRY_SANDBOX_ADMIN_KEY` in the `.env` it started with. [Keys and tokens](docs/keys.md) has every way, and how to make a key for somebody else.
+Both make the token when there is none yet. [Keys and tokens](docs/keys.md) has the rest: development, a key for somebody else, and the tokens of other services.
 
 ## Give it to your agent
 
 ```sh
-KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 ```
 

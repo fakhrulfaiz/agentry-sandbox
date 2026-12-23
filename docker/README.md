@@ -5,10 +5,12 @@ The published image is `ghcr.io/fakhrulfaiz/agentry-sandbox-service` (the servic
 using `compose.yaml`:
 
 ```
-cp agentry-sandbox.env.example .env     # set POSTGRES_PASSWORD, AGENTRY_SANDBOX_KEY, AGENTRY_SANDBOX_SECRET
+sh token.sh                             # makes .env with all keys, and prints the token to sign in with
 docker compose up -d
 curl http://127.0.0.1:3090/v1/health    # {"ok":true}
 ```
+
+Open <http://127.0.0.1:3090> and paste the token. `sh token.sh` prints it again.
 
 Then give the Agentry API `AGENTRY_SANDBOX_URL` (`http://host.docker.internal:3090` from the API's
 container) and the same `AGENTRY_SANDBOX_KEY`. The Agentry API and Agentry Web composes can also start it

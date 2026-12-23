@@ -13,26 +13,22 @@ A token is a password. Never put one in a chat, a picture or a repository. Most 
 
 ### The admin key
 
-This is what you sign in with. Where it is depends on how the service was started:
+This is the token you sign in with. One command makes it when there is none, and prints it. In the folder of Agentry Sandbox:
 
-| Started with | Where the key is |
+| Started with | Command |
 |---|---|
-| `pnpm standalone` | In the address it prints, and in `~/.agentry-sandbox/keys.json` |
-| `scripts/dev.sh`, for development beside the Agentry API | `AGENTRY_SANDBOX_ADMIN_KEY` in the `.env` of the Agentry API |
-| Docker | `AGENTRY_SANDBOX_ADMIN_KEY` in the `.env` beside `compose.yaml` |
+| `pnpm standalone` | `pnpm show-token` |
+| Docker | `sh docker/token.sh` |
+| `scripts/dev.sh`, for development beside the Agentry API | `sh docker/token.sh ../dsh-agents-api/.env`, with the path of the API's `.env` |
 
-1. Print it with the command for your way:
+1. Run the command, and copy the last line it prints.
+2. Did it say that it **made** the token? Then start the service, or start it again.
+3. Open the page, `http://127.0.0.1:3090` unless you chose another port.
+4. Paste the token and press **Sign in**.
 
-   ```sh
-   # pnpm standalone
-   node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').admin_key"
-   # scripts/dev.sh or Docker, in the folder with the .env
-   sed -n 's/^AGENTRY_SANDBOX_ADMIN_KEY=//p' .env
-   ```
-2. Open the page, `http://127.0.0.1:3090` unless you chose another port.
-3. Paste the key and press **Sign in**.
+Running it again changes nothing: it prints the same token. **To get a new one** with Docker or `scripts/dev.sh`, empty the line `AGENTRY_SANDBOX_ADMIN_KEY=` in the `.env`, run the command, and start the service again. The old one stops working.
 
-**Nothing is printed?** Then there is no admin key yet. Make one with `openssl rand -hex 32`, write it into that `.env` as `AGENTRY_SANDBOX_ADMIN_KEY=...`, and start the service again. To also see your own sandboxes, add `AGENTRY_SANDBOX_ADMIN_OWNER=` with your user name; in development with the Agentry API that is `dev`.
+In development, add `AGENTRY_SANDBOX_ADMIN_OWNER=dev` to that `.env` to also see the sandboxes of your chats.
 
 `AGENTRY_SANDBOX_KEY` in the same file is another key: the one the Agentry API uses. The service keeps only fingerprints of keys, so the page cannot tell you yours.
 

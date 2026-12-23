@@ -61,7 +61,7 @@ These numbers are from one laptop with WSL2. The system and `/workspace` may eac
 
 ```sh
 URL=http://127.0.0.1:3090
-KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 
 curl -X POST $URL/v1/sandboxes -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{ "name": "first", "template": { "packages": ["ripgrep"], "network": "sites", "allowed_sites": ["github.com"] } }'
