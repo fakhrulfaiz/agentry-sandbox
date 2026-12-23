@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-24: Docs: [how a full virtual machine works](docs/how-it-works.md#inside-a-full-virtual-machine), with KVM and QEMU, and [installing sbx](docs/places.md#install-sbx-on-this-machine) for Docker Sandboxes.
 - 2026-12-23: One command makes and prints the token to sign in with: `pnpm show-token` with `pnpm standalone`, `sh docker/token.sh` with Docker, where it also makes the other keys of `.env`.
 - 2026-12-23: [Keys and tokens](docs/keys.md): where to click to get each key, ours and those of other services. The form for places has the same steps under **Where do I get this?**, and the sign-in page tells where your key is
 - 2026-12-23: The page says what each sandbox runs in (container, gVisor, Full VM, or this computer itself): in the list, on the sandbox, under **Screens** and in **All sandboxes**. New in the API: `runs_in` of a sandbox and of a place's capabilities.

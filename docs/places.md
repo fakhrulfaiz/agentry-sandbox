@@ -115,10 +115,38 @@ The service must reach the machines' addresses on port 22; they get them by DHCP
 A place of kind "Docker Sandboxes" runs each sandbox in one of Docker's small virtual machines, through [Docker's Sandboxes API](https://docs.docker.com/sandboxes-api/authentication/), which Docker calls experimental. **Tested against a stand-in only, not yet with a real account:** run `AGENTRY_SANDBOX_TEST_DOCKER_USER=... AGENTRY_SANDBOX_TEST_DOCKER_TOKEN=... pnpm vitest run tests/docker-sbx.live.spec.ts` once with yours.
 
 - **Sign in on the page:** your Docker user name and an [access token](https://app.docker.com/settings/personal-access-tokens). Nobody has to run `docker login`.
-- **In Docker's cloud** (`mode: cloud`): nothing to install. The token must be allowed Cloud Sandboxes. Docker bills it to that account.
-- **On this machine** (`mode: local`): install [`sbx`](https://docs.docker.com/sandboxes-cli/install/) 0.56 or newer. On Linux the user of the service needs `/dev/kvm` (group `kvm`). Turn its API on once: `sbx settings set platform.allowExperimentalFeatures true`, `sbx settings set feature.runtime-backend true`, `sbx daemon restart`.
+- **In Docker's cloud** (`mode: cloud`): nothing to install. The account needs an active cloud sandbox subscription, and the token must be allowed Cloud Sandboxes. Docker bills it to that account.
+- **On this machine** (`mode: local`): install `sbx` first, [as below](#install-sbx-on-this-machine).
 - Stop keeps files, not running programs. No GPUs.
 - `config`: `mode`, optional `docker_username`, `kit`, `timeout_minutes` (cloud); secret `docker_pat`.
+
+Every sandbox there is a virtual machine already, so there is no **Full VM** to choose. On a computer with KVM, [our own](using.md#a-full-virtual-machine) gives the same kind of wall without an account. Docker's cloud is for sandboxes that should not use your memory.
+
+### Install sbx on this machine
+
+"Docker Sandboxes (sbx) is not installed on this computer" means that **Where** is this machine and the program is missing. Choose Docker's cloud instead, or install it. On Ubuntu 24.04 or newer:
+
+1. Install it, and let your user use KVM. The first line only adds Docker's package source.
+
+   ```sh
+   curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh
+   sudo apt install docker-sbx
+   sudo usermod -aG kvm $USER
+   newgrp kvm
+   ```
+2. In the same terminal, sign in and turn on its API. `sbx version` must say 0.56 or newer.
+
+   ```sh
+   sbx version
+   sbx login
+   sbx settings set platform.allowExperimentalFeatures true
+   sbx settings set feature.runtime-backend true
+   sbx daemon restart
+   ```
+3. Stop Agentry Sandbox and start it again from that terminal: one that already runs does not have the new group.
+4. In the form, press **Test the connection**. User name and token may stay empty, since `sbx` is signed in.
+
+For Windows, macOS and other Linux, see [Docker's page](https://docs.docker.com/sandboxes-cli/install/). It does not mention WSL2, and we have not tried it there.
 
 ## E2B
 

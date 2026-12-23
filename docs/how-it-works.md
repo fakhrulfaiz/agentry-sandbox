@@ -46,6 +46,32 @@ DSH normally runs its tools on the machine it lives on. To run them somewhere el
 
 That helper is why a chat on a sandbox runs *entirely inside it*: DSH on the host asks the helper to read a file, start bash or open a terminal, and the helper does it in the sandbox. Without it (`AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none`) a sandbox still takes commands and files, but the API's DSH tools cannot run there.
 
+## Inside a full virtual machine
+
+[Full VM](using.md#a-full-virtual-machine) is a real virtual machine. Two things run it together:
+
+| | KVM | QEMU |
+|---|---|---|
+| What it is | a part of the Linux kernel | an ordinary program |
+| Its job | lets the machine's code run directly on your processor, walled off from the rest | is the computer around that processor: memory, disks, network card, starting and stopping |
+| Without the other | does nothing by itself: a program has to use it | works, but imitates the processor in software, which is many times slower. We never do that: without KVM, **Full VM** cannot be chosen |
+
+QEMU runs in a small container, so `docker ps` shows a container for such a sandbox too:
+
+```
+container sandbox    your computer ─ container ─ the agent
+Full VM sandbox      your computer ─ container ─ QEMU ─ a Linux of its own ─ the agent
+```
+
+1. The files of the sandbox's image are copied into a disk, once for each image. That is why the same tools are inside.
+2. A container without rights starts from the image `agentry-vm`, which holds QEMU and a Linux kernel. It gets `/dev/kvm`, the door to KVM.
+3. QEMU starts a machine with its own processors, memory and two disks: one for the system, one for `/workspace`. It is a small server without a screen or a BIOS, and runs Linux only.
+4. That machine starts its own Linux, and envd in it. From there it is used like any sandbox.
+
+The container around it is there so that stopping, limits and network rules work as for every sandbox, and as a second wall. To see that the kernel is another one, run `uname -r` in the sandbox and on your computer.
+
+You do not choose the program that runs the machine; the place decides. Docker places use QEMU, [Proxmox](places.md#proxmox) uses its own QEMU, and [Docker Sandboxes](places.md#docker-sandboxes) uses Docker's.
+
 ## How the Agentry API uses it
 
 - The API's `sandbox` provider maps *environments* to sandboxes. An environment is one sandbox plus its record (name, template, place); a *template* is a saved setup; a *provider* is a kind of backend (`local` or `sandbox`).
