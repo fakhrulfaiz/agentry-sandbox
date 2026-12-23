@@ -1,6 +1,6 @@
 # Machines at AWS that start and stop by themselves
 
-Status: proposed, not built. Today a machine at AWS is added by hand over SSH (README, "A machine at AWS, or at any other provider") and runs until somebody stops it.
+Status: A is built for AWS (`src/places/power.ts`, `src/places/aws.ts`), tested against a stand-in. Google Cloud, Azure and others are not.
 
 ## What it should do
 

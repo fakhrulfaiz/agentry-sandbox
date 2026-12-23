@@ -32,7 +32,7 @@ export interface TemplateSpec {
 }
 
 /** Where a provisioning sandbox is in its setup. `step`, `steps` and `detail` are set for `running_setup` only. */
-export type ProgressStage = 'pulling_image' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
+export type ProgressStage = 'starting_machine' | 'pulling_image' | 'starting' | 'preparing' | 'installing_packages' | 'copying_runtime' | 'writing_files' | 'running_setup' | 'finishing'
 
 export interface ProgressUpdate {
   stage: ProgressStage

@@ -37,7 +37,7 @@ export interface Capabilities {
 }
 
 /** `hostKeyChanged` marks a remote host whose key no longer matches the pinned one (HTTP 409 `place_host_key_changed`). */
-export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean } | { ok: false; reason: string; hostKeyChanged?: true }
+export type Availability = { ok: true; version: string; /** Docker places: whether gVisor (`runsc`) is installed on the host. */ runsc?: boolean; /** Its machine is turned off and starts when a sandbox there does. */ asleep?: true } | { ok: false; reason: string; hostKeyChanged?: true }
 
 /** What an image ships, from its `org.agentry.*` labels. */
 export interface ImageInfo {
@@ -124,6 +124,8 @@ export interface Driver {
   collectNetworkLog?(sinceMs: number): Promise<ProxyLogLine[]>
   /** Periodic upkeep of a running sandbox (Docker: re-apply its network rules). May return the handle as it now should be (Docker: with or without its proxy). */
   maintain?(id: string, handle: Handle, spec: TemplateSpec): Promise<Handle | void>
+  /** Called about once a minute. `active`: a sandbox runs or is being made here. A place whose machine costs money may turn it off after a while without. */
+  rest?(active: boolean): Promise<void>
   /** Frees what an owner held once their last sandbox is gone (Docker: their network). */
   releaseOwner?(owner: string): Promise<void>
   /** Takes a native snapshot of a sandbox (only for levels listed in `capabilities.snapshots`); returns where it is kept. */

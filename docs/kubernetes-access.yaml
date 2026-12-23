@@ -1,0 +1,32 @@
+# What Agentry Sandbox needs in a cluster: a namespace of its own and an account that may work only there.
+# kubectl apply -f docs/kubernetes-access.yaml
+apiVersion: v1
+kind: Namespace
+metadata: { name: agentry-sandboxes }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: agentry-sandbox, namespace: agentry-sandboxes }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: agentry-sandbox, namespace: agentry-sandboxes }
+rules:
+  - { apiGroups: [""], resources: [pods, persistentvolumeclaims], verbs: [get, list, create, delete] }
+  - { apiGroups: [""], resources: [pods/exec, pods/portforward], verbs: [get, create] }
+  - { apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: agentry-sandbox, namespace: agentry-sandboxes }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: agentry-sandbox }
+subjects: [{ kind: ServiceAccount, name: agentry-sandbox, namespace: agentry-sandboxes }]
+---
+# Its token, which does not run out. Delete this Secret to lock the service out.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agentry-sandbox-token
+  namespace: agentry-sandboxes
+  annotations: { kubernetes.io/service-account.name: agentry-sandbox }
+type: kubernetes.io/service-account-token

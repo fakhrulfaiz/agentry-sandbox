@@ -15,20 +15,22 @@ const config = (over: Partial<SandboxConfig> = {}): SandboxConfig => ({
   ...loadConfig({ AGENTRY_SANDBOX_DATABASE_URL: 'postgres://x@localhost/x', AGENTRY_SANDBOX_API_KEYS: `sha256:${'a'.repeat(64)}`, AGENTRY_SANDBOX_SECRET: 's'.repeat(32) }),
   ...over,
 })
-const newId = () => `sbx_test${randomBytes(14).toString('hex')}`
+/** In each id of this run, so that cleaning up never takes away what tests beside it use. */
+const RUN = `test${randomBytes(4).toString('hex')}`
+const newId = () => `sbx_${RUN}${randomBytes(10).toString('hex')}`
 
 async function cleanup() {
   const d = docker()
   for (const c of await d.listContainers({ all: true, filters: { label: ['agentry.managed=true'] } })) {
-    if (c.Labels['agentry.sandbox.id']?.startsWith('sbx_test')) await d.getContainer(c.Id).remove({ force: true }).catch(() => {})
+    if (c.Labels['agentry.sandbox.id']?.startsWith(`sbx_${RUN}`)) await d.getContainer(c.Id).remove({ force: true }).catch(() => {})
   }
   for (const v of (await d.listVolumes()).Volumes ?? []) {
-    if (v.Name.startsWith('agentry-sbx-sbx_test')) await d.getVolume(v.Name).remove().catch(() => {})
+    if (v.Name.startsWith(`agentry-sbx-sbx_${RUN}`)) await d.getVolume(v.Name).remove().catch(() => {})
   }
   for (const v of (await d.listVolumes({ filters: { label: ['agentry.snapshot.id'] } })).Volumes ?? []) {
-    if (v.Labels?.['agentry.snapshot.id']?.startsWith('snap_test')) await d.getVolume(v.Name).remove().catch(() => {})
+    if (v.Labels?.['agentry.snapshot.id']?.startsWith(`snap_${RUN}`)) await d.getVolume(v.Name).remove().catch(() => {})
   }
-  for (const i of await d.listImages({ filters: { reference: ['agentry-snap:snap_test*'] } })) await d.getImage(i.Id).remove({ force: true }).catch(() => {})
+  for (const i of await d.listImages({ filters: { reference: [`agentry-snap:snap_${RUN}*`] } })) await d.getImage(i.Id).remove({ force: true }).catch(() => {})
 }
 
 /** The driver plus the shared bootstrap, as one create/start (a failed bootstrap removes or stops the machine). */
@@ -115,7 +117,7 @@ describe.skipIf(!dockerAvailable)('docker driver', () => {
     const handle = await backend.create(id, 'alice', {})
     expect(driver.capabilities.snapshots).toEqual(['workspace', 'disk'])
     await shell(cfg, backend, id, handle, 'agent', 'echo v1 > /workspace/f && sudo touch /usr/local/bin/marker')
-    const snapId = `snap_test${randomBytes(14).toString('hex')}`
+    const snapId = `snap_${RUN}${randomBytes(10).toString('hex')}`
     const taken = await driver.snapshot!(id, handle, {}, { snapId, level: 'disk', name: 'one' })
     expect(taken.handle.volume).toBe(`agentry-snap-${snapId}`)
     expect(taken.handle.image).toBe(`agentry-snap:${snapId}`)

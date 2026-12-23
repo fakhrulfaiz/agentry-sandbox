@@ -1,5 +1,7 @@
 import { useState } from "react"
 
+import { cn } from "cn"
+
 import { Field, Problem } from "@/components/form"
 import {
   Actions,
@@ -23,32 +25,15 @@ import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { admin, type AdminPlace } from "@/lib/admin"
 import { said } from "@/lib/api"
+import { connectionOf, KINDS, shown, valuesOf } from "./kinds"
 
-/** The kinds that can be added; `machine` ones are reached over SSH and need their host key confirmed. */
-const KINDS: Record<
-  string,
-  { name: string; machine?: boolean; secret: string }
-> = {
-  "docker-ssh": {
-    name: "Docker over SSH",
-    machine: true,
-    secret: "private_key",
-  },
-  "ssh-machine": {
-    name: "Machine over SSH",
-    machine: true,
-    secret: "private_key",
-  },
-  "docker-sbx": { name: "Docker Sandboxes (sbx)", secret: "docker_pat" },
-  e2b: { name: "E2B", secret: "api_key" },
-  daytona: { name: "Daytona", secret: "api_key" },
-}
 const NAMES: Record<string, string> = {
   docker: "Docker on this machine",
   "this-computer": "This computer, not isolated",
 }
 const kindName = (kind: string) => KINDS[kind]?.name ?? NAMES[kind] ?? kind
-const NEW_HOST_KEY = "Its host key changed. Test it and confirm the new key."
+const NEW_HOST_KEY =
+  "It shows another key or certificate than before. Test it and confirm the new one."
 const gpus = (g: AdminPlace["gpus"]) =>
   g?.count ? `${g.count} × ${g.models.join(", ")}` : "None"
 
@@ -57,18 +42,7 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
   const [kind, setKind] = useState(old?.kind ?? "docker-ssh")
   const [name, setName] = useState(old?.name ?? "")
   const [most, setMost] = useState(String(old?.max_running ?? ""))
-  const [connection, setConnection] = useState({
-    url: old?.config.url ?? "",
-    template: old?.config.template ?? "",
-    timeout: String(old?.config.timeout_s ?? ""),
-    snapshot: old?.config.snapshot ?? "",
-    image: old?.config.image ?? "",
-    target: old?.config.target ?? "",
-    disk: String(old?.config.disk_gb ?? ""),
-    idle: String(old?.config.idle_minutes ?? ""),
-    username: old?.config.docker_username ?? "",
-    secret: "",
-  })
+  const [values, setValues] = useState(() => valuesOf(kind, old?.config))
   const [touched, setTouched] = useState(!old)
   const [tested, setTested] = useState<{
     host_key?: string
@@ -77,54 +51,16 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
   const [trusted, setTrusted] = useState(false)
   const [doing, setDoing] = useState("")
   const [problem, setProblem] = useState("")
-  const { machine, secret: secretName } = KINDS[kind]
-  const ready = !touched || (!!tested && (!machine || trusted))
+  const { about, warn, get, confirm, slow } = KINDS[kind]
+  const ready = !touched || (!!tested && (!confirm || trusted))
+  const wait = slow?.(values)
 
   const untest = () => {
     setTouched(true)
     setTested(undefined)
     setTrusted(false)
   }
-  const set = (key: keyof typeof connection) => ({
-    value: connection[key],
-    spellCheck: false,
-    onChange: (
-      e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-    ) => {
-      setConnection({ ...connection, [key]: e.target.value })
-      untest()
-    },
-  })
-  const connect = () => {
-    const c = connection
-    return {
-      config: machine
-        ? { url: c.url.trim() }
-        : kind === "e2b"
-          ? {
-              template: c.template.trim() || "base",
-              ...(c.timeout ? { timeout_s: Number(c.timeout) } : {}),
-            }
-          : kind === "daytona"
-            ? {
-                ...(old?.config.api_url
-                  ? { api_url: old.config.api_url }
-                  : {}),
-                ...(c.snapshot.trim() ? { snapshot: c.snapshot.trim() } : {}),
-                ...(c.image.trim() ? { image: c.image.trim() } : {}),
-                ...(c.target.trim() ? { target: c.target.trim() } : {}),
-                ...(c.disk ? { disk_gb: Number(c.disk) } : {}),
-                ...(c.idle ? { idle_minutes: Number(c.idle) } : {}),
-              }
-            : {
-                mode: "local",
-                ...(c.username.trim()
-                  ? { docker_username: c.username.trim() }
-                  : {}),
-              },
-      ...(c.secret.trim() ? { secrets: { [secretName]: c.secret } } : {}),
-    }
-  }
+  const connect = () => connectionOf(kind, values, old?.config)
   const run = async (what: string, fn: () => Promise<void>) => {
     setDoing(what)
     setProblem("")
@@ -143,8 +79,8 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
         throw new Error(
           `It could not connect: ${found.reason ?? "unknown error"}`
         )
-      if (machine && !found.host_key)
-        throw new Error("It connected, but the machine showed no host key.")
+      if (confirm && !found.host_key)
+        throw new Error(`It connected, but showed no ${confirm}.`)
       setTested(found)
     })
   const save = () =>
@@ -153,7 +89,7 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
         name: name.trim(),
         max_running: most === "" ? null : Number(most),
         ...(touched ? connect() : {}),
-        ...(touched && machine ? { host_key: tested!.host_key } : {}),
+        ...(touched && confirm ? { host_key: tested!.host_key } : {}),
       }
       await (old
         ? admin.changePlace(old.id, body)
@@ -188,7 +124,7 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value)
-                setConnection({ ...connection, secret: "" })
+                setValues(valuesOf(e.target.value))
                 untest()
               }}
             >
@@ -200,11 +136,25 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
             </NativeSelect>
           )}
         </Field>
-        {kind === "ssh-machine" && (
-          <p role="note" className="text-sm text-warn">
-            Agents work directly on this machine as the SSH user, with its sudo.
-            No isolation between sandboxes. Requires passwordless sudo and
-            iptables.
+        {(about || get) && (
+          <p
+            role="note"
+            className={cn(
+              "text-sm",
+              warn ? "text-warn" : "text-muted-foreground"
+            )}
+          >
+            {about}{" "}
+            {get && (
+              <a
+                className="underline underline-offset-4"
+                href={get.href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {get.text}
+              </a>
+            )}
           </p>
         )}
         <Field label="Name">
@@ -219,140 +169,60 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
             />
           )}
         </Field>
-        {machine && (
-          <>
-            <Field label="Address">
-              {(id) => (
-                <Input
-                  id={id}
-                  required
-                  placeholder="ssh://user@host:22"
-                  {...set("url")}
-                />
-              )}
-            </Field>
-            <Field label="Private key" note={keep}>
-              {(id) => (
-                <textarea
-                  id={id}
-                  required={touched}
-                  rows={5}
-                  className="w-full rounded-lg border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                  {...set("secret")}
-                />
-              )}
-            </Field>
-          </>
-        )}
-        {kind === "e2b" && (
-          <>
-            <Field label="E2B API key" note={keep}>
-              {(id) => (
-                <Input
-                  id={id}
-                  type="password"
-                  autoComplete="new-password"
-                  required={touched && !old}
-                  {...set("secret")}
-                />
-              )}
-            </Field>
-            <Field label="Template">
-              {(id) => (
-                <Input id={id} placeholder="base" {...set("template")} />
-              )}
-            </Field>
-            <Field label="Pause after idle seconds">
-              {(id) => (
-                <Input
-                  id={id}
-                  type="number"
-                  min={60}
-                  max={86400}
-                  placeholder="3600"
-                  {...set("timeout")}
-                />
-              )}
-            </Field>
-          </>
-        )}
-        {kind === "daytona" && (
-          <>
-            <Field label="Daytona API key" note={keep}>
-              {(id) => (
-                <Input
-                  id={id}
-                  type="password"
-                  autoComplete="new-password"
-                  required={touched && !old}
-                  {...set("secret")}
-                />
-              )}
-            </Field>
-            <Field
-              label="Image (optional)"
-              note="Daytona must be able to download it. Empty: the usual image of this service."
+        {shown(kind, values).map((f) => {
+          const change = (
+            e: React.ChangeEvent<
+              HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
             >
-              {(id) => (
-                <Input id={id} placeholder="debian:12" {...set("image")} />
-              )}
-            </Field>
+          ) => {
+            setValues({ ...values, [f.key]: e.target.value })
+            untest()
+          }
+          const common = {
+            value: values[f.key],
+            onChange: change,
+            required: f.required && touched,
+          }
+          return (
             <Field
-              label="Daytona snapshot (optional)"
-              note="A computer you prepared at Daytona. It is used instead of the image."
+              key={f.key}
+              label={f.label}
+              note={[f.note, f.secret && keep].filter(Boolean).join(" ")}
             >
-              {(id) => <Input id={id} {...set("snapshot")} />}
-            </Field>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Region">
-                {(id) => <Input id={id} placeholder="us" {...set("target")} />}
-              </Field>
-              <Field label="Disk in GB">
-                {(id) => (
+              {(id) =>
+                f.type === "choice" ? (
+                  <NativeSelect id={id} {...common}>
+                    {f.choices!.map(([value, text]) => (
+                      <NativeSelectOption key={value} value={value}>
+                        {text}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                ) : f.type === "area" ? (
+                  <textarea
+                    id={id}
+                    rows={5}
+                    spellCheck={false}
+                    placeholder={f.hint}
+                    className="w-full rounded-lg border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    {...common}
+                  />
+                ) : (
                   <Input
                     id={id}
-                    type="number"
-                    min={1}
-                    max={1000}
-                    {...set("disk")}
+                    type={f.secret ? "password" : (f.type ?? "text")}
+                    autoComplete={f.secret ? "new-password" : undefined}
+                    spellCheck={false}
+                    placeholder={f.hint}
+                    min={f.min}
+                    max={f.max}
+                    {...common}
                   />
-                )}
-              </Field>
-              <Field label="Idle minutes">
-                {(id) => (
-                  <Input
-                    id={id}
-                    type="number"
-                    min={5}
-                    max={1440}
-                    placeholder="60"
-                    {...set("idle")}
-                  />
-                )}
-              </Field>
-            </div>
-          </>
-        )}
-        {kind === "docker-sbx" && (
-          <>
-            <Field
-              label="Docker personal access token (optional)"
-              note="Leave it empty when this machine is already signed in to Docker."
-            >
-              {(id) => (
-                <Input
-                  id={id}
-                  type="password"
-                  autoComplete="new-password"
-                  {...set("secret")}
-                />
-              )}
+                )
+              }
             </Field>
-            <Field label="Docker username (needed with a token)">
-              {(id) => <Input id={id} {...set("username")} />}
-            </Field>
-          </>
-        )}
+          )
+        })}
         <Field label="Most sandboxes running at once (optional)">
           {(id) => (
             <Input
@@ -368,15 +238,22 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
         {tested && (
           <div role="status" className="grid gap-2 text-sm">
             <p className="text-ok">It works.</p>
-            {machine && (
+            {confirm && (
               <>
                 <p>
-                  Host key:{" "}
+                  {confirm === "certificate"
+                    ? "Fingerprint of its certificate"
+                    : "Host key"}
+                  :{" "}
                   <span className="font-mono text-xs break-all">
                     {tested.host_key}
                   </span>
-                  <br />
-                  GPUs: {gpus(tested.gpus)}
+                  {confirm === "host key" && (
+                    <>
+                      <br />
+                      GPUs: {gpus(tested.gpus)}
+                    </>
+                  )}
                 </p>
                 <label className="flex items-start gap-2">
                   <input
@@ -385,13 +262,14 @@ function PlaceForm(props: { place?: AdminPlace; onDone: () => void }) {
                     checked={trusted}
                     onChange={(e) => setTrusted(e.target.checked)}
                   />
-                  I trust this host key. The service connects only to a machine
+                  I trust this {confirm}. The service connects only to a machine
                   that shows it.
                 </label>
               </>
             )}
           </div>
         )}
+        {wait && <p className="text-xs text-muted-foreground">{wait}</p>}
         <Problem>{problem}</Problem>
         <DialogFooter>
           <Button
@@ -433,15 +311,24 @@ export function Places() {
               />
               <td>{kindName(p.kind)}</td>
               <Mark
-                good={p.enabled && p.available}
+                good={p.enabled && p.available && !p.asleep}
                 bad={p.enabled && !p.available}
                 note={
-                  !p.available && /host key/i.test(p.reason ?? "")
+                  !p.available &&
+                  /(host key|certificate) changed/i.test(p.reason ?? "")
                     ? NEW_HOST_KEY
-                    : p.reason
+                    : p.asleep
+                      ? "It starts when a sandbox on it does."
+                      : p.reason
                 }
               >
-                {!p.enabled ? "Off" : p.available ? "Available" : "Unavailable"}
+                {!p.enabled
+                  ? "Off"
+                  : !p.available
+                    ? "Unavailable"
+                    : p.asleep
+                      ? "Asleep"
+                      : "Available"}
               </Mark>
               <td>{gpus(p.gpus)}</td>
               <td>

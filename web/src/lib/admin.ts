@@ -37,18 +37,9 @@ export interface AdminPlace {
   max_running: number | null
   sandboxes: number
   gpus?: { count: number; models: string[] }
-  config: {
-    url?: string
-    template?: string
-    timeout_s?: number
-    docker_username?: string
-    snapshot?: string
-    image?: string
-    target?: string
-    api_url?: string
-    disk_gb?: number
-    idle_minutes?: number
-  }
+  config: Record<string, unknown>
+  /** Its machine is off until a sandbox there starts. */
+  asleep?: true
 }
 export interface AccessKey {
   id: string

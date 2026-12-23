@@ -193,6 +193,9 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | un
   ...unreachableToWire(r, place),
 })
 
+/** Kinds whose machine is only trusted by the key or certificate that an admin confirmed. */
+const PINNED = new Set(['docker-ssh', 'ssh-machine', 'proxmox'])
+
 /** Set while the computer of a sandbox does not answer: `state` is then only what was last known. */
 function unreachableToWire(r: SandboxRecord, place: Place | undefined): { unreachable?: { place: string; reason: string; last_seen_at: number | null } } {
   if (!place) return { unreachable: { place: r.backend, reason: 'the place is no longer configured', last_seen_at: null } }
@@ -400,7 +403,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       return {
         id: p.id, name: p.name, kind: p.kind, enabled: p.enabled, default: p.isDefault, max_running: p.maxRunning,
         config: p.id === LOCAL_PLACE_ID ? {} : rec?.config ?? {}, has_secrets: rec?.secrets != null,
-        available: probed.ok, ...(probed.ok ? {} : { reason: probed.reason }),
+        available: probed.ok, ...(probed.ok ? (probed.asleep ? { asleep: true } : {}) : { reason: probed.reason }),
         gpus: gpusWire(probed.ok && probed.gpus && probed.gpus.length > 0 ? probed.gpus : p.gpus), sandboxes: all.filter((r) => r.backend === p.id).length,
       }
     }
@@ -435,12 +438,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (b.kind === 'docker') throw invalid('the local Docker place is built in')
       const cfg = { ...objectField(b.config, 'config') }
       if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
-      if ((b.kind === 'docker-ssh' || b.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
-      if (b.kind === 'docker-sbx') {
-        const mode = cfg.mode ?? 'local'
-        if (mode !== 'local') throw invalid("mode must be 'local'")
-        cfg.mode = 'local'
-      }
+      if (PINNED.has(b.kind) && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
       const secrets = secretsField(b.secrets)
       const driver = buildDriver(b.kind, cfg, secrets)
       let gpus: GpuInfo[] | null = null
@@ -494,15 +492,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (b.host_key !== undefined) cfg.host_key = hostKeyField(b.host_key)
         // A save that leaves the key out keeps the pinned one; a remote place never ends up unpinned.
         if (cfg.host_key === undefined && rec.config.host_key !== undefined) cfg.host_key = rec.config.host_key
-        if ((rec.kind === 'docker-ssh' || rec.kind === 'ssh-machine') && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
-        if (rec.kind === 'docker-sbx') {
-          const mode = cfg.mode ?? 'local'
-          if (mode !== 'local') throw invalid("mode must be 'local'")
-          cfg.mode = 'local'
-        }
+        if (PINNED.has(rec.kind) && !cfg.host_key) throw invalid('host_key is required: test the connection and confirm the host key first')
         const secrets = b.secrets !== undefined ? secretsField(b.secrets) : undefined
         // The key of a hosted service is a bearer secret: a new address must come with the key typed again, or the stored key would be sent there.
         if ((rec.kind === 'e2b' || rec.kind === 'daytona') && !secrets?.api_key && (['api_url', 'sandbox_host'] as const).some((k) => String(cfg[k] ?? '') !== String(rec.config[k] ?? ''))) throw invalid('re-enter the API key when changing the address')
+        if (rec.kind === 'proxmox' && !secrets?.token && String(cfg.url ?? '') !== String(rec.config.url ?? '')) throw invalid('re-enter the API token when changing the address')
         if (secrets) effective = secrets
         patch.config = cfg
         if (secrets) patch.secrets = Object.keys(secrets).length > 0 ? sealSecrets(config.secret, secrets) : null
@@ -703,7 +697,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const info = probed.ok && p.driver.describeImage ? await p.driver.describeImage(config.defaultImage).catch(() => undefined) : undefined
         const gpus = probed.ok && probed.gpus && probed.gpus.length > 0 ? probed.gpus : p.gpus
         return {
-          id: p.id, name: p.name, default: p.isDefault, kind: p.kind, available: probed.ok, ...(probed.ok ? { version: probed.version } : { reason: probed.reason }),
+          id: p.id, name: p.name, default: p.isDefault, kind: p.kind, available: probed.ok, ...(probed.ok ? { version: probed.version, ...(probed.asleep ? { asleep: true } : {}) } : { reason: probed.reason }),
           ...(gpus.length > 0 ? { gpus: gpusWire(gpus) } : {}), capabilities: capabilitiesOf(p.driver, probed), snapshots: service.snapshotLevels(p.id),
           default_image: { name: config.defaultImage, ...(info ?? {}) },
         }

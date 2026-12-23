@@ -9,6 +9,9 @@
  * built for a connection test (and then reports the key it saw); a stored
  * place without a key never connects, and nothing else runs over an unpinned
  * connection.
+ *
+ * With config `power: { provider: 'aws', region, instance_id, stop_after_minutes }` and the secrets `aws_key_id` and
+ * `aws_secret`, the machine is turned on and off as needed, and its address comes from AWS (the host in `url` is not used).
  */
 import Docker from 'dockerode'
 import type { SandboxConfig } from '../../config.ts'
@@ -18,6 +21,8 @@ import type { DriverFactory } from '../registry.ts'
 import { createTunnels, parseSshTarget, sshConnectOptions } from '../ssh.ts'
 import { createEnsureImage } from '../images.ts'
 import { createDockerDriver } from './docker.ts'
+import { awsPower } from '../aws.ts'
+import { createPoweredDriver } from '../power.ts'
 
 export function createDockerSshDriver(baseConfig: SandboxConfig, place: { target: string; hostKey?: string; privateKey: string; /** Connect without a pinned key to learn it (the admin's connection test). */ allowUnpinnedProbe?: boolean }): Driver {
   const config: SandboxConfig = { ...baseConfig, envdReach: 'loopback' }
@@ -88,13 +93,27 @@ export function createDockerSshDriver(baseConfig: SandboxConfig, place: { target
 }
 
 /** Registry factory for kind `docker-ssh`. */
-export function dockerSshFactory(config: SandboxConfig): DriverFactory {
+export function dockerSshFactory(config: SandboxConfig, deps: { ec2?: string; pollMs?: number } = {}): DriverFactory {
   return (record, secrets, opts) => {
     const target = record.config.url
     if (typeof target !== 'string') throw new Error('url is required')
-    parseSshTarget(target)
+    const parsed = parseSshTarget(target)
     if (!secrets.private_key) throw new Error('private_key is required')
     const hostKey = record.config.host_key
-    return createDockerSshDriver(config, { target, privateKey: secrets.private_key, ...(typeof hostKey === 'string' && hostKey ? { hostKey } : {}), ...(opts?.forTest ? { allowUnpinnedProbe: true } : {}) })
+    const at = (url: string) => createDockerSshDriver(config, { target: url, privateKey: secrets.private_key!, ...(typeof hostKey === 'string' && hostKey ? { hostKey } : {}), ...(opts?.forTest ? { allowUnpinnedProbe: true } : {}) })
+    if (record.config.power === undefined) return at(target)
+    const p = record.config.power as Record<string, unknown> | null
+    if (p?.provider !== 'aws') throw new Error("power.provider must be 'aws'")
+    const { region, instance_id: instanceId, stop_after_minutes: minutes = 15 } = p
+    if (typeof region !== 'string' || !/^[a-z]{2}(-[a-z]+)+-\d$/u.test(region)) throw new Error('power.region must look like eu-west-1')
+    if (typeof instanceId !== 'string' || !/^i-[0-9a-f]{8,17}$/u.test(instanceId)) throw new Error('power.instance_id must look like i-0123456789abcdef0')
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error('power.stop_after_minutes must be 1-1440')
+    if (!secrets.aws_key_id || !secrets.aws_secret) throw new Error('aws_key_id and aws_secret are required')
+    return createPoweredDriver(awsPower({ region, instanceId, keyId: secrets.aws_key_id.trim(), secret: secrets.aws_secret.trim(), ...(deps.ec2 ? { endpoint: deps.ec2 } : {}) }), {
+      at: (address) => at(`ssh://${encodeURIComponent(parsed.username)}@${address}:${String(parsed.port)}`),
+      stopAfterMs: minutes * 60_000,
+      ...(opts?.forTest ? { wakeOnProbe: true } : {}),
+      ...(deps.pollMs ? { pollMs: deps.pollMs } : {}),
+    })
   }
 }

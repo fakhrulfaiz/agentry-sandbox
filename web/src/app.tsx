@@ -53,6 +53,7 @@ const HERE = "this-computer"
 const EVERY_MS = 2_000
 
 const STAGES: Record<string, string> = {
+  starting_machine: "Turning on the machine, which takes some minutes",
   pulling_image: "Downloading the image",
   starting: "Starting",
   preparing: "Preparing",

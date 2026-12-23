@@ -14,7 +14,7 @@ Browsers never talk to this service. The API holds the service key, and the serv
 ## What it does
 
 - **Creates and manages sandboxes** for an *owner* (a user): create, start, stop, reset, delete, list. Idle sandboxes are stopped (not deleted) after `AGENTRY_SANDBOX_IDLE_MINUTES`.
-- **Runs them on a *place***: Docker on this host, Docker over SSH, a Linux machine over SSH, or hosted E2B or Daytona (see [Places](#places-and-drivers)).
+- **Runs them on a *place***: Docker on this host, Docker over SSH, a Linux machine over SSH, Podman, Kubernetes, Proxmox, Docker Sandboxes, or hosted E2B or Daytona (see [Places](#places-and-drivers)).
 - **Applies a template**: image, system / Python / npm packages, setup commands, environment variables, starter files, network (open, only listed sites through an egress proxy, or off), isolation (standard or gVisor), CPU and memory, GPUs (what a place supports).
 - **Keeps a workspace disk** per sandbox. It survives stop and start, and Reset keeps it where the place allows.
 - **Enforces limits**: sandboxes per owner, running at once, creates per hour, CPU and memory (see the README). Going over answers `429 quota_exceeded` with the reason. On the page, an admin key shows everything and changes limits live.
@@ -62,10 +62,14 @@ A **place** is one concrete place sandboxes can run; a **driver** is the code fo
 | Docker over SSH | a remote Docker host | same | yes |
 | Machine over SSH | a Linux machine, no container | **none**: the agent is the SSH user, with that user's sudo | no reset |
 | This computer | the service's own machine, no container; off by default | **none**: the agent is the user the service runs as | no reset |
+| Podman | this host's rootful Podman | like Docker; an owner's sandboxes can reach each other | yes |
+| Kubernetes | a pod and a volume in your cluster | the pod's, or gVisor/Kata through a runtime class | see the README |
+| Proxmox | a virtual machine of its own | a virtual machine | see the README |
+| Docker Sandboxes | Docker's cloud, or `sbx` on this host | a small virtual machine | see the README |
 | E2B (hosted) | E2B's cloud | E2B's | no (reset deletes files) |
 | Daytona (hosted) | Daytona's cloud | Daytona's | no (reset deletes files) |
 
-Places are added by an admin, under **Places** on this service's page or from Agentry Web: they need credentials (SSH private keys, an E2B or Daytona key) the browser must not hold, so from the web app the key passes once through the web app's server and the Agentry API to this service (like a Vault secret) and is never returned. See [`docs/superpowers/specs/2026-11-25-sandbox-backends-design.md`](superpowers/specs/2026-11-25-sandbox-backends-design.md) for the design and each place's limits. To support another provider (for example Modal), write a driver in `src/places/drivers/` that implements `Driver` (`src/places/driver.ts`) and gets envd reachable inside the sandbox.
+Places are added by an admin, under **Places** on this service's page or from Agentry Web: they need credentials (SSH private keys, API keys and tokens) the browser must not hold, so from the web app the key passes once through the web app's server and the Agentry API to this service (like a Vault secret) and is never returned. See [`docs/superpowers/specs/2026-11-25-sandbox-backends-design.md`](superpowers/specs/2026-11-25-sandbox-backends-design.md) for the design and each place's limits. To support another provider (for example Modal), write a driver in `src/places/drivers/` that implements `Driver` (`src/places/driver.ts`) and gets envd reachable inside the sandbox.
 
 ## How the Agentry API uses it
 
@@ -86,7 +90,7 @@ A key acts only as its owner, on `/v1` as well as `/mcp`. The endpoint calls thi
 ## What it does not do
 
 - No SSH or inbound ports into a sandbox. Snapshots are described in the README ("Snapshots").
-- No Modal places yet, and it does not start or stop machines at AWS or another provider itself (add one [over SSH](../README.md#a-machine-at-aws-or-at-any-other-provider)).
+- No Modal places yet, and no Podman on another machine. It starts and stops a machine [at AWS](../README.md#a-machine-at-aws-or-at-any-other-provider), but not at other providers, and it never makes or deletes one there.
 - Machine-over-SSH places are not isolated; E2B and Daytona resets delete all files.
 - It does not run DeepSeek Harness itself, store chats, or hold user accounts: owners come from the Agentry API.
 

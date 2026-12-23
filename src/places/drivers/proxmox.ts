@@ -18,7 +18,7 @@ import type { SandboxConfig } from '../../config.ts'
 import { sq } from '../../envd/run.ts'
 import { BLOCKED_RANGES } from '../../../images/network/policy.ts'
 import type { TemplateSpec } from '../../store/types.ts'
-import { TransientPlaceError, type Driver, type Handle } from '../driver.ts'
+import { HostKeyChangedError, TransientPlaceError, type Driver, type Handle } from '../driver.ts'
 import { ENVD_PORT, envdAnswers, startEnvd } from '../envd-setup.ts'
 import { createEnsureImage } from '../images.ts'
 import type { DriverFactory } from '../registry.ts'
@@ -172,13 +172,12 @@ export function createProxmoxDriver(config: SandboxConfig, place: ProxmoxPlace, 
     return made
   }
   function drop(vmid: string): void {
-    reaches.delete(vmid)?.()
+    tunnels.drop(vmid)
     void clients.get(vmid)?.then((c) => c.end(), () => {})
     clients.delete(vmid)
   }
   const known = new Map<string, Handle>()
   const tunnels = createReaches((vmid) => listenFor(() => connect(known.get(vmid)!, ENVD_PORT)))
-  const reaches = { delete: (vmid: string) => () => tunnels.drop(vmid) }
   const reach = (handle: Handle) => {
     known.set(vmOf(handle), handle)
     return tunnels.of(vmOf(handle))
@@ -253,7 +252,7 @@ export function createProxmoxDriver(config: SandboxConfig, place: ProxmoxPlace, 
         if (!guard.enable) return { ok: false, reason: 'the firewall of Proxmox is off; turn it on under Datacenter, Firewall, Options (first allow your own access)' }
         return { ok: true, version: `Proxmox VE ${version ?? ''}`.trim() }
       } catch (e) {
-        return { ok: false, reason: (e as Error).message }
+        return { ok: false, reason: (e as Error).message, ...(e instanceof HostKeyChangedError ? { hostKeyChanged: true as const } : {}) }
       }
     },
 

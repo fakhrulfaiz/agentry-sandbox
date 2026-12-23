@@ -63,6 +63,7 @@ export async function send(t: Target, method: string, path: string, opts: { head
   const url = new URL(t.url.replace(/\/+$/u, '') + path)
   try {
     const socket = t.pinned !== undefined ? await pinnedSocket(t) : undefined
+    // No `agent` with a checked socket: Node would open another connection.
     return await new Promise<Answer>((resolve, reject) => {
       const req = (url.protocol === 'https:' ? https : http).request(url, {
         method,
@@ -71,7 +72,7 @@ export async function send(t: Target, method: string, path: string, opts: { head
         ...(t.ca ? { ca: t.ca } : {}),
         ...(t.cert ? { cert: t.cert } : {}),
         ...(t.key ? { key: t.key } : {}),
-        ...(socket ? { agent: false, createConnection: () => socket } : {}),
+        ...(socket ? { createConnection: () => socket } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       }, (res) => {
         const parts: Buffer[] = []

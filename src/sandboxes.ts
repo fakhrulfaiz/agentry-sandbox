@@ -907,6 +907,11 @@ export function createSandboxService(deps: {
         if (place?.driver.maintain) await place.driver.maintain(r.id, dh(r), r.template).catch(() => {})
       })
     }
+    const after = await store.sandboxes.listAll()
+    for (const p of places.list()) {
+      if (!p.driver.rest || !up.has(p.id)) continue
+      await p.driver.rest(after.some((r) => r.backend === p.id && (isRunning(r) || r.state === 'provisioning'))).catch((e: unknown) => console.warn(`[agentry-sandbox] could not turn off the machine of ${p.name}: ${message(e)}`))
+    }
     void refillPool()
     return stopped
   }

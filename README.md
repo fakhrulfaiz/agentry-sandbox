@@ -83,7 +83,7 @@ With Agentry, sign in with an access key, or with an admin key to manage the ser
    | `AGENTRY_SANDBOX_TEMPLATE_CACHE` | `on` | `off` disables the cache |
    | `AGENTRY_SANDBOX_TEMPLATE_CACHE_MAX` | `10` | cache images kept per Docker daemon |
 
-   **Create progress:** while a sandbox is `provisioning`, `GET /v1/sandboxes/{id}` and the list carry `progress`: `{ "stage": "pulling_image" | "starting" | "preparing" | "installing_packages" | "copying_runtime" | "writing_files" | "running_setup" | "finishing", "step", "steps", "detail", "updated_at" }`. `step`, `steps` and `detail` (the setup command, cut to 120 characters) come with `running_setup` only. It is removed when the sandbox leaves `provisioning`.
+   **Create progress:** while a sandbox is `provisioning`, `GET /v1/sandboxes/{id}` and the list carry `progress`: `{ "stage": "starting_machine" | "pulling_image" | "starting" | "preparing" | "installing_packages" | "copying_runtime" | "writing_files" | "running_setup" | "finishing", "step", "steps", "detail", "updated_at" }`. `step`, `steps` and `detail` (the setup command, cut to 120 characters) come with `running_setup` only. It is removed when the sandbox leaves `provisioning`.
 
    **Limits** (so no caller or agent can run away with resources; going over one answers 429 `quota_exceeded` with the reason):
 
@@ -139,6 +139,7 @@ What each kind of place does itself (the `workspace` snapshot above works on all
 | Docker (local, over SSH) | yes: `docker commit` of the container (paused for the commit) plus a copy of the workspace volume | no | on the place's Docker host: volume `agentry-snap-<id>`, image `agentry-snap:<id>`. A disk snapshot restores in place (the container is rebuilt from the image, the workspace volume emptied and refilled) or into a new sandbox on the same place. The Docker places also take a native `workspace` snapshot (a volume copy by a helper container with no network), which restores on that place only. |
 | E2B | yes (E2B snapshot) | yes | at E2B, as a template; restoring makes a new E2B sandbox from it and removes the old one (E2B cannot rewind one). **Not confirmed against live E2B:** the snapshot route (`POST /sandboxes/{id}/snapshots`), creating from a snapshot id as `templateID` and deleting with `DELETE /templates/{id}` follow the plan and are tested only against the fake E2B. |
 | Daytona | no | no | `workspace` snapshots use the generic path (kept on the service host) |
+| Docker Sandboxes, Podman, Kubernetes, Proxmox | no | no | `workspace` snapshots use the generic path (kept on the service host) |
 | SSH machine | no | no | `workspace` snapshots use the generic path (kept on the service host); a copy kept on the machine itself is not built |
 
 MCP clients get `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`. Not built: audit events and metrics for snapshots (they wait for the audit log and metrics work).
@@ -188,16 +189,91 @@ A place of kind "Daytona" runs sandboxes on [Daytona](https://www.daytona.io)'s 
 - **Reset deletes all files**, as at E2B: reset with `keep_workspace: false`. Changing `api_url` needs the API key again. Network modes are `open` and `off`. No GPUs.
 - `config`: optional `image`, `snapshot`, `target` (region), `disk_gb`, `idle_minutes`, `api_url`; secret `api_key`.
 
+## Docker Sandboxes places
+
+A place of kind "Docker Sandboxes" runs each sandbox in one of Docker's small virtual machines, through [Docker's Sandboxes API](https://docs.docker.com/sandboxes-api/authentication/), which Docker calls experimental. **Tested against a stand-in only, not yet with a real account:** run `AGENTRY_SANDBOX_TEST_DOCKER_USER=... AGENTRY_SANDBOX_TEST_DOCKER_TOKEN=... pnpm vitest run tests/docker-sbx.live.spec.ts` once with yours.
+
+- **Sign in on the page:** your Docker user name and an [access token](https://app.docker.com/settings/personal-access-tokens). Nobody has to run `docker login`.
+- **In Docker's cloud** (`mode: cloud`): nothing to install. The token must be allowed Cloud Sandboxes. Docker bills it to that account.
+- **On this machine** (`mode: local`): install [`sbx`](https://docs.docker.com/sandboxes-cli/install/) 0.56 or newer. On Linux the user of the service needs `/dev/kvm` (group `kvm`). Turn its API on once: `sbx settings set platform.allowExperimentalFeatures true`, `sbx settings set feature.runtime-backend true`, `sbx daemon restart`.
+- Stop keeps files, not running programs. No GPUs.
+- `config`: `mode`, optional `docker_username`, `kit`, `timeout_minutes` (cloud); secret `docker_pat`.
+
+## Podman places
+
+A place of kind "Podman on this machine" uses the Podman of the system (rootful), because the rules that keep sandboxes away from your computer and network need root.
+
+1. `sudo systemctl enable --now podman.socket`
+2. Let the service use the socket `/run/podman/podman.sock` (it belongs to root; who may use it is as good as root).
+3. **Places**, **Add a place**, **Podman on this machine**.
+
+It works like Docker, with three differences: no "only these sites", no gVisor or GPUs, and sandboxes of the same owner can reach each other. The images `agentry-envd` and `agentry-network` must be downloadable or already there. Podman on another machine (over SSH) is not supported yet. `config`: optional `socket`.
+
+## Kubernetes places
+
+A place of kind "Kubernetes" makes one pod and one volume for each sandbox. The cluster is yours; the service brings none.
+
+1. `kubectl apply -f docs/kubernetes-access.yaml` makes the namespace `agentry-sandboxes` and an account that may work only there.
+2. Make a kubeconfig for that account:
+
+   ```sh
+   ns=agentry-sandboxes
+   token=$(kubectl -n $ns get secret agentry-sandbox-token -o jsonpath='{.data.token}' | base64 -d)
+   kubectl config view --minify --flatten -o json \
+     | jq --arg t "$token" '.users[0].user = {token: $t}' > agentry-kubeconfig.json
+   ```
+3. **Places**, **Add a place**, **Kubernetes**: paste that file. When the service itself runs in the cluster with this account, leave it empty.
+
+- **The network plugin must enforce network policies** (Calico and Cilium do, some small clusters do not). Without that, sandboxes can reach your cluster and network.
+- **Stop deletes the pod and keeps the workspace volume.** What was installed elsewhere goes; the template's packages and setup commands run again at the next start.
+- A pod reserves its CPUs and memory on the cluster, so a sandbox that finds no room does not start.
+- Nothing is published: the service reaches a sandbox through the cluster's API. A kubeconfig that starts a program to sign in (as those of some clouds do) is refused; use the account above.
+- Kubernetes itself needs no KVM. For stronger isolation name a `runtime_class` your cluster has, such as gVisor or Kata (Kata needs KVM on the nodes).
+- Network modes `open` and `off`. No GPUs. `config`: optional `namespace`, `storage_class`, `storage_gb`, `runtime_class`; secret `kubeconfig`.
+
+## Proxmox places
+
+A place of kind "Proxmox" makes a virtual machine of its own for each sandbox, cloned from a template. **Tested against a stand-in only**, which checks requests against Proxmox's published API; try it on yours before you rely on it.
+
+1. **Template** (Debian or Ubuntu, amd64), on the Proxmox host:
+
+   ```sh
+   wget https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2
+   virt-customize -a debian-12-generic-amd64.qcow2 --install qemu-guest-agent,iptables,git,sudo --truncate /etc/machine-id
+   qm create 9000 --name agentry-template --cores 2 --memory 2048 --net0 virtio,bridge=vmbr0 --agent 1 --scsihw virtio-scsi-pci --serial0 socket --vga serial0
+   qm set 9000 --scsi0 local-lvm:0,import-from=$PWD/debian-12-generic-amd64.qcow2 --ide2 local-lvm:cloudinit --boot order=scsi0
+   qm resize 9000 scsi0 20G && qm template 9000
+   ```
+2. **Firewall:** turn it on under **Datacenter**, **Firewall**, **Options**. First add a rule that lets you in, or you lock yourself out. No sandbox is made without it: it keeps sandboxes away from your network.
+3. **Token:** make a user and an API token for this only, with the privileges `VM.Audit VM.Clone VM.Allocate VM.PowerMgmt VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.GuestAgent.Audit VM.GuestAgent.FileRead` on a pool that holds the template, `Datastore.AllocateSpace` on the storage, `SDN.Use` on the bridge, and `Sys.Audit` on `/` (to see that the firewall is on).
+4. **Places**, **Add a place**, **Proxmox**. Test it, compare the certificate's fingerprint with the one Proxmox shows for the node, and save.
+
+The service must reach the machines' addresses on port 22; they get them by DHCP. Each has an SSH key of its own, and the service reads its host key through the guest agent, so it never trusts an unknown machine. Stop shuts the machine down and keeps its disk. Network modes `open` and `off`. No GPUs. Containers of Proxmox (LXC) are not used: its API cannot run programs in them. `config`: `url`, `node`, `template`, optional `storage`, `pool`; secret `token`.
+
 ## A machine at AWS, or at any other provider
 
 Every Linux machine that you can reach over SSH can be a place: AWS EC2, Google Cloud, Azure, Hetzner, or a computer at home.
 
 1. Make the machine (for EC2: Ubuntu, amd64, at least 30 GB of disk) with an SSH key made only for this. Let its firewall (EC2: the *security group*) accept port 22 from this service's address only, and nothing else.
-2. Give it a fixed address (EC2: an *Elastic IP*), or the address changes each time it is stopped.
-3. Install Docker on it and let the user use it: `sudo usermod -aG docker ubuntu`.
-4. On the page, **Places**, **Add a place**, **Docker over SSH**: the address `ssh://ubuntu@<address>:22` and the private key. Press **Test the connection**, compare the host key with what the machine shows for `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, and save.
+2. Install Docker on it and let the user use it: `sudo usermod -aG docker ubuntu`.
+3. On the page, **Places**, **Add a place**, **Docker over SSH**: the address `ssh://ubuntu@<address>:22` and the private key. Press **Test the connection**, compare the host key with what the machine shows for `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, and save.
 
-Do not give the machine an IAM role: sandboxes in Docker cannot ask for its keys, but an agent on a **Machine over SSH** might. The service does not start or stop the machine: it costs money until you stop it at the provider. While it is off, its sandboxes show **Can't be reached** and nothing is lost.
+Do not give the machine an IAM role: sandboxes in Docker cannot ask for its keys, but an agent on a **Machine over SSH** might.
+
+### Let it start and stop by itself (AWS)
+
+Choose **Is at AWS: turn it on and off as needed** in the same form, with the region, the instance ID and an access key. The machine then starts when a sandbox on it is started or deleted (some minutes), and stops when none has run for 15 minutes or what you choose. While it is off the place shows **Asleep** and you pay only for its disk. Listing sandboxes never starts it. It needs no Elastic IP. **Tested against a stand-in only.**
+
+The access key belongs to an IAM user with this policy, after you gave the machine the tag `agentry-sandbox` = `yes`:
+
+```json
+{ "Version": "2012-10-17", "Statement": [
+  { "Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*" },
+  { "Effect": "Allow", "Action": ["ec2:StartInstances", "ec2:StopInstances"], "Resource": "arn:aws:ec2:*:*:instance/*",
+    "Condition": { "StringEquals": { "aws:ResourceTag/agentry-sandbox": "yes" } } } ] }
+```
+
+Use the machine for this service only: it is stopped when no sandbox runs, whatever else runs on it. At other providers, and without this choice, the service does not start or stop the machine: it costs money until you stop it there, and its address must stay the same. While it is off, its sandboxes show **Can't be reached** and nothing is lost.
 
 ## Third-party
 
