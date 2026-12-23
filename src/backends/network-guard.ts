@@ -5,6 +5,8 @@
  * internet but not the host, the LAN, private ranges or cloud metadata.
  * A network-off sandbox gets no new outbound connections at all.
  *
+ * Docker keeps the chain DOCKER-USER for such rules; Podman has none, so there they go to FORWARD (`chain`).
+ *
  * Every rule carries an `agentry-…` comment, so the guard only ever adds or
  * removes its own rules. Rules are re-checked on every sandbox start, which
  * also restores them after the Docker host restarts.
@@ -31,10 +33,12 @@ add() { chain=$1; shift; iptables -C "$chain" "$@" 2>/dev/null || iptables -I "$
 drop_tagged() { for chain in DOCKER-USER INPUT; do iptables -S "$chain" | grep -F -- "--comment $1" | sed 's/^-A /-D /' | while read -r rule; do eval iptables "$rule"; done; done; }
 `
 
-function subnetRules(subnet: string, tag: string): string {
+/** `dns`: the address on the host that answers names for this network (Podman's; Docker answers inside the sandbox). */
+function subnetRules(subnet: string, tag: string, dns?: string): string {
   const lines = BLOCKED_RANGES.map((range) => `add DOCKER-USER -s ${subnet} -d ${range} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`)
   // New connections from the sandbox network to the Docker host itself (gateway, host.docker.internal, published ports).
   lines.push(`add INPUT -s ${subnet} -m conntrack --ctstate NEW -m comment --comment ${tag} -j DROP`)
+  if (dns) for (const proto of ['udp', 'tcp']) lines.push(`add INPUT -s ${subnet} -d ${dns} -p ${proto} --dport 53 -m comment --comment ${tag} -j ACCEPT`)
   return lines.join('\n')
 }
 
@@ -58,7 +62,7 @@ export function sitesRules(sandboxIp: string, proxyIp: string, proxyPort: number
   ]
 }
 
-export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure?: EnsureImage, egress: EgressProxy = createEgressProxy(docker, ensure)): DockerNetworkGuard {
+export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure?: EnsureImage, egress: EgressProxy = createEgressProxy(docker, ensure), chain: 'DOCKER-USER' | 'FORWARD' = 'DOCKER-USER'): DockerNetworkGuard {
   /** Where each running "only these sites" container's list was put (to take it away on stop). */
   const listed = new Map<string, string>()
   async function helper(script: string): Promise<void> {
@@ -66,7 +70,7 @@ export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure
     const container = await docker.createContainer({
       Image: GUARD_IMAGE,
       Entrypoint: ['/bin/sh', '-c'],
-      Cmd: [PRELUDE + script],
+      Cmd: [(PRELUDE + script).replaceAll('DOCKER-USER', chain)],
       Labels: { 'agentry.netguard': 'true' },
       HostConfig: { NetworkMode: 'host', Privileged: true, AutoRemove: false },
     })
@@ -85,6 +89,7 @@ export function createNetworkGuard(docker: Docker, config: SandboxConfig, ensure
   async function subnetOf(name: string): Promise<string | undefined> {
     return (await docker.getNetwork(name).inspect()).IPAM?.Config?.[0]?.Subnet
   }
+  const gatewayOf = async (name: string): Promise<string | undefined> => (await docker.getNetwork(name).inspect()).IPAM?.Config?.[0]?.Gateway
 
   return {
     async networkFor(owner) {
@@ -170,7 +175,7 @@ echo "pruned=$n"`
         listed.set(containerId, net.IPAddress)
       }
       if (!config.egress) return proxy ? { proxy: `http://${proxy.ip}:${String(proxy.port)}` } : undefined
-      const parts = [subnet ? subnetRules(subnet, `agentry-n-${netName}`) : '', `drop_tagged ${tag}`]
+      const parts = [subnet ? subnetRules(subnet, `agentry-n-${netName}`, chain === 'FORWARD' ? await gatewayOf(netName) : undefined) : '', `drop_tagged ${tag}`]
       if (proxy && net.IPAddress) {
         parts.push(...sitesRules(net.IPAddress, proxy.ip, proxy.port, tag))
       } else if (!network && net.IPAddress) {

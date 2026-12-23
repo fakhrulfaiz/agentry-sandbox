@@ -1,102 +1,68 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createDockerSbxDriver, looksUnauthed, parseVersion, sandboxName, type Runner } from '../src/places/drivers/docker-sbx.ts'
-import type { SandboxConfig } from '../src/config.ts'
+import type { PlaceRecord } from '../src/store/types.ts'
+import { dockerSbxFactory, type Runner } from '../src/places/drivers/docker-sbx.ts'
+import { dockerAvailable } from './support/docker.ts'
+import { startFakeSandboxes } from './support/fake-docker-sandboxes.ts'
+import { config, serviceWith, wholeStory } from './support/whole-story.ts'
 
-const config = {} as SandboxConfig
+const image = config.defaultImage
+const make = (cfg: Record<string, unknown>, secrets: Record<string, string> = {}, run?: Runner) => dockerSbxFactory(config, run ? { run } : {})({ config: cfg } as unknown as PlaceRecord, secrets)
 
-const fakeRunner = (map: Record<string, { code: number; stdout?: string; stderr?: string }>, calls: string[][] = []): Runner => {
-  return async (_cmd, args, opts) => {
-    calls.push(args)
-    const key = args.join(' ')
-    const hit = map[key] ?? map[args.slice(1).join(' ')] ?? { code: 0, stdout: '' }
-    // password stdin is accepted but never asserted into output
-    void opts?.stdin
-    return { code: hit.code, stdout: hit.stdout ?? '', stderr: hit.stderr ?? '' }
-  }
-}
-
-describe('docker-sbx helpers', () => {
-  it('parses a version and detects auth errors', () => {
-    expect(parseVersion('Docker Sandbox version 0.5.2')).toBe('0.5.2')
-    expect(looksUnauthed('Error: login required')).toBe(true)
-    expect(looksUnauthed('permission denied')).toBe(true)
-    expect(looksUnauthed('all good')).toBe(false)
+describe('docker sandboxes: signing in', () => {
+  it('needs a name and a token for the cloud, and refuses odd settings', () => {
+    expect(() => make({ mode: 'cloud' })).toThrow('user name and access token')
+    expect(() => make({ mode: 'cloud', docker_username: 'me' }, { docker_pat: 'x' })).not.toThrow()
+    expect(() => make({ mode: 'elsewhere' })).toThrow('mode')
+    expect(() => make({ docker_username: '--help' }, { docker_pat: 'x' })).toThrow('docker_username')
+    expect(() => make({ docker_username: 'a b' }, { docker_pat: 'x' })).toThrow('docker_username')
+    expect(() => make({}, { docker_pat: 'x' })).toThrow('docker_username')
   })
 
-  it('builds a stable sandbox name', () => {
-    expect(sandboxName('abc_123')).toBe('agentry-sbx-abc_123')
-  })
-})
-
-describe('docker-sbx probe', () => {
-  it('reports missing sbx CLI clearly', async () => {
-    const driver = createDockerSbxDriver(config, { mode: 'local' }, {
-      run: fakeRunner({ 'version': { code: 1, stderr: "unknown command \"version\" for \"sbx\"" } }),
-    })
-    const res = await driver.probe()
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toMatch(/not installed/i)
-  })
-
-  it('reports not logged in clearly', async () => {
-    const driver = createDockerSbxDriver(config, { mode: 'local' }, {
-      run: fakeRunner({
-        'version': { code: 0, stdout: 'Docker Sandbox version 0.5.2' },
-        'ls': { code: 1, stderr: 'login required' },
-      }),
-    })
-    const res = await driver.probe()
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toMatch(/not logged in/i)
-  })
-
-  it('logs in with PAT then probes', async () => {
-    const calls: string[][] = []
-    const driver = createDockerSbxDriver(config, { mode: 'local', dockerUsername: 'me', dockerPat: 'pat123' }, {
-      run: fakeRunner({
-        'version': { code: 0, stdout: 'Docker Sandbox version 0.5.2' },
-        'login --username me --password-stdin': { code: 0, stdout: 'ok' },
-        'ls': { code: 0, stdout: '' },
-      }, calls),
-    })
-    const res = await driver.probe()
-    expect(res.ok).toBe(true)
-    if (res.ok) expect(res.version).toBe('0.5.2')
-    expect(calls.some((a) => a.join(' ') === 'login --username me --password-stdin')).toBe(true)
-  })
-
-  it('fails clearly when PAT is set but username is missing', async () => {
-    const driver = createDockerSbxDriver(config, { mode: 'local', dockerPat: 'pat123' }, {
-      run: fakeRunner({ 'version': { code: 0, stdout: 'Docker Sandbox version 0.5.2' } }),
-    })
-    const res = await driver.probe()
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toMatch(/docker_username/i)
+  it('says in one sentence what is missing on this computer, never the token', async () => {
+    const said = async (run: Runner, secrets = {}) => {
+      const r = await make({ docker_username: 'me' }, secrets, run).probe()
+      return r.ok ? 'ok' : r.reason
+    }
+    expect(await said(async () => ({ code: 127, text: '' }))).toContain('not installed')
+    expect(await said(async () => ({ code: 1, text: 'daemon is stopped' }))).toContain('not running')
+    const seen: { args: string[]; stdin?: string }[] = []
+    const refused = await said(async (args, stdin) => { seen.push({ args, ...(stdin ? { stdin } : {}) }); return { code: 1, text: 'bad password dckr_pat_1' } }, { docker_pat: 'dckr_pat_1' })
+    expect(refused).toBe('Docker did not sign in: bad password ***')
+    expect(seen).toEqual([{ args: ['login', '--username', 'me', '--password-stdin'], stdin: 'dckr_pat_1\n' }])
   })
 })
 
-describe('docker-sbx lifecycle', () => {
-  it('creates, lists, reports status, stops and destroys', async () => {
-    const calls: string[][] = []
-    const driver = createDockerSbxDriver(config, { mode: 'local' }, {
-      run: fakeRunner({
-        'version': { code: 0, stdout: 'Docker Sandbox version 0.5.2' },
-        'ls': { code: 0, stdout: 'agentry-sbx-one\trunning\n' },
-        'create --name agentry-sbx-abc img:1': { code: 0, stdout: 'agentry-sbx-abc' },
-        'start agentry-sbx-abc': { code: 0, stdout: '' },
-        'stop agentry-sbx-abc': { code: 0, stdout: '' },
-        'rm -f agentry-sbx-abc': { code: 0, stdout: '' },
-        'ls --format {{.Name}}\t{{.Status}}': { code: 0, stdout: 'agentry-sbx-abc\trunning\n' },
-        'ls --format {{.Name}}': { code: 0, stdout: 'agentry-sbx-abc\n' },
-      }, calls),
-    })
-    const handle = await driver.create('abc', 'owner1', { image: 'img:1' } as never, { gpuIds: [] })
-    expect(handle.sandbox).toBe('agentry-sbx-abc')
-    expect(await driver.status(handle)).toBe('running')
-    await driver.stop(handle)
-    await driver.destroy('abc', handle, { keepWorkspace: false })
-    const managed = await driver.listManaged()
-    expect(managed[0]?.handle.sandbox).toBe('agentry-sbx-abc')
-    expect(calls.some((a) => a.includes('create'))).toBe(true)
-  })
+describe.skipIf(!dockerAvailable)('docker sandboxes: running', () => {
+  it('does everything a sandbox must, in the cloud', async () => {
+    const fake = await startFakeSandboxes({ image })
+    try {
+      const deps = { apiUrl: fake.url, hubUrl: fake.url, pollMs: 30 }
+      const on = await serviceWith('docker-sbx', dockerSbxFactory(config, deps), { mode: 'cloud', docker_username: fake.user }, { docker_pat: fake.pat })
+      await wholeStory(on, { resources: { cpus: 1.5, memoryMb: 1500 } })
+      expect(fake.calls.find((c) => c.call === 'POST /v0/sandboxes')!.body).toMatchObject({ resources: { cpus: 2, memory_mib: 1500 }, timeout_seconds: 3600, on_timeout: 'stop' })
+      expect(fake.boxes.size).toBe(0)
+      // A token that ran out is asked for again.
+      fake.expire()
+      expect(await on.driver.probe()).toMatchObject({ ok: true })
+      expect(await dockerSbxFactory(config, deps)({ config: { mode: 'cloud', docker_username: fake.user } } as unknown as PlaceRecord, { docker_pat: 'wrong' }).probe()).toEqual({ ok: false, reason: 'Docker refused the user name or the access token' })
+    } finally {
+      await fake.close()
+    }
+  }, 120_000)
+
+  it.skipIf(process.platform === 'win32')('does it on this computer too, signing sbx in itself', async () => {
+    const socketPath = join(mkdtempSync(join(tmpdir(), 'sbx-')), 's.sock')
+    const fake = await startFakeSandboxes({ image, socketPath })
+    try {
+      const ran: string[] = []
+      const run: Runner = async (args) => { ran.push(args[0]!); return { code: 0, text: args[0] === 'daemon' ? JSON.stringify({ socket: socketPath }) : '' } }
+      await wholeStory(await serviceWith('docker-sbx', dockerSbxFactory(config, { run, pollMs: 30 }), { mode: 'local', docker_username: 'me' }, { docker_pat: 'x' }))
+      expect(ran).toEqual(['login', 'daemon'])
+    } finally {
+      await fake.close()
+    }
+  }, 120_000)
 })

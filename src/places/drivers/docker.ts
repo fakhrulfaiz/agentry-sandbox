@@ -20,7 +20,7 @@ const ENVD_PORT = '49983/tcp'
 const DEFAULT_WORKSPACE = '/workspace'
 const workspaceOf = (spec: TemplateSpec) => spec.workspacePath ?? DEFAULT_WORKSPACE
 /** Docker's default capability set minus NET_RAW: enough for sudo, package managers and chown. */
-const CAP_ADD = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'MKNOD']
+export const CAP_ADD = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'MKNOD']
 
 /** The variables that make a program use the egress proxy (curl, npm, pip and git read these; the desktop browser scripts do too). */
 export function proxyEnv(url: string): Record<string, string> {
