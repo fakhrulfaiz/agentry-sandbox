@@ -99,7 +99,9 @@ describe.skipIf(process.platform === 'win32')('this computer', () => {
     const auth = { authorization: `Bearer ${t.key}`, 'content-type': 'application/json' }
     expect((await fetch(`${t.url}/v1/sandboxes`, { headers: auth })).status).toBe(200)
     const mcp = (headers: Record<string, string>) => fetch(`${t.url}/mcp`, { method: 'POST', headers: { ...headers, accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'sandbox_list', arguments: {} } }) })
-    expect(await (await mcp(auth)).text()).toContain('sandboxes')
+    const { id } = (await (await fetch(`${t.url}/v1/sandboxes`, { method: 'POST', headers: auth, body: JSON.stringify({ name: 'seen by both', place: 'this-computer' }) })).json()) as { id: string }
+    // The same sandboxes as over HTTP and on the page, not those of a user of its own.
+    expect(await (await mcp(auth)).text()).toContain(id)
     expect((await mcp({ ...auth, authorization: 'Bearer wrong' })).status).toBe(401)
   })
 })

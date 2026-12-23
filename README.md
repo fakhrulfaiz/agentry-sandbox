@@ -43,6 +43,7 @@ A normal sandbox is a hardened container. That is good for your own agents on yo
 
 | | |
 |---|---|
+| [Tutorial](docs/tutorial.md) | Start here: your first sandboxes, step by step |
 | [Using it](docs/using.md) | The page, templates, HTTP, MCP |
 | [Places](docs/places.md) | Where sandboxes run, and how to set up each kind |
 | [Desktops](docs/desktops.md) | Screens, control, browsers, recording |

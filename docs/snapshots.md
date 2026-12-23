@@ -22,6 +22,7 @@ On the page: **Snapshot** in a sandbox, and **Snapshots** for all of them, where
 
 - The sandbox keeps running while its workspace is copied, so stop it first when files must match each other exactly.
 - A `disk` snapshot at Docker is an image and a volume on that machine. At E2B, putting one back makes a new E2B sandbox; this was tested only against a stand-in.
+- A [full virtual machine](using.md#a-full-virtual-machine) has only `workspace` snapshots.
 - Deleting a sandbox keeps its snapshots. A save that was interrupted is marked failed at the next start.
 
 ## Settings

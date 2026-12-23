@@ -932,7 +932,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
             return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
-          return await handleMcp(req, res, token, () => (mcpBody ??= readJson(req)))
+          const { owner } = await ownerOf(req, url.pathname)
+          return await handleMcp(req, res, { key: token, owner }, () => (mcpBody ??= readJson(req)))
         }
         const { owner, cookie } = await ownerOf(req, url.pathname)
         // What a sandbox answers must stay inert in the page's address.
