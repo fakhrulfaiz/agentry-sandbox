@@ -78,7 +78,7 @@ describe('the session of the page', () => {
       const r = await fetch(`${at.url}/v1/session`, { method: 'POST', headers: { origin: at.url }, body: JSON.stringify({ key }) })
       return { cookie: cookieOf(r), who: await r.json() }
     }
-    const own = await startServer({}, { config: { ...config, ...keys, defaultOwner: 'me' } })
+    const own = await startServer({}, { config: { ...config, ...keys, defaultOwner: 'me', adminOwner: 'me' } })
     const shared = await startServer({}, { config: { ...config, ...keys } })
     try {
       const { cookie, who } = await open(own, admin)
@@ -93,7 +93,16 @@ describe('the session of the page', () => {
       expect((await ask('/v1/admin/overview', { headers: { authorization: `Bearer ${KEY}` } })).status).toBe(401)
       const user = await open(own, KEY)
       for (const path of ['overview', 'sandboxes', 'snapshots', 'places', 'keys', 'limits']) expect((await ask(`/v1/admin/${path}`, {}, user.cookie)).status).toBe(401)
-      // Without a default owner an admin manages, and has no sandboxes of their own.
+      // The admin can be a user of a service that has no default owner.
+      const named = await startServer({}, { config: { ...config, ...keys, adminOwner: 'dev' } })
+      try {
+        const dev = await open(named, admin)
+        expect(dev.who).toEqual({ object: 'session', owner: 'dev', role: 'admin' })
+        const id = async (owner: string) => (await (await named.call('/v1/sandboxes', { method: 'POST', owner, body: JSON.stringify({ name: owner }) })).json() as { id: string }).id
+        expect((await ask(`/v1/sandboxes/${await id('dev')}`, {}, dev.cookie, named)).status).toBe(200)
+        expect((await ask(`/v1/sandboxes/${await id('alice')}`, {}, dev.cookie, named)).status).toBe(404)
+      } finally { await named.close() }
+      // Without one an admin manages, and has no sandboxes of their own.
       const manager = await open(shared, admin)
       expect(manager.who).toEqual({ object: 'session', owner: null, role: 'admin' })
       expect((await ask('/v1/admin/overview', {}, manager.cookie, shared)).status).toBe(200)

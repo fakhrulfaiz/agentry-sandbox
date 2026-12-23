@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bootstrap } from '../src/places/bootstrap.ts'
+import { createNetworkGuard } from '../src/backends/network-guard.ts'
 import { createPassthroughNetworkGuard, type Handle } from '../src/places/driver.ts'
 import { createDockerDriver, dockerDshRuntime, PROFILES_PATH, profileVolumeName } from '../src/places/drivers/docker.ts'
 import type { TemplateSpec } from '../src/store/types.ts'
@@ -149,6 +150,29 @@ describe.skipIf(!dockerAvailable)('docker driver', () => {
     const r = await shell(cfg, backend, id, handle, 'agent', 'ls /usr/local/bin/marker && cat /workspace/f')
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('hi')
+  })
+
+  it('starts again after its network was removed while it was stopped', async () => {
+    const cfg = config()
+    const backend = createDockerBackend(cfg, createNetworkGuard(docker(), cfg))
+    const id = newId()
+    const owner = `test-net-${id.slice(-8)}`
+    let handle = await backend.create(id, owner, {})
+    await shell(cfg, backend, id, handle, 'agent', 'echo hi > /workspace/f')
+    await backend.stop(handle)
+    const client = docker()
+    await client.getNetwork(handle.network!).remove()
+    try {
+      handle = await backend.start(id, handle, {})
+      const r = await shell(cfg, backend, id, handle, 'agent', 'cat /workspace/f')
+      expect(r.stdout).toContain('hi')
+      const { Networks } = (await client.getContainer(handle.containerId!).inspect()).NetworkSettings
+      expect(Object.keys(Networks)).toEqual([handle.network])
+      expect(Networks[handle.network!]!.NetworkID).toBe((await client.getNetwork(handle.network!).inspect()).Id)
+    } finally {
+      await backend.destroy(id, handle, { keepWorkspace: false })
+      await client.getNetwork(handle.network!).remove().catch(() => {})
+    }
   })
 
   it('destroy removes the container and the volume, or keeps the volume when asked', async () => {

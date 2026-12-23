@@ -36,7 +36,7 @@ The key you sign in with decides what you see. The printed address uses the admi
 
 The service checks this too, not only the page.
 
-With Agentry, sign in with an access key, or with an admin key to manage the service. An admin key opens no sandboxes of its own there, unless `AGENTRY_SANDBOX_DEFAULT_OWNER` names a user. A key of the Agentry API itself does not work there.
+With Agentry, sign in with an access key, or with an admin key to manage the service. An admin key opens no sandboxes there by itself: name your own user in `AGENTRY_SANDBOX_ADMIN_OWNER` to also see your screens, terminals and files. Those of others stay closed. A key of the Agentry API itself does not work there.
 
 ### Without a container
 
@@ -59,6 +59,7 @@ With Agentry, sign in with an access key, or with an admin key to manage the ser
    | Variable | Default | |
    |---|---|---|
    | `AGENTRY_SANDBOX_DATABASE_URL` | — | required; `postgres://...`, or `sqlite:<file>` for one person on one computer |
+   | `AGENTRY_SANDBOX_ADMIN_OWNER` | the default owner | the user whose own sandboxes the page also opens for the admin key |
    | `AGENTRY_SANDBOX_DEFAULT_OWNER` | — | whose sandboxes a request without `X-Agentry-Owner` is about, also on `/mcp`; unset: the header is required. Leave it unset with Agentry |
    | `AGENTRY_SANDBOX_THIS_COMPUTER` | `off` | `on` offers sandboxes without a container (see above) |
    | `AGENTRY_SANDBOX_DATA_DIR` | `~/.agentry-sandbox` | where those keep their folders |

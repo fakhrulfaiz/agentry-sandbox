@@ -623,13 +623,13 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     return keyHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))
   }
 
-  /** Who a session is: whose sandboxes it opens (nobody's for an admin without a default owner), and what it may do besides. */
+  /** Who a session is: whose sandboxes it opens (nobody's for an admin without `adminOwner`), and what it may do besides. */
   interface Person { owner: string | null; role: Role }
 
   /** The key a presented token is, as a session remembers it, with who that is. */
   async function identify(token: string): Promise<Person & { key: string } | undefined> {
     const digest = createHash('sha256').update(token).digest()
-    if (adminHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('admin', digest), role: 'admin' }
+    if (adminHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))) return { owner: config.adminOwner, key: keyId('admin', digest), role: 'admin' }
     const bound = await ownerKeys.find(token)
     if (bound) return { owner: bound.owner, key: bound.id, role: 'user' }
     if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('service', digest), role: 'user' }
@@ -643,7 +643,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     if (!s) return undefined
     const admin = s.key.startsWith('admin:')
     const good = admin || s.key.startsWith('service:')
-      ? config.defaultOwner === s.owner && (admin ? adminHashes : keyHashes).some((h) => keyId(admin ? 'admin' : 'service', h) === s.key)
+      ? (admin ? config.adminOwner : config.defaultOwner) === s.owner && (admin ? adminHashes : keyHashes).some((h) => keyId(admin ? 'admin' : 'service', h) === s.key)
       : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
     return good ? { owner: s.owner, role: admin ? 'admin' : 'user' } : undefined
   }

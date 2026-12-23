@@ -213,6 +213,27 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     return next
   }
 
+  /**
+   * A stopped container does not keep its owner's network in use, so the network can be removed meanwhile
+   * (`docker network prune`, another service on this Docker). Docker remembers it by id and then refuses to start:
+   * puts the container on the owner's network as it is now.
+   */
+  async function onLiveNetwork(info: Docker.ContainerInspectInfo, handle: Handle): Promise<Handle> {
+    const [name, attached] = Object.entries(info.NetworkSettings?.Networks ?? {})[0] ?? []
+    if (!name || !attached?.NetworkID) return handle
+    try {
+      await client.getNetwork(attached.NetworkID).inspect()
+      return handle
+    } catch (e) {
+      if (!isNotFound(e)) throw e
+    }
+    const owner = handle.owner ?? info.Config.Labels['agentry.sandbox.owner'] ?? ''
+    const net = await network.networkFor(owner)
+    await client.getNetwork(name).disconnect({ Container: info.Id, Force: true }).catch((e: unknown) => { if (!isNotFound(e)) throw e })
+    await client.getNetwork(net).connect({ Container: info.Id })
+    return { ...handle, network: net }
+  }
+
   async function stopContainer(containerId: string): Promise<void> {
     try {
       // A frozen container cannot act on the stop signal.
@@ -551,7 +572,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
           await removeAll(handle.containerId!, undefined)
           return await makeContainer(id, owner, spec, ctx.gpuIds, handle.volume ?? volumeName(id), false, 'false', true)
         }
-        return await boot(id, handle, spec)
+        return await boot(id, info.State.Running ? handle : await onLiveNetwork(info, handle), spec)
       } catch (e) {
         await stopContainer(handle.containerId!).catch(() => {})
         throw e

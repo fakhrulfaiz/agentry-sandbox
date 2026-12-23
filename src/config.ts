@@ -33,6 +33,8 @@ export interface SandboxConfig {
   /** `postgres://...`, or `sqlite:<file>` for one person on one computer. */
   databaseUrl: string
   /** Whose sandboxes a request with an API key but no `X-Agentry-Owner` is about; null: the header is required. */
+  /** Whose sandboxes the page shows to somebody signed in with an admin key; null: nobody's, they only manage the service. */
+  adminOwner: string | null
   defaultOwner: string | null
   /** Folder of the sandboxes that run on this computer without a container; null: that place is not offered. */
   thisComputerDir: string | null
@@ -162,6 +164,7 @@ export function loadConfig(env: Env): SandboxConfig {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
     databaseUrl,
     defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
+    adminOwner: env.AGENTRY_SANDBOX_ADMIN_OWNER?.trim() || env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     thisComputerDir: oneOf(env, 'AGENTRY_SANDBOX_THIS_COMPUTER', ['on', 'off'], 'off') === 'on' ? join(env.AGENTRY_SANDBOX_DATA_DIR?.trim() || join(homedir(), '.agentry-sandbox'), 'this-computer') : null,
     adminKeyHashes,
     apiKeyHashes,
