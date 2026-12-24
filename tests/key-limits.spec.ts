@@ -81,6 +81,42 @@ describe('what a key may', () => {
   })
 })
 
+describe('control by hand', () => {
+  it('is for a signed-in page only, is passed on unread, and ends with the session', async () => {
+    svc = await startTestService(ADMIN)
+    const all = await mint('all')
+    const id = await laptop(all.key)
+    const app = open[0]!
+    const heard: any[] = []
+    app.on('message', (d) => heard.push(JSON.parse(String(d))))
+    const cookieOf = async (key: string) => (await fetch(`${svc.url}/v1/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin: svc.url }, body: JSON.stringify({ key }) })).headers.get('set-cookie')!.split(';')[0]!
+    const ask = (headers: Record<string, string>) => new Promise<number | WebSocket>((done) => {
+      const ws = new WebSocket(`${svc.url.replace('http', 'ws')}/v1/computers/${id}/windows/win_excel000/control`, { headers })
+      open.push(ws)
+      ws.on('open', () => done(ws)).on('unexpected-response', (_q, r) => done(r.statusCode ?? 0)).on('error', () => {})
+    })
+    const cookie = await cookieOf(all.key)
+    // An app that does not know control by hand.
+    expect(await ask({ cookie, origin: svc.url })).toBe(409)
+    app.send(JSON.stringify({ type: 'windows', stops: 0, acts: true, control: true, windows: [{ id: 'win_excel000', title: 'Salaries', app: 'EXCEL.EXE' }] }))
+    await expect.poll(async () => (await ask2(all.key)).control).toBe(true)
+    expect(await ask({ authorization: `Bearer ${all.key}` })).toBe(403)
+    expect(await ask({ cookie, origin: 'https://evil.test' })).toBe(403)
+    expect(await ask({ cookie: await cookieOf((await mint('look', { sandboxes: true, computers: 'look' })).key), origin: svc.url })).toBe(403)
+    const page = (await ask({ cookie, origin: svc.url })) as WebSocket
+    const said: string[] = []
+    page.on('message', (d) => said.push(String(d)))
+    page.send('{"t":"hi"}')
+    await expect.poll(() => heard.find((m) => m.type === 'control')).toMatchObject({ window: 'win_excel000', data: '{"t":"hi"}' })
+    const { view } = heard.find((m) => m.type === 'control')
+    app.send(JSON.stringify({ type: 'control', view, data: 'sealed' }))
+    await expect.poll(() => said).toEqual(['sealed'])
+    expect((await fetch(`${svc.url}/v1/session`, { method: 'DELETE', headers: { cookie, origin: svc.url } })).status).toBe(204)
+    await expect.poll(() => heard.at(-1)).toEqual({ type: 'control-gone', view })
+  })
+})
+const ask2 = async (key: string) => (await ask(key, 'GET', '/v1/computers')).body.data[0]
+
 describe('the activity', () => {
   it('says which key did what, once, also what was refused, and never a title, a text or an argument', async () => {
     svc = await startTestService(ADMIN)

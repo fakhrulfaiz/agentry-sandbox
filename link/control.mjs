@@ -181,6 +181,7 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
         if (why) return refuse(v, why)
         const mine = asking = { view: v, cancel: new AbortController() }
         const timer = setTimeout(() => mine.cancel.abort(), ASK_MS)
+        say(v.id, { t: 'ask' })
         // Not waited for here, so that a page that leaves takes the question with it.
         void ask({ number: v.channel.number, title: w.title, app: w.app, signal: mine.cancel.signal }).catch(() => false).then(async (yes) => {
           clearTimeout(timer)
@@ -228,8 +229,10 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
       asking?.cancel.abort()
       for (const v of [...views.values()]) drop(v, why)
     },
-    /** Ends control, but the browser stays allowed: the computer is locked. */
+    /** Ends control, but the browser stays allowed: the computer is locked, or the person here pressed Stop on the bar. */
     pause: (why) => release(why),
+    /** The connection is gone, and all views with it. */
+    clear() { for (const v of [...views.values()]) drop(v, 'gone') },
     now: () => now?.view.window,
   }
 }

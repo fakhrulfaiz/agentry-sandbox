@@ -62,7 +62,11 @@ function Connect() {
 export function Computers() {
   const { found, problem, act } = useLive(api.computers, 2_000)
   const [connecting, setConnecting] = useState<number>()
-  const [open, setOpen] = useState<{ computer: string; window: SharedWindow }>()
+  const [open, setOpen] = useState<{
+    computer: string
+    window: SharedWindow
+    take?: boolean
+  }>()
   const [confirm, dialog] = useConfirm()
 
   // It is there: the code has done its work.
@@ -70,14 +74,21 @@ export function Computers() {
   if (done) setConnecting(undefined)
 
   if (open) {
-    const now = found
-      ?.find((c) => c.id === open.computer)
-      ?.windows.find((w) => w.id === open.window.id)
+    const its = found?.find((c) => c.id === open.computer)
+    const now = its?.windows.find((w) => w.id === open.window.id)
+    const { parent } = open.window
     return (
       <WindowLive
         key={open.window.id}
         computer={open.computer}
         window={now ?? open.window}
+        control={its?.control}
+        take={open.take === true}
+        dialogs={its?.windows.filter((w) => w.parent === open.window.id) ?? []}
+        opener={its?.windows.find((w) => w.id === parent)}
+        onOpen={(window, take) =>
+          setOpen({ computer: open.computer, window, take })
+        }
         onBack={() => setOpen(undefined)}
       />
     )

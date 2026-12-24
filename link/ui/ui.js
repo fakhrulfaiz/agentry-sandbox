@@ -28,7 +28,8 @@ function row(w) {
   if (warning) words.append(Object.assign(document.createElement('small'), { className: 'warning', textContent: warning }))
   // A dialog comes and goes with its window, so it has no tick of its own.
   label.append(w.parent ? document.createElement('i') : box, icon, words)
-  if (w.used) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent is using it' }))
+  if (w.controlled) label.append(Object.assign(document.createElement('em'), { textContent: 'Controlled from the page' }))
+  else if (w.used) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent is using it' }))
   else if (w.watched) label.append(Object.assign(document.createElement('em'), { textContent: 'Being watched' }))
   li.append(label)
   return li
@@ -45,6 +46,7 @@ function draw() {
   at('stop').disabled = state.shared.length === 0
   at('front').checked = state.front
   at('paste').checked = state.paste
+  at('control').checked = state.control
   const lines = JSON.stringify(state.did)
   if (lines !== logged) {
     logged = lines
@@ -53,7 +55,7 @@ function draw() {
   const icons = new Map(open.map((w) => [w.handle, w.icon]))
   // Shared ones first; one that is minimized is known only from the share.
   const rows = [
-    ...state.shared.filter((w) => !w.parent).flatMap((w) => [w, ...state.shared.filter((d) => d.parent === w.id)]).map((w) => ({ ...w, icon: icons.get(w.handle), watched: state.watched.includes(w.id), used: state.busyWith === w.id })),
+    ...state.shared.filter((w) => !w.parent).flatMap((w) => [w, ...state.shared.filter((d) => d.parent === w.id)]).map((w) => ({ ...w, icon: icons.get(w.handle), watched: state.watched.includes(w.id), used: state.busyWith === w.id, controlled: state.controlled === w.id })),
     ...open.filter((w) => !state.shared.some((s) => s.handle === w.handle)),
   ]
   const next = JSON.stringify(rows)
@@ -84,6 +86,7 @@ at('connect').onsubmit = async (event) => {
 at('leave').onclick = () => void link.leave()
 at('stop').onclick = () => void link.stop()
 at('front').onchange = () => void link.front(at('front').checked)
+at('control').onchange = () => void link.control(at('control').checked)
 at('paste').onchange = () => void link.paste(at('paste').checked)
 link.onState((next) => {
   state = next

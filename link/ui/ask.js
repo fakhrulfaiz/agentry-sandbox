@@ -1,0 +1,5 @@
+const about = new URLSearchParams(location.search)
+document.getElementById('what').textContent = about.get('what')
+document.getElementById('number').textContent = about.get('number')
+document.getElementById('yes').onclick = () => link.answer(true)
+document.getElementById('no').onclick = () => link.answer(false)

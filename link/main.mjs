@@ -1,7 +1,7 @@
 // Agentry Link: shares windows a person ticks with their Agentry Sandbox. The parts: what is shared (shares.mjs), who
-// watches (watching.mjs), what an agent may do (acting.mjs, driver.mjs), the connection (connection.mjs), the capture
-// (capture/) and the window with the list (ui/).
-import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, session, Tray } from 'electron'
+// watches (watching.mjs), what an agent may do (acting.mjs, driver.mjs), what a person may do from the page (control.mjs,
+// hands.mjs, sealed.mjs), the connection (connection.mjs), the capture (capture/) and the window with the list (ui/).
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, screen, session, Tray } from 'electron'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,8 +9,10 @@ import WebSocket from 'ws'
 import { createActing, Refused } from './acting.mjs'
 import { serviceAddress } from './address.mjs'
 import { createConnection, link } from './connection.mjs'
+import { createControl } from './control.mjs'
 import { createDriver } from './driver.mjs'
 import { createKeep } from './keep.mjs'
+import { makeKey } from './sealed.mjs'
 import { createShares } from './shares.mjs'
 import { createWatching } from './watching.mjs'
 
@@ -29,6 +31,7 @@ async function run() {
     return app.exit(1)
   }
   const { look, dialogsOf, clipboard } = await import('./windows.mjs')
+  const { createHands } = await import('./hands.mjs')
   const keep = createKeep({ dir: app.getPath('userData'), safeStorage })
   let connected = keep.read()
   let state = 'off'
@@ -92,9 +95,80 @@ async function run() {
     to?.say({ type: 'done', ask, ...answer })
   }
 
+  // ---- control by hand from the page ----------------------------------------
+  /** Off at each start, so it is not kept. */
+  let mayControl = false
+  let controlled
+  const hands = createHands()
+  const control = createControl({
+    key: makeKey(), on: () => mayControl, target: shares.target, ask, hands,
+    hold: (on) => acting.hold(on, shares.list().map((w) => w.id)),
+    say: (view, data) => connection?.say({ type: 'control', view, data: JSON.stringify(data) }),
+    end: (view) => connection?.say({ type: 'control-end', view }),
+    onChange(next) {
+      const w = next ?? controlled
+      controlled = next
+      did = [{ at: Date.now(), title: w.title, app: w.app, did: next ? 'a person took control from the page' : 'control from the page ended' }, ...did].slice(0, MOST_LOGGED)
+      mark()
+      drawTray()
+      tell()
+    },
+  })
+  const small = (file, options) => {
+    const w = new BrowserWindow({ show: false, frame: false, resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, alwaysOnTop: true, ...options, webPreferences: { preload: join(HERE, 'ui', 'small.cjs'), sandbox: true, contextIsolation: true } })
+    w.removeMenu()
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    w.webContents.on('will-navigate', (event) => event.preventDefault())
+    void w.loadFile(join(HERE, 'ui', file), options.query ? { query: options.query } : {})
+    return w
+  }
+  /** Asks the person at this computer. Its window can be shared with nobody, so neither an agent nor the page can answer. */
+  function ask({ number, title, app: program, signal }) {
+    return new Promise((done) => {
+      const w = small('ask.html', { width: 440, height: 300, frame: true, title: 'Agentry Link', backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161c' : '#ffffff', query: { number, what: title || program } })
+      const end = (yes) => {
+        done(yes)
+        if (!w.isDestroyed()) w.destroy()
+      }
+      w.webContents.ipc.on('answer', (_event, yes) => end(yes === true))
+      w.on('closed', () => done(false))
+      signal.addEventListener('abort', () => end(false))
+      // It comes up without the keyboard, so that a key pressed at that moment answers nothing.
+      w.once('ready-to-show', () => { w.showInactive(); w.flashFrame(true) })
+    })
+  }
+  let border, bar, follow
+  /** The border and the bar with Stop, on the window that is controlled. */
+  function mark() {
+    clearInterval(follow)
+    for (const w of [border, bar]) if (w && !w.isDestroyed()) w.destroy()
+    border = bar = undefined
+    if (!controlled) return
+    border = small('frame.html', { transparent: true, focusable: false, hasShadow: false })
+    border.setIgnoreMouseEvents(true)
+    bar = small('bar.html', { width: 290, height: 38, focusable: false })
+    bar.webContents.ipc.on('answer', () => control.stop())
+    const { handle } = controlled
+    let last = ''
+    const place = () => {
+      const f = hands.frame(handle)
+      if (JSON.stringify(f) === last || f.width < 1) return
+      last = JSON.stringify(f)
+      const at = screen.screenToDipRect(null, f)
+      border.setBounds({ x: at.x - 4, y: at.y - 4, width: at.width + 8, height: at.height + 8 })
+      bar.setPosition(Math.round(at.x + at.width / 2 - 145), Math.max(at.y - 40, screen.getDisplayMatching(at).workArea.y))
+    }
+    place()
+    border.showInactive()
+    bar.showInactive()
+    follow = setInterval(place, 100)
+  }
+  powerMonitor.on('lock-screen', () => control.pause('locked'))
+  powerMonitor.on('suspend', () => control.pause('locked'))
+
   // ---- the service ----------------------------------------------------------
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, control: mayControl, windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
   }
   function heard(m) {
     if (m.type === 'hello') {
@@ -102,10 +176,13 @@ async function run() {
       sayWindows()
     } else if (m.type === 'watch' && shares.list().some((w) => w.id === m.window)) watching.watch(m.window)
     else if (m.type === 'act') void act(m)
+    else if (m.type === 'control') void control.heard(m.view, m.window, m.data)
+    else if (m.type === 'control-gone') control.gone(m.view)
     else if (m.type === 'whole') watching.whole(m.window)
     else if (m.type === 'unwatch') watching.unwatch(m.window)
     else if (m.type === 'stop') {
       stops = Number(m.stops) || 0
+      control.stop()
       acting.stop()
       shares.stop()
       note = 'Stopped from the page.'
@@ -119,7 +196,10 @@ async function run() {
       onState(next) {
         state = next
         // Whoever watched has to ask again.
-        if (next !== 'connected') watching.clear()
+        if (next !== 'connected') {
+          watching.clear()
+          control.clear()
+        }
         if (next === 'removed') {
           keep.forget()
           connected = undefined
@@ -134,6 +214,7 @@ async function run() {
     })
   }
   function leave() {
+    control.stop()
     connection?.close()
     connection = undefined
     connected = undefined
@@ -156,6 +237,7 @@ async function run() {
     tell()
   }
   function stop() {
+    control.stop()
     acting.stop()
     shares.stop()
     note = 'Stopped. Nothing is shared.'
@@ -213,7 +295,7 @@ async function run() {
     void ui.loadFile(join(HERE, 'ui', 'index.html'))
   }
   const view = () => ({
-    state, note, address: connected?.origin, name: connected?.name, watched: watching.ids(), busyWith, did, ...keep.settings(),
+    state, note, address: connected?.origin, name: connected?.name, watched: watching.ids(), busyWith, did, control: mayControl, controlled: controlled?.window, ...keep.settings(),
     shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
   })
   function tell() { if (ui && !ui.isDestroyed()) ui.webContents.send('state', view()) }
@@ -253,19 +335,26 @@ async function run() {
   answers('untick', (id) => shares.untick(id))
   answers('stop', stop)
   answers('front', (on) => { keep.set({ front: on === true }); tell() })
+  answers('control', (on) => {
+    mayControl = on === true
+    if (!mayControl) control.stop()
+    sayWindows()
+    tell()
+  })
   answers('paste', (on) => { keep.set({ paste: on === true }); tell() })
 
   // ---- the tray -------------------------------------------------------------
   const plain = nativeImage.createFromPath(join(HERE, 'assets', 'tray.png'))
   const busy = nativeImage.createFromPath(join(HERE, 'assets', 'tray-watched.png'))
+  const taken = nativeImage.createFromPath(join(HERE, 'assets', 'tray-controlled.png'))
   const tray = new Tray(plain)
   tray.on('click', show)
   function drawTray() {
     if (tray.isDestroyed()) return
     const n = shares.list().length
     const watched = watching.ids().length > 0
-    tray.setImage(watched || busyWith ? busy : plain)
-    tray.setToolTip(busyWith ? 'Agentry Link: an agent is using a window' : watched ? 'Agentry Link: somebody is watching' : n > 0 ? `Agentry Link: ${n} shared` : 'Agentry Link: nothing is shared')
+    tray.setImage(controlled ? taken : watched || busyWith ? busy : plain)
+    tray.setToolTip(controlled ? 'Agentry Link: somebody controls a window from the page' : busyWith ? 'Agentry Link: an agent is using a window' : watched ? 'Agentry Link: somebody is watching' : n > 0 ? `Agentry Link: ${n} shared` : 'Agentry Link: nothing is shared')
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open', click: show },
       { label: 'Stop sharing', enabled: n > 0, click: stop, accelerator: STOP_KEYS, registerAccelerator: false },
@@ -276,7 +365,7 @@ async function run() {
 
   app.on('second-instance', show)
   app.on('window-all-closed', () => {})
-  app.on('before-quit', () => { quitting = true; acting.stop(); connection?.close() })
+  app.on('before-quit', () => { quitting = true; control.stop(); acting.stop(); connection?.close() })
   drawTray()
   if (connected) open()
   show()

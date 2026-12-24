@@ -5,7 +5,7 @@
 //   app   app  its own key and random value
 //   page  me   the key and value it promised, and "take" sealed with what both now share
 //
-// Both then have the same six digits. Because the page has to promise its key first, somebody in between has one guess
+// The app then says "ask" when it asks its person, or "no"; all the rest is sealed. Both have the same six digits. Because the page has to promise its key first, somebody in between has one guess
 // in a million at digits that match on both screens. The key of a browser cannot be copied out of it, and whoever cannot
 // seal does not have it: that is the signature.
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' }
