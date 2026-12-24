@@ -80,7 +80,7 @@ Each sandbox, snapshot and connected computer belongs to one owner. Those of oth
 
 ## What is written down
 
-**Activity** on the page lists what was done with your sandboxes and computers, and with which key, also what was refused. It is kept for 30 days, at most 5,000 entries. It never holds what was typed, what follows the first word of a command, or the title of a window. It is a help for you, not proof: a program inside a sandbox can do things that no request asked for, and those are not in it.
+**Activity** on the page lists what was done with your sandboxes and computers, and with which key, also what was refused. It is kept for 30 days, at most 5,000 entries for each key. A key that [may do less](keys.md#a-key-that-may-do-less) cannot see it. It never holds what was typed, what follows the first word of a command, or the title of a window. It is a help for you, not proof: a program inside a sandbox can do things that no request asked for, and those are not in it.
 
 ## When a connection ends
 

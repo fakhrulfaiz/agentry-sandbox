@@ -7,7 +7,8 @@ import { posix } from 'node:path'
 import type { ActivityEntry, Store } from './store/types.ts'
 
 export const ACTIVITY_DAYS = 30
-export const ACTIVITY_PER_OWNER = 5_000
+/** For each key, so that one with much to say does not push out what another did. */
+export const ACTIVITY_PER_KEY = 5_000
 
 const SANDBOX: Record<string, string> = {
   'POST ': 'Made a sandbox', 'DELETE ': 'Deleted the sandbox', 'POST start': 'Started the sandbox', 'POST stop': 'Stopped the sandbox', 'POST reset': 'Reset the sandbox',
@@ -43,8 +44,10 @@ export function described(method: string, path: string): { did: string; on?: str
 export function programOf(command: unknown): string | undefined {
   if (typeof command !== 'string') return undefined
   const words = command.trim().split(/\s+/)
-  // `KEY=value git pull`: the value may be a secret.
-  const first = words.find((w) => !/^\w+=/.test(w)) ?? ''
+  // `KEY=value git pull`: the value may be a secret, and with a quote it may go on in the next word.
+  const at = words.findIndex((w) => !/^\w+=/.test(w))
+  const first = words[at] ?? ''
+  if (words.slice(0, Math.max(at, 0)).some((w) => /[^\w=.,:/@%+-]/.test(w))) return undefined
   const name = posix.basename(first)
   return /^[\w.+-]{1,40}$/.test(name) ? name : undefined
 }

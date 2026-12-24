@@ -35,6 +35,7 @@ export function refused(may: KeyLimits | undefined, method: string, path: string
   if (!may) return undefined
   const [, a, id, action] = path.split('/').filter(Boolean)
   if ((a === 'sandboxes' || a === 'snapshots' || a === 'templates') && !may.sandboxes) return 'This key is not for sandboxes.'
+  if (a === 'activity') return 'This key may not see what other keys did.'
   if (a !== 'computers') return undefined
   if (may.computers === 'no') return 'This key is not for your own computers.'
   if (id === 'codes' || (id && !action && method === 'DELETE')) return 'This key cannot connect or remove computers.'

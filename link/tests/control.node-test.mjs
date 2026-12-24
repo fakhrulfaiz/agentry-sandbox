@@ -107,6 +107,42 @@ test('nothing lands outside the window, in one of another size, or while the per
   assert.deepEqual(s.did.at(-1), ['down', 0, []])
 })
 
+test('somebody in between cannot begin again and again until the number fits', async () => {
+  const s = setUp()
+  s.yes = false
+  const key = await makeKey()
+  let answered = 0
+  for (let i = 0; i < 40; i++) {
+    const side = await pageSide(key, 'W')
+    await s.control.heard(`v${i}`, 'W', JSON.stringify(side.hi))
+    if (s.said.get(`v${i}`).at(-1).t === 'app') answered++
+    // Going on to the end, or just leaving, gives no try back.
+    if (i % 2) s.control.gone(`v${i}`)
+    else if (s.said.get(`v${i}`).at(-1).t === 'app') { const c = await side.answer(s.said.get(`v${i}`).at(-1)); await s.control.heard(`v${i}`, 'W', JSON.stringify(c.me)); await tick() }
+  }
+  assert.equal(answered, 5)
+  assert.equal(s.asked.length, 1)
+  s.time += 61_000
+  s.yes = true
+  await s.page('later', key)
+  assert.equal(s.states.at(-1), 'W')
+})
+
+test('a fast mouse loses moves and not the control, and a button does not stay down when the page is silent', async () => {
+  const s = setUp()
+  const p = await s.page('a', await makeKey())
+  for (let i = 0; i < 300; i++) await p.does({ k: 'move', x: 0.5, y: 0.5, w: 1600, h: 800 })
+  await p.does(click)
+  assert.deepEqual([s.ended, s.did.at(-1)[0]], [[], 'down'])
+  assert.ok(s.did.length < 130)
+  s.time += 2_000
+  s.looks[0]()
+  assert.equal(s.did.at(-1)[0], 'down')
+  s.time += 1_100
+  s.looks[0]()
+  assert.deepEqual([s.did.at(-1), s.control.now()], [['letGo'], 'W'])
+})
+
 test('one person at a time, and every way to end lets go of all', async () => {
   const s = setUp()
   const key = await makeKey()

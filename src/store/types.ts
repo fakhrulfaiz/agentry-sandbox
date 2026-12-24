@@ -208,7 +208,7 @@ export interface Store {
     add(entry: ActivityEntry): Promise<void>
     /** Newest first; `before` is the id of the last one already seen. */
     list(owner: string, opts: { limit: number; before?: string }): Promise<ActivityEntry[]>
-    prune(before: number, perOwner: number): Promise<void>
+    prune(before: number, perKey: number): Promise<void>
   }
   places: {
     list(): Promise<PlaceRecord[]>

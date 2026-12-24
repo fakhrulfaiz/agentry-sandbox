@@ -60,9 +60,17 @@ export class NotDone extends Error {}
 
 const STOPPED = 'The person stopped sharing. Do not go on unless they share the window again.'
 const MAX_CONTROL = 4_096
+/** Far more than a mouse and a keyboard say; and how much may wait for a slow computer. */
+const MOST_CONTROL_A_SECOND = 1_000
+const MOST_CONTROL_WAITING = 1024 * 1024
 const MAX_CONTROLLERS = 8
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 const words = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '')
+/** Ends a connection also when the other side does not answer. */
+const over = (ws: WebSocket): void => {
+  ws.close(1000)
+  setTimeout(() => ws.terminate(), 2_000).unref()
+}
 const say = (socket: WebSocket, message: unknown) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message)) }
 
 export function createComputers(store: Store, now: () => number = Date.now) {
@@ -155,7 +163,10 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     // Sealed between the page and the app: it is passed on, and cannot be read here.
     if (m.type === 'control' || m.type === 'control-end') {
       const to = l.controllers.get(String(m.view))
-      if (m.type === 'control-end') to?.close(1000)
+      if (m.type === 'control-end') {
+        l.controllers.delete(String(m.view))
+        if (to) over(to)
+      }
       else if (typeof m.data !== 'string' || m.data.length > MAX_CONTROL) throw new Error('control')
       else if (to?.readyState === to?.OPEN) to?.send(m.data)
       return
@@ -295,7 +306,8 @@ export function createComputers(store: Store, now: () => number = Date.now) {
         ws.on('close', () => {
           letGo(l, () => false)
           giveUp(l, 'That computer is not connected any more.')
-          for (const c of l.controllers.values()) c.close(1000)
+          for (const c of l.controllers.values()) over(c)
+          l.controllers.clear()
           if (live.get(record.id) === l) live.delete(record.id)
         })
         ws.on('message', (data, binary) => {
@@ -341,15 +353,18 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (l.controllers.size >= MAX_CONTROLLERS) throw new NotDone('Too many pages want to control this computer.')
       controlSockets.handleUpgrade(req, socket, head, (ws) => {
         const view = randomBytes(8).toString('hex')
+        let [second, count] = [0, 0]
         l.controllers.set(view, ws)
         alive(ws)
         ws.on('message', (data, binary) => {
-          if (binary) ws.close(1008, 'not understood')
+          if (l.controllers.get(view) !== ws) return
+          const now = Math.floor(Date.now() / 1000)
+          if (second !== now) [second, count] = [now, 0]
+          if (binary || ++count > MOST_CONTROL_A_SECOND || l.socket.bufferedAmount > MOST_CONTROL_WAITING) ws.terminate()
           else say(l.socket, { type: 'control', view, window, data: (data as Buffer).toString('utf8') })
         })
         ws.on('close', () => {
-          l.controllers.delete(view)
-          say(l.socket, { type: 'control-gone', view })
+          if (l.controllers.delete(view)) say(l.socket, { type: 'control-gone', view })
         })
       })
     },

@@ -72,11 +72,12 @@ export function createMemoryStore(): Store {
       async list(owner, { limit, before }) {
         return activity.filter((e) => e.owner === owner && (before === undefined || e.id < before)).sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, limit).map(copy)
       },
-      async prune(before, perOwner) {
+      async prune(before, perKey) {
         const kept = new Map<string, number>()
         activity = [...activity].sort((a, b) => (a.id < b.id ? 1 : -1)).filter((e) => {
-          kept.set(e.owner, (kept.get(e.owner) ?? 0) + 1)
-          return e.at >= before && kept.get(e.owner)! <= perOwner
+          const whose = JSON.stringify([e.owner, e.by])
+          kept.set(whose, (kept.get(whose) ?? 0) + 1)
+          return e.at >= before && kept.get(whose)! <= perKey
         })
       },
     },

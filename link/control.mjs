@@ -14,7 +14,15 @@ const REFUSED_MS = 60_000
 const LOOK_MS = 50
 const MOST_BYTES = 4_096
 const MOST_A_SECOND = 120
-const MOST_WAITING = 240
+/** Moves over the limit are left out; only far more than any mouse makes ends it. */
+const MOST_EVER = 600
+/** Whoever sits between sees the number before it has to go on, and could begin again until it fits. So few may begin. */
+const MOST_TRIES = 5
+const TRY_MS = 60_000
+/** The page left while its question was open. */
+const LEFT_MS = 10_000
+/** A button is let go when the page says nothing for so long. While one is down it speaks each second. */
+const SILENT_MS = 3_000
 const MOST_TEXT = 500
 const HOLD = new Set(['ctrl', 'shift', 'alt'])
 const part = (n) => typeof n === 'number' && n >= 0 && n <= 1
@@ -40,6 +48,7 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
   let taking = false
   let asking
   let refusedUntil = 0
+  let tries = []
 
   const tell = (v, value) => { v.out = (v.out ?? Promise.resolve()).then(async () => { if (views.get(v.id) === v) say(v.id, await v.channel.seal(value)) }).catch(() => {}) }
   function release(why) {
@@ -101,6 +110,10 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
     const why = not(now.view.window)
     if (why) return release(why)
     if (clock() - now.used > IDLE_MS) return release('idle')
+    if (now.down && clock() - now.used > SILENT_MS) {
+      now.down = false
+      hands.letGo()
+    }
     blockedByPerson()
   }
 
@@ -165,6 +178,9 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
       const why = not(v.window)
       if (why) return refuse(v, why)
       if (message.t !== 'hi') throw new Error('hi')
+      tries = tries.filter((t) => t.at > clock() - TRY_MS)
+      if (tries.length >= MOST_TRIES) return refuse(v, 'busy')
+      tries.push(v.mine = { at: clock() })
       v.side = await appSide(await key, v.window, message)
       v.step = 'me'
       return say(v.id, v.side.app)
@@ -186,22 +202,30 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
         void ask({ number: v.channel.number, title: w.title, app: w.app, signal: mine.cancel.signal }).catch(() => false).then(async (yes) => {
           clearTimeout(timer)
           if (asking === mine) asking = undefined
-          if (views.get(v.id) !== v) return
+          if (views.get(v.id) !== v) {
+            refusedUntil = Math.max(refusedUntil, clock() + LEFT_MS)
+            return
+          }
           if (!yes || mine.cancel.signal.aborted || !on()) {
-            if (!mine.cancel.signal.aborted) refusedUntil = clock() + REFUSED_MS
+            refusedUntil = clock() + REFUSED_MS
             return refuse(v, 'refused')
           }
+          tries = tries.filter((t) => t !== v.mine)
           allowed.set(v.channel.who, clock() + ALLOWED_MS)
           v.step = 'on'
           await take(v)
         })
         return
       }
+      // Only a browser that is allowed gets its try back.
+      tries = tries.filter((t) => t !== v.mine)
       v.step = 'on'
       return take(v)
     }
     if (v.step !== 'on') throw new Error('too early')
     const e = await v.channel.open(message)
+    if (e.k === 'move' && v.count > MOST_A_SECOND) return
+    if (e.k !== 'move' && ++v.acts > MOST_A_SECOND) throw new Error('too many')
     if (now?.view === v) return event(e)
     if (e.k === 'take') return take(v)
   }
@@ -210,10 +234,10 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
     /** A message of a view of the page, in the order they came. */
     heard(id, window, data) {
       let v = views.get(id)
-      if (!v) views.set(id, v = { id, window, step: 'hi', waiting: 0, second: 0, count: 0, last: Promise.resolve() })
+      if (!v) views.set(id, v = { id, window, step: 'hi', waiting: 0, second: 0, count: 0, acts: 0, last: Promise.resolve() })
       const second = Math.floor(clock() / 1000)
-      if (v.second !== second) Object.assign(v, { second, count: 0 })
-      if (typeof data !== 'string' || data.length > MOST_BYTES || ++v.count > MOST_A_SECOND || v.waiting >= MOST_WAITING) return drop(v, 'broken')
+      if (v.second !== second) Object.assign(v, { second, count: 0, acts: 0 })
+      if (typeof data !== 'string' || data.length > MOST_BYTES || ++v.count > MOST_EVER || v.waiting >= MOST_EVER) return drop(v, 'broken')
       v.waiting++
       v.last = v.last.then(async () => {
         v.waiting--

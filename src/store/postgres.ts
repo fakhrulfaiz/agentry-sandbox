@@ -273,9 +273,9 @@ export function createPostgresStore(pool: pg.Pool, opts: { ownsPool: boolean } =
         const rows = (await pool.query<{ body: ActivityEntry }>('select body from activity where owner = $1 and ($2::text is null or id < $2) order by id desc limit $3', [owner, before ?? null, limit])).rows
         return rows.map((r) => r.body)
       },
-      async prune(before, perOwner) {
+      async prune(before, perKey) {
         await pool.query('delete from activity where at < $1', [ts(before)])
-        await pool.query('delete from activity where id in (select id from (select id, row_number() over (partition by owner order by id desc) as n from activity) t where n > $1)', [perOwner])
+        await pool.query('delete from activity where id in (select id from (select id, row_number() over (partition by owner, body->>\'by\' order by id desc) as n from activity) t where n > $1)', [perKey])
       },
     },
     snapshots: {

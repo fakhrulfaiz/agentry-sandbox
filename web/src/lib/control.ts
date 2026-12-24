@@ -86,6 +86,7 @@ export function takeControl(
   const end = (why: Why) => {
     if (over) return
     over = true
+    clearTimeout(late)
     socket.close()
     say({ is: "over", why })
   }
@@ -98,6 +99,8 @@ export function takeControl(
     last.catch(() => end("lost"))
   }
   const sendRaw = (message: unknown) => socket.send(JSON.stringify(message))
+  /** The question at that computer is open for a minute. */
+  const late = setTimeout(() => end("lost"), 75_000)
   const side = browserKey().then((key) => pageSide(key, window))
   socket.onopen = () => inOrder(async () => sendRaw((await side).hi))
   socket.onmessage = ({ data }: MessageEvent<string>) =>
@@ -115,7 +118,10 @@ export function takeControl(
         why?: Why
         ms?: number
       }
-      if (e.k === "on") say({ is: "on" })
+      if (e.k === "on") {
+        clearTimeout(late)
+        say({ is: "on" })
+      }
       if (e.k === "off") end(e.why ?? "lost")
       if (e.k === "wait") {
         say({ is: "on", waiting: true })
@@ -128,6 +134,7 @@ export function takeControl(
     send: (event) => inOrder(async () => sendRaw(await channel!.seal(event))),
     end: () => {
       over = true
+      clearTimeout(late)
       socket.close()
     },
   }

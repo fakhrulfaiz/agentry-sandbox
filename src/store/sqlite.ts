@@ -107,7 +107,7 @@ export function createSqliteStore(path: string): Store {
   const actInsert = db.prepare('insert into activity (id, owner, at, body) values (?, ?, ?, ?)')
   const actList = db.prepare('select body from activity where owner = ? and id < ? order by id desc limit ?')
   const actPruneOld = db.prepare('delete from activity where at < ?')
-  const actPruneMany = db.prepare('delete from activity where id in (select id from (select id, row_number() over (partition by owner order by id desc) as n from activity) where n > ?)')
+  const actPruneMany = db.prepare('delete from activity where id in (select id from (select id, row_number() over (partition by owner, json_extract(body, \'$.by\') order by id desc) as n from activity) where n > ?)')
   const settingGet = db.prepare('select value from settings where key = ?')
   const settingSet = db.prepare('insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value')
   const settingDelete = db.prepare('delete from settings where key = ?')
@@ -156,9 +156,9 @@ export function createSqliteStore(path: string): Store {
     activity: {
       async add(e) { actInsert.run(e.id, e.owner, e.at, JSON.stringify(e)) },
       async list(owner, { limit, before }) { return actList.all(owner, before ?? '~', limit).map((r) => parse<ActivityEntry>(r)!) },
-      async prune(before, perOwner) {
+      async prune(before, perKey) {
         actPruneOld.run(before)
-        actPruneMany.run(perOwner)
+        actPruneMany.run(perKey)
       },
     },
     places: {

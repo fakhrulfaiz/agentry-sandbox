@@ -972,9 +972,14 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
   const fail = (res: http.ServerResponse, status: number, code: string, message: string) => send(res, status, { error: { code, message } })
 
+  const urlOf = (req: http.IncomingMessage): URL | undefined => {
+    // `//` is a valid request line, but no address.
+    try { return new URL(req.url ?? '/', 'http://localhost') } catch { return undefined }
+  }
   const server = http.createServer((req, res) => {
     void (async () => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
+      const url = urlOf(req)
+      if (!url) return fail(res, 400, 'invalid_request', 'not an address')
       const method = req.method ?? 'GET'
       let noted: Parameters<typeof activity.add>[0] | undefined
       try {
@@ -1036,13 +1041,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           })
         }
         const { owner, cookie, by, may, name: byName } = await ownerOf(req, url.pathname)
-        const acts = /^\/v1\/computers\/([^/]+)\/windows\/([^/]+)\/act$/.exec(url.pathname)
+        // As `dispatch` reads it: without empty parts, so that `/act/` is not another thing than `/act`.
+        const path = `/${url.pathname.split('/').filter(Boolean).join('/')}`
+        const acts = /^\/v1\/computers\/([^/]+)\/windows\/([^/]+)\/act$/.exec(path)
         if (!acts && req.headers['x-agentry-inner'] === inner) noted = undefined
         else {
           const what = described(method, url.pathname)
           if (what) noted = { owner, by: byName, via: cookie ? 'page' : 'api', ...what }
         }
-        if (/^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(url.pathname)) {
+        if (/^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(path)) {
           // A picture stream or a command can go on for hours.
           guests.add(res, by)
           // What a sandbox answers must stay inert in the page's address.
@@ -1088,7 +1095,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     // It may be gone before anybody has taken it over.
     socket.on('error', () => {})
     void (async () => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
+      const url = urlOf(req)
+      if (!url) return rejectUpgrade(socket, 400, 'invalid_request', 'not an address')
       if (url.pathname === '/v1/computers/socket') {
         const known = await computers.accept(bearerOf(req), req, socket, head).catch(() => undefined)
         if (known === false) rejectUpgrade(socket, 401, 'unauthorized', 'this computer is not connected any more; use a new code')
@@ -1100,7 +1108,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         try {
           const { owner, by, may, cookie, name } = await ownerOf(req, url.pathname, true)
           const hands = view[3] === 'control'
-          // The person at that computer has the last word; an access key alone does not even get to ask.
+          // The person at that computer has the last word. An agent that signs in with its key can ask, and no more.
           if (hands && !cookie) return rejectUpgrade(socket, 403, 'forbidden', 'control by hand is for the page only')
           const no = refusedBy(may, 'GET', url.pathname, !hands)
           if (no) return rejectUpgrade(socket, 403, 'forbidden', no)

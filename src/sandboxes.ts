@@ -19,7 +19,7 @@ import { createEnvdClient, type EnvdClient, type EnvdClientOptions } from './env
 import { envdToken } from './envd/token.ts'
 import { stat, rename } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
-import { ACTIVITY_DAYS, ACTIVITY_PER_OWNER } from './activity.ts'
+import { ACTIVITY_DAYS, ACTIVITY_PER_KEY } from './activity.ts'
 import { ArchiveError, acceptUpload, receiveUpload } from './snapshots/archive.ts'
 import { ensureSnapshotDir, removeSnapshotFile, removeStaleParts, snapshotFile } from './snapshots/files.ts'
 import { restoreWorkspace, saveWorkspace } from './snapshots/workspace-tar.ts'
@@ -1140,7 +1140,7 @@ export function createSandboxService(deps: {
       if (now() - lastNetLogPrune > 5 * 60_000) {
         lastNetLogPrune = now()
         await store.networkLog.prune(now() - NET_LOG_DAYS * 86_400_000, NET_LOG_PER_SANDBOX).catch(() => {})
-        await store.activity.prune(now() - ACTIVITY_DAYS * 86_400_000, ACTIVITY_PER_OWNER).catch(() => {})
+        await store.activity.prune(now() - ACTIVITY_DAYS * 86_400_000, ACTIVITY_PER_KEY).catch(() => {})
       }
       return added
     },

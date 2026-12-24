@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { connect } from 'node:net'
 import { described, describedTool, programOf } from '../src/activity.ts'
 import { startTestService, type TestService } from '../src/testing.ts'
 
@@ -138,9 +139,33 @@ describe('the activity', () => {
     expect((await ask(svc.key, 'GET', '/v1/activity', undefined, { 'x-agentry-owner': 'bob' })).body.data).toEqual([])
   })
 
+  it('has the same action by another spelling of its address, and is not for a limited key', async () => {
+    svc = await startTestService(ADMIN)
+    const all = (await mint('all')).key
+    const id = await laptop(all)
+    await ask(all, 'POST', `/v1/computers/${id}/windows/win_excel000/act/`, { do: 'click', part: 1 })
+    expect((await ask(all, 'GET', '/v1/activity')).body.data[0]).toMatchObject({ did: 'Clicked', on: 'EXCEL.EXE on Laptop' })
+    const look = (await mint('look', { sandboxes: true, computers: 'look' })).key
+    expect((await ask(look, 'GET', '/v1/activity')).status).toBe(403)
+  })
+
+  it('a request without an address is answered, and the service goes on', async () => {
+    svc = await startTestService(ADMIN)
+    const raw = (more: string) => new Promise<string>((done) => {
+      let got = ''
+      const s = connect(Number(new URL(svc.url).port), '127.0.0.1', () => s.write(`GET // HTTP/1.1\r\nHost: x\r\n${more}\r\n`))
+      s.on('data', (d) => { got += d; s.destroy() }).on('close', () => done(got))
+    })
+    expect(await raw('')).toMatch(/^HTTP\/1.1 400/)
+    expect(await raw('Connection: Upgrade\r\nUpgrade: websocket\r\n')).toMatch(/^HTTP\/1.1 400/)
+    expect((await fetch(`${svc.url}/v1/health`)).status).toBe(200)
+  })
+
   it('names a program without what follows, and leaves out what only looks', () => {
     expect(programOf('TOKEN=abc /usr/bin/git push https://user:pw@host')).toBe('git')
     expect(programOf('$(evil)')).toBeUndefined()
+    expect(programOf('PASSWORD="correct horse battery" ./login')).toBeUndefined()
+    expect(programOf('PASSWORD=correct\\ horse ./login')).toBeUndefined()
     expect(describedTool('sandbox_exec', { id: 'sbx_1', command: 'curl -H secret' })).toEqual({ did: 'Ran curl', on: 'sbx_1' })
     expect(described('GET', '/v1/sandboxes/sbx_1')).toBeUndefined()
     expect(described('POST', '/v1/sandboxes/sbx_1/envd/process.Process/SendInput')).toBeUndefined()

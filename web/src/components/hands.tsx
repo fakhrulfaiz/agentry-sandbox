@@ -5,6 +5,10 @@ import { type Control, held, pressed } from "@/lib/control"
 const BACK_MS = 2_000
 /** About one turn of a mouse wheel. */
 const TURN = 100
+/** At most about 60 moves a second, also on a fast screen. */
+const MOVE_MS = 15
+/** The computer lets a button go when it hears nothing for 3 seconds. */
+const STILL_DOWN_MS = 1_000
 
 /** The mouse and keyboard of this page, over the live picture `canvas`, for the window that is controlled. */
 export function Hands(props: {
@@ -43,8 +47,18 @@ export function Hands(props: {
     let turned = { x: 0, y: 0 }
     let wheel: WheelEvent | undefined
     let frame = 0
+    let sentAt = 0
+    let latest: PointerEvent | undefined
+    let down: ReturnType<typeof setInterval> | undefined
+    const soon = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0
+        if (performance.now() - sentAt < MOVE_MS) soon()
+        else flush()
+      })
+    }
     const flush = () => {
-      frame = 0
+      sentAt = performance.now()
       const place = moved && at(moved)
       if (place) control.send({ k: "move", ...place })
       moved = undefined
@@ -57,11 +71,8 @@ export function Hands(props: {
         control.send({ k: "wheel", dx, dy, m: held(wheel!), ...over })
       }
     }
-    const soon = () => {
-      frame ||= requestAnimationFrame(flush)
-    }
     on("pointermove", (e) => {
-      moved = e
+      moved = latest = e
       soon()
     })
     on("pointerdown", (e) => {
@@ -71,11 +82,19 @@ export function Hands(props: {
       if (!place) return
       el.setPointerCapture(e.pointerId)
       moved = undefined
+      latest = e
+      clearInterval(down)
+      down = setInterval(() => {
+        moved = latest
+        flush()
+      }, STILL_DOWN_MS)
       control.send({ k: "down", b: e.button, m: held(e), ...place })
     })
     const up = (e: PointerEvent) => {
+      clearInterval(down)
       if (frame) {
         cancelAnimationFrame(frame)
+        frame = 0
         flush()
       }
       const place = at(e) ?? { x: 0, y: 0, w: 1, h: 1 }
@@ -130,6 +149,7 @@ export function Hands(props: {
     return () => {
       signal.abort()
       clearTimeout(escape)
+      clearInterval(down)
       cancelAnimationFrame(frame)
     }
   }, [control, canvas])

@@ -324,6 +324,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       if (i > 0) {
         await wait(STEP_MS)
         if (!target(id)) return rest(i, 'The window is closed now, or not shared any more.')
+        if (unread.has(id)) return rest(i, 'The person used this computer by hand. Read the window again.')
         if (dialogs(id).some((d) => !before.has(d.id))) return rest(i, 'Look at what opened first.')
         if (clock() - from > STEPS_MS) return rest(i, 'They took long. Go on from there.')
       }
