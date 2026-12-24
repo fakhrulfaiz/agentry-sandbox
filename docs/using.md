@@ -24,7 +24,7 @@ When the service runs for Agentry, sign in with an access key, or with an admin 
 | Stopped | Nobody used it for 30 minutes, or you stopped it. Its files stay. It starts again when you use it |
 | Can't be reached | Its computer does not answer. Nothing is lost; press **Try again** |
 
-**Keep running** on a sandbox turns off sleeping and stopping for it. **Reset** builds it anew from its template. The times and all limits are [settings](settings.md).
+**Keep running** on a sandbox turns off sleeping and stopping for it. **Reset** builds it anew from its template. A stopped sandbox is kept until you delete it, unless the service is set to [delete long unused ones](settings.md#sandboxes). The times and all limits are [settings](settings.md).
 
 ## Templates
 

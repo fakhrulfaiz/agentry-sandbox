@@ -72,6 +72,8 @@ export interface SandboxConfig {
   templateCacheMax: number
   limits: Limits
   snapshots: SnapshotConfig
+  /** A sandbox that is stopped and was not used for this many days is deleted, with its files; 0 never. Snapshots stay. */
+  deleteStoppedDays: number
 }
 
 /** Snapshot storage and limits. Without `dir` the generic workspace snapshots are off (HTTP 400 `snapshots_off`). */
@@ -220,5 +222,6 @@ export function loadConfig(env: Env): SandboxConfig {
       days: integer(env, 'AGENTRY_SANDBOX_SNAPSHOT_DAYS', 30, 0),
       maxPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_SNAPSHOTS_PER_OWNER', 10, 0),
     },
+    deleteStoppedDays: integer(env, 'AGENTRY_SANDBOX_DELETE_STOPPED_DAYS', 0, 0),
   }
 }

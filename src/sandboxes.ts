@@ -160,6 +160,8 @@ export interface SandboxService {
   /** Marks a connection to the sandbox as open; the idle sweep skips it until the returned function is called. */
   beginUse(id: string): () => void
   sweepIdle(): Promise<string[]>
+  /** Deletes what has been stopped and unused for `deleteStoppedDays`; answers what went. */
+  sweepStopped(): Promise<{ id: string; lastUsedAt: number }[]>
   /** Brings the warm pool to the configured size (builds missing entries, removes stale ones); resolves when done. Failures are logged, not thrown. */
   refillPool(): Promise<void>
   reconcile(): Promise<{ adopted: string[]; missing: string[]; unknown: string[] }>
@@ -869,6 +871,65 @@ export function createSandboxService(deps: {
   }
 
   let sweeping: Promise<string[]> | undefined
+  /** Deletes one sandbox and all that is its own. Its lock is held by the caller. Answers its place, for `releaseOwner`. */
+  async function remove(owner: string, id: string, force: boolean): Promise<Place | undefined> {
+    const r = await load(owner, id)
+    const place = places.get(r.backend)
+    // Nothing to clean up through: the place was removed or can no longer be built. The record is forgotten.
+    if (!place) {
+      forgotten(r, 'the place is no longer configured')
+      await store.sandboxes.delete(id, owner)
+      return undefined
+    }
+    try {
+      if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
+      await call(place, () => place.driver.destroy(r.id, dh(r), { keepWorkspace: false }))
+    } catch (e) {
+      if (!force) throw e
+      forgotten(r, message(e))
+    }
+    await store.sandboxes.delete(id, owner)
+    await store.networkLog.deleteFor(id).catch(() => {})
+    return place
+  }
+
+  async function released(owner: string, place: Place | undefined): Promise<void> {
+    if (place && (await store.sandboxes.list(owner)).length === 0 && place.driver.releaseOwner) await place.driver.releaseOwner(owner).catch(() => {})
+  }
+
+  /** Whether a sandbox is old enough to be deleted by itself. Anything unsure stays. */
+  const forgettable = (r: SandboxRecord) =>
+    !isPool(r) && r.state === 'stopped' && r.keepRunning !== true && r.handle.paused !== 'true' && !inUse.has(r.id) &&
+    typeof r.lastUsedAt === 'number' && r.lastUsedAt > 0 && r.lastUsedAt <= now() - config.deleteStoppedDays * 86_400_000
+
+  const sweepStoppedOnce = async (): Promise<{ id: string; lastUsedAt: number }[]> => {
+    const gone: { id: string; lastUsedAt: number }[] = []
+    if (config.deleteStoppedDays <= 0) return gone
+    for (const snapshot of (await store.sandboxes.listAll()).filter(forgettable)) {
+      // A place that is away, off or no longer configured keeps its sandboxes: nothing there could be removed.
+      const place = places.get(snapshot.backend)
+      if (!place?.enabled || !(await place.probe()).ok) continue
+      try {
+        const done = await locked(snapshot.id, async () => {
+          const r = await store.sandboxes.getAny(snapshot.id)
+          if (!r || !forgettable(r)) return undefined
+          if ((await store.snapshots.list(r.owner, { sandboxId: r.id })).some((s) => s.state === 'saving')) return undefined
+          // Started by other means than this service: it is in use.
+          if (!noMachine(r.handle) && (await call(place, () => place.driver.status(dh(r)))) === 'running') return undefined
+          await remove(r.owner, r.id, false)
+          return r
+        })
+        if (!done) continue
+        gone.push({ id: done.id, lastUsedAt: done.lastUsedAt! })
+        await released(done.owner, place)
+      } catch (e) {
+        console.warn(`[agentry-sandbox] could not delete the stopped sandbox ${snapshot.id}: ${message(e)}`)
+      }
+    }
+    return gone
+  }
+  let deleting: Promise<{ id: string; lastUsedAt: number }[]> | undefined
+
   const sweepOnce = async (): Promise<string[]> => {
     const stopped: string[] = []
     // A place that does not answer is skipped: waiting out its timeouts would stall every other place's upkeep.
@@ -879,6 +940,8 @@ export function createSandboxService(deps: {
       await locked(snapshot.id, async () => {
         const r = await store.sandboxes.getAny(snapshot.id)
         if (!r || r.state !== 'running') return
+        // An open connection is a use. Written down now and then, so that a restart does not make the sandbox look long unused.
+        if (inUse.has(r.id) && (r.lastUsedAt ?? 0) <= now() - 3_600_000) await save(r, { lastUsedAt: now() })
         const last = r.lastUsedAt ?? r.startedAt ?? r.createdAt
         const idle = !inUse.has(r.id) && r.keepRunning !== true
         if (idle && last <= now() - config.idleStopMinutes * 60_000) {
@@ -1030,7 +1093,8 @@ export function createSandboxService(deps: {
     },
 
     stop(owner, id) {
-      return locked(id, () => stopNow(owner, id))
+      // Stopping is a use: the days until a stopped sandbox is deleted start here.
+      return locked(id, async () => save(await stopNow(owner, id), { lastUsedAt: now() }))
     },
 
     reset(owner, id, { keepWorkspace }) {
@@ -1049,28 +1113,8 @@ export function createSandboxService(deps: {
     },
 
     async destroy(owner, id, opts = {}) {
-      await locked(id, async () => {
-        const r = await load(owner, id)
-        const place = places.get(r.backend)
-        // Nothing to clean up through: the place was removed or can no longer be built. The record is forgotten.
-        if (!place) {
-          forgotten(r, 'the place is no longer configured')
-          await store.sandboxes.delete(id, owner)
-          return undefined
-        }
-        try {
-          if (r.handle.paused === 'true') await call(place, async () => { await place.driver.resume?.(dh(r)) }).catch(() => {})
-          await call(place, () => place.driver.destroy(r.id, dh(r), { keepWorkspace: false }))
-        } catch (e) {
-          if (!opts.force) throw e
-          forgotten(r, message(e))
-        }
-        await store.sandboxes.delete(id, owner)
-        await store.networkLog.deleteFor(id).catch(() => {})
-        return place
-      }).then(async (place) => {
-        if (place && (await store.sandboxes.list(owner)).length === 0 && place.driver.releaseOwner) await place.driver.releaseOwner(owner).catch(() => {})
-      })
+      const place = await locked(id, () => remove(owner, id, opts.force === true))
+      await released(owner, place)
     },
 
     async networkLog(owner, id, { limit, since, group }) {
@@ -1203,6 +1247,11 @@ export function createSandboxService(deps: {
       // One sweep at a time: a slow sweep and the next timer tick never stop the same sandbox twice.
       sweeping ??= sweepOnce().finally(() => { sweeping = undefined })
       return sweeping
+    },
+
+    sweepStopped() {
+      deleting ??= sweepStoppedOnce().finally(() => { deleting = undefined })
+      return deleting
     },
 
 

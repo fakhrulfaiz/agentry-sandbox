@@ -97,6 +97,12 @@ async function main(): Promise<void> {
         if (gone.length > 0) log('removed expired snapshots', gone)
       })
       .catch((e: unknown) => log('snapshot sweep failed', String(e)))
+    void service
+      .sweepStopped()
+      .then((gone) => {
+        for (const s of gone) log(`deleted stopped sandbox ${s.id}, last used ${new Date(s.lastUsedAt).toISOString()}`)
+      })
+      .catch((e: unknown) => log('stopped sandbox cleanup failed', String(e)))
   }, 60_000)
 
   // What "only these sites" sandboxes reached: read from the egress proxies into the store.

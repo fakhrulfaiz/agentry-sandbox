@@ -35,6 +35,7 @@ Losing or changing `AGENTRY_SANDBOX_SECRET` locks the service out of its running
 | Variable | Default | |
 |---|---|---|
 | `AGENTRY_SANDBOX_IDLE_MINUTES` | `30` | idle sandboxes are stopped (not deleted) |
+| `AGENTRY_SANDBOX_DELETE_STOPPED_DAYS` | `0` | a stopped sandbox that was not used for this many days is deleted, with its files; its snapshots are not (they still end with [their own days](snapshots.md)); `0` never. Stopping one yourself counts as a use. One with **Keep running** on, or with an open connection, stays |
 | `AGENTRY_SANDBOX_PAUSE_MINUTES` | `5` | a running sandbox idle this long is frozen in place (`docker pause`, memory kept; Docker places); any use thaws it; `0` turns it off |
 | `AGENTRY_SANDBOX_CPUS` / `_MEMORY_MB` / `_PIDS` | `2` / `4096` / `4096` | per-sandbox limits |
 | `AGENTRY_SANDBOX_WARM_POOL` | empty | `image=count`, comma separated: ready-made sandboxes kept for the default place so a matching create claims one instead of building (empty: off) |

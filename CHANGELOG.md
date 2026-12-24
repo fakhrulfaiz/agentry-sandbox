@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-24: **Stopped sandboxes can be deleted by themselves.** `AGENTRY_SANDBOX_DELETE_STOPPED_DAYS` (default `0`, never) deletes a stopped sandbox not used for that many days, as deleting it yourself does; snapshots stay. Running, sleeping and kept-on sandboxes, those with an open connection and those whose last use is unknown stay. Stopping a sandbox now counts as using it (`last_used_at`), and so does a connection that stays open.
+- 2026-12-24: The Docker files limit each container's log to 5 files of 10 MB.
 - 2026-12-24: **Take control of a window of your own computer by hand, from the page.** Off until you turn it on in Agentry Link, and each browser is allowed once on that computer, by a number both show. What you type is sealed for the app, so the service cannot read it. Needs the new Agentry Link. New route `/v1/computers/{id}/windows/{window}/control`. See [`docs/computers.md`](docs/computers.md#control-a-window-yourself).
 - 2026-12-24: **Agents are faster.** `computer_steps` and `desktop_steps` do up to 10 things with one call. Agentry Link goes on once a window has changed and keeps still, not always after half a second, and an action can skip its picture. The live picture has 30 pictures a second, 15 on battery.
 - 2026-12-24: **Agents click by name in the browser of a desktop.** New tool `desktop_read`; `desktop_click` and `desktop_type` take a part of the page or its words. It works in desktops made before.
