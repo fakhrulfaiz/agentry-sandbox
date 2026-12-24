@@ -17,8 +17,8 @@ The installer needs Windows, or Wine with 32-bit support. electron-builder's ima
 
 ```sh
 npm run driver
-docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp -e USE_SYSTEM_WINE=true -v "$PWD":/p -w /p electronuserland/builder:wine \
-  npx electron-builder --win nsis --publish never --config electron-builder.config.mjs
+docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp/home -e USE_SYSTEM_WINE=true -v "$PWD":/p -w /p electronuserland/builder:wine \
+  sh -c 'mkdir -p $HOME && npx electron-builder --win nsis --publish never --config electron-builder.config.mjs'
 ```
 
 Start `dist/win-unpacked/Agentry Link.exe` from the Windows desktop, not over SSH.
