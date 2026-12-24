@@ -50,6 +50,7 @@ Installed apps accept only updates signed by the publisher they were built with.
 | `shares.mjs` | Which windows are ticked. It is the wall: nothing else is ever shown |
 | `acting.mjs` | What an agent may do in a ticked window: each request is checked here |
 | `driver.mjs`, `scripts/driver.mjs` | The [CUA driver](https://github.com/trycua/cua) that clicks, types and reads, and its fixed version |
+| `control.mjs`, `sealed.mjs`, `hands.mjs` | Control by hand from the page: who may, the sealed messages (the page uses the same file), and the real mouse and keyboard |
 | `watching.mjs`, `capture/` | The video of a window, while somebody watches |
 | `connection.mjs`, `address.mjs`, `keep.mjs` | The connection to the service, and its key |
 | `windows.mjs` | What Windows says about a window |
