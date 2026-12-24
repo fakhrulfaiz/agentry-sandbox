@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Allow control?</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="ask">
+    <h1>Allow this browser to control?</h1>
+    <p>It could click and type in <b id="what"></b>, and in the other windows you share.</p>
+    <p>Allow it only if you asked for it, and the page shows this number:</p>
+    <output id="number"></output>
+    <div class="bar"><button id="no" autofocus>Refuse</button><button id="yes">Allow</button></div>
+    <script src="ask.js"></script>
+  </body>
+</html>

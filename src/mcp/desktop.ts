@@ -5,6 +5,7 @@
  *
  * `type_secret` of the image is left out on purpose, and the program is not told where a chat's secrets are.
  */
+import { readFileSync } from 'node:fs'
 import { runInEnvd, sq, type SandboxApi, type WireSandbox } from '../client/index.ts'
 import { schema, Shown, str, strs, type Args, type Tool } from './tool.ts'
 
@@ -19,6 +20,19 @@ const PERSON = 46
 /** The screen does not answer (yet). */
 class NoScreen extends Error {}
 
+const READY = [
+  `[ -f ${SERVER} ] || exit ${String(NOT_A_DESKTOP)}`,
+  `end=$(($(date +%s) + ${String(SCREEN_SECONDS)}))`,
+  `until size=$(curl -sf -m 2 http://127.0.0.1:6081/screen.json); do [ "$(date +%s)" -lt "$end" ] || exit ${String(NO_SCREEN)}; sleep 0.3; done`,
+]
+async function inside(api: SandboxApi, id: string, script: string) {
+  const r = await runInEnvd(api.envd(id), 'agent', script, { timeoutMs: (SCREEN_SECONDS + 60) * 1000 })
+  if (r.code === NOT_A_DESKTOP) throw new Error('This sandbox has no screen. Make a desktop with desktop_start (without an id).')
+  if (r.code === NO_SCREEN) throw new NoScreen('The screen does not answer yet. Try again in a few seconds.')
+  if (r.code === PERSON) throw new Error('The person has control of the screen right now. Wait, or ask them to hand it back.')
+  return r
+}
+
 interface Screen { width: number; height: number; image: { data: string; mimeType: string } }
 
 /**
@@ -28,9 +42,7 @@ interface Screen { width: number; height: number; image: { data: string; mimeTyp
 async function act(api: SandboxApi, id: string, name: string, args: Args = {}, before = ''): Promise<Screen> {
   const line = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
   const script = [
-    `[ -f ${SERVER} ] || exit ${String(NOT_A_DESKTOP)}`,
-    `end=$(($(date +%s) + ${String(SCREEN_SECONDS)}))`,
-    `until size=$(curl -sf -m 2 http://127.0.0.1:6081/screen.json); do [ "$(date +%s)" -lt "$end" ] || exit ${String(NO_SCREEN)}; sleep 0.3; done`,
+    ...READY,
     before,
     `printf '%s\\n' "$size"`,
     // Through a file: the program leaves when its input ends, and a pipe would then lose all but the first 64 KB.
@@ -38,10 +50,7 @@ async function act(api: SandboxApi, id: string, name: string, args: Args = {}, b
     `printf '%s\\n' ${sq(line)} | env -u DSH_SECRETS_DIR DISPLAY=:99 node ${SERVER} >"$out"`,
     'cat "$out"; rm -f "$out"',
   ].filter(Boolean).join('\n')
-  const r = await runInEnvd(api.envd(id), 'agent', script, { timeoutMs: (SCREEN_SECONDS + 60) * 1000 })
-  if (r.code === NOT_A_DESKTOP) throw new Error('This sandbox has no screen. Make a desktop with desktop_start (without an id).')
-  if (r.code === NO_SCREEN) throw new NoScreen('The screen does not answer yet. Try again in a few seconds.')
-  if (r.code === PERSON) throw new Error('The person has control of the screen right now. Wait, or ask them to hand it back.')
+  const r = await inside(api, id, script)
   const [size = '', answer = ''] = r.stdout.split('\n')
   let result: { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[] }
   let screen: { width: number; height: number }
@@ -57,15 +66,55 @@ async function act(api: SandboxApi, id: string, name: string, args: Args = {}, b
   return { width: screen.width, height: screen.height, image: { data: image.data, mimeType: image.mimeType ?? 'image/jpeg' } }
 }
 
+const RUN = Buffer.from(readFileSync(new URL('./desktop-run.mjs', import.meta.url))).toString('base64')
+const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64')
+const MOST_STEPS = 10
+const DO = ['click', 'type', 'key', 'scroll', 'drag', 'move', 'wait', 'read']
+
+/** Does steps one after the other, and finds parts of the page in the browser (`desktop-run.mjs`). */
+async function steps(api: SandboxApi, id: string, list: Args[], picture: boolean): Promise<Shown | string> {
+  const job = b64({ steps: list, picture, server: SERVER, devtools: 'http://127.0.0.1:9222', control: 'http://127.0.0.1:6081/control' })
+  const { stdout, stderr, code } = await inside(api, id, [
+    ...READY,
+    // In base64 there is nothing a shell would read as its own.
+    `script=$(printf %s '${RUN}' | base64 -d)`,
+    `env -u DSH_SECRETS_DIR DISPLAY=:99 AGENTRY_JOB='${job}' node --input-type=module -e "$script"`,
+  ].join('\n'))
+  let out: { problem?: string; note?: string; text?: string; image?: { data: string; mimeType: string } }
+  try {
+    out = JSON.parse(stdout) as typeof out
+  } catch {
+    throw new Error(`The screen could not be used: ${stderr.trim().slice(-500) || `exit code ${String(code)}`}`)
+  }
+  if (out.problem) throw new Error(out.problem)
+  const words = [out.note ?? (out.text ? undefined : 'Done.'), out.text].filter(Boolean).join('\n\n')
+  return out.image ? new Shown(words, out.image) : words
+}
+function checked(list: unknown): Args[] {
+  if (!Array.isArray(list) || list.length === 0 || list.length > MOST_STEPS) throw new Error(`steps must be a list of 1 to ${String(MOST_STEPS)}`)
+  return list.map((s: unknown, i) => {
+    const step = (s ?? {}) as Args
+    const good = DO.includes(String(step.do)) && (step.do !== 'wait' || (Number.isInteger(step.ms) && Number(step.ms) > 0 && Number(step.ms) <= 5_000)) && (step.do !== 'read' || i === list.length - 1)
+    if (!good) throw new Error(`Step ${String(i + 1)} is not one of ${DO.join(', ')} (wait with ms, at most 5000; read only as the last)`)
+    return step
+  })
+}
+
 const px = (description: string) => ({ type: 'integer', minimum: 0, description })
 const DESK = { id: { type: 'string', description: 'The id of the desktop (sbx_...), from desktop_start or sandbox_list.' } }
 
-/** A tool that is one action of the image's server under another name. */
+const PART = { type: 'string', maxLength: 40, description: 'A part of the page in the browser, from desktop_read, such as "57-3fa2". Better than a position.' }
+const NAME = { type: 'string', maxLength: 200, description: 'Or the words on it, such as "Save". It must be in the page of the browser, and the only one with these words.' }
+const CLICK = { part: PART, name: NAME, x: px('x pixel'), y: px('y pixel'), button: { type: 'integer', enum: [1, 2, 3], description: '1 left (default), 2 middle, 3 right' }, double: { type: 'boolean' } }
+const TYPE = { text: { type: 'string', maxLength: 1000 }, part: PART, name: NAME, replace: { type: 'boolean', description: 'Clear the field first.' } }
+const PICTURE = { type: 'boolean', description: 'false: no picture, only words. Faster.' }
+
+/** A tool that is one action of the image's server under another name; for a part of the page, the script finds it first. */
 const action = (name: string, description: string, properties: Record<string, unknown>, required: string[]): Tool => ({
   name: `desktop_${name}`,
   description,
   inputSchema: schema({ ...DESK, ...properties }, ['id', ...required]),
-  run: async (api, { id, ...args }) => new Shown({ done: name }, (await act(api, String(id), name, args)).image),
+  run: async (api, { id, ...args }) => args.part !== undefined || args.name !== undefined || args.replace !== undefined ? steps(api, String(id), [{ ...args, do: name }], true) : new Shown({ done: name }, (await act(api, String(id), name, args)).image),
 })
 
 /** `http` and `https` only: anything else could open files of the sandbox or be read as a flag of the browser. */
@@ -118,12 +167,34 @@ export const DESKTOP_TOOLS: Tool[] = [
       return new Shown({ done: 'open', url }, (await act(api, String(a.id), 'screenshot', {}, open)).image)
     },
   },
-  action('click', 'Click on the screen of a desktop.', { x: px('x pixel'), y: px('y pixel'), button: { type: 'integer', enum: [1, 2, 3], description: '1 left (default), 2 middle, 3 right' }, double: { type: 'boolean' } }, ['x', 'y']),
-  action('type', 'Type text into the field that has the focus; click it first. At most 1000 characters. Never type passwords: ask the person to take control and sign in.', { text: { type: 'string', maxLength: 1000 } }, ['text']),
+  {
+    name: 'desktop_read',
+    description: 'Read the web page in the browser of a desktop: its words and its parts, each part you can use with a mark in brackets, such as [57-3fa2]. Give that mark as part to desktop_click or desktop_type, which then find the place themselves, also when it is further down. Faster than a picture, and it never misses. For other apps use desktop_screenshot.',
+    inputSchema: schema({ ...DESK, find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words.' } }, ['id']),
+    run: (api, a) => steps(api, String(a.id), [{ do: 'read', find: str(a.find) }], false),
+  },
+  action('click', 'Click on a desktop: a part of the page in the browser by its mark or by its words, or a position in the last picture.', CLICK, []),
+  action('type', 'Type text into a field of the page in the browser (part or name), or without them where the focus is. At most 1000 characters. Never type passwords: ask the person to take control and sign in.', TYPE, ['text']),
   action('key', 'Press a key or a combination, with xdotool names, such as Return, Tab, ctrl+l or ctrl+shift+Tab.', { key: { type: 'string' } }, ['key']),
   action('scroll', 'Scroll at a position. dy above 0 scrolls down, below 0 up.', { x: px('x pixel'), y: px('y pixel'), dy: { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' } }, ['x', 'y', 'dy']),
   action('drag', 'Press at one position, move, and release at another.', { from_x: px('start x'), from_y: px('start y'), to_x: px('end x'), to_y: px('end y') }, ['from_x', 'from_y', 'to_x', 'to_y']),
   action('move', 'Move the pointer without clicking, to see what appears.', { x: px('x pixel'), y: px('y pixel') }, ['x', 'y']),
+  {
+    name: 'desktop_steps',
+    description: 'Do up to 10 things on a desktop with one call, one after the other: much faster than a call for each. Use it whenever you know the next things already, such as type into a field, Tab, type, Return. Each step takes the same values as the tool of its name. It ends early, and says so, when a step does not work. End with read to get the page as words.',
+    inputSchema: schema({
+      ...DESK,
+      steps: {
+        type: 'array', minItems: 1, maxItems: MOST_STEPS,
+        items: schema({
+          do: { type: 'string', enum: DO, description: 'read only as the last' }, ...CLICK, ...TYPE, key: { type: 'string' }, dy: { type: 'integer', minimum: -20, maximum: 20 },
+          from_x: px('For drag'), from_y: px('For drag'), to_x: px('For drag'), to_y: px('For drag'), ms: { type: 'integer', minimum: 1, maximum: 5000, description: 'For wait' }, find: { type: 'string', maxLength: 200 },
+        }, ['do']),
+      },
+      picture: PICTURE,
+    }, ['id', 'steps']),
+    run: (api, a) => steps(api, String(a.id), checked(a.steps), a.picture !== false),
+  },
 ]
 
 /**

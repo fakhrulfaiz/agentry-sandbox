@@ -49,3 +49,11 @@ li small.warning { color: var(--bad); }
 #log summary { cursor: pointer; font-size: 13px; }
 #did { list-style: none; margin: 6px 0 0; padding: 0; max-height: 130px; overflow-y: auto; font-size: 13px; color: var(--soft); }
 #did li { padding: 2px 0; border: 0; }
+.ask { display: flex; flex-direction: column; gap: 12px; padding: 20px; user-select: none; }
+.ask b { overflow-wrap: anywhere; }
+.ask output { font: 600 34px/1.2 "Cascadia Mono", Consolas, monospace; letter-spacing: 0.08em; text-align: center; }
+.ask .bar { margin-top: auto; justify-content: flex-end; gap: 8px; }
+.frame { background: transparent; border: 4px solid #e0562b; border-radius: 10px; }
+.controlled { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 0 6px 0 14px; background: #b43c14; color: #fff; font-weight: 600; user-select: none; overflow: hidden; }
+.controlled button { background: #fff; color: #7d2408; border: 0; padding: 4px 14px; font-weight: 600; }
+.controlled button:hover:not(:disabled) { background: #ffe6dc; }

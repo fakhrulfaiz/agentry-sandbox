@@ -41,7 +41,8 @@ The first time, the page asks them to sign in. For a window without tabs, if the
 
 - **Look first.** Every action gives you a new picture. Read it before the next action: positions are pixels in the last picture.
 - **Open pages with `desktop_open` and a `url`**, not by typing into the address bar. If the page is still loading, call `desktop_screenshot` again.
-- **Click a field, then `desktop_type`.** Submit with `desktop_key` and `Return`.
+- **In the browser, use names, not positions.** `desktop_read` gives the page as words, each part with a mark such as `[57-3fa2]`. Then `desktop_click` with `part`, or with `name` ("Save"), and `desktop_type` with the field and the text. Use positions only for other apps, or for what the page does not tell.
+- **Do several things with one `desktop_steps`** when you know them already: type into two fields, click Save, `read` as the last. It is much faster than one call each.
 - **Use `sandbox_exec` for everything that is not about the screen:** files, installs, servers, tests. It is faster and more exact. A program with a window needs `DISPLAY=:99`.
 - To look at a server that runs in the desktop, open `http://localhost:<port>`. It cannot reach servers on the person's own computer.
 - If the same action fails twice, stop and look for another way.
@@ -56,6 +57,8 @@ This is their real computer, with their files and accounts. Nothing there can be
 4. `computer_type` adds to what a field has. To change it, use `replace` with the `part`.
 5. Look at the picture you get after each action, and read again when the window has changed a lot.
 
+- **Do several things with one `computer_steps`** when you know them already, such as type, Tab, type, Return, with `read` as the last. It says where it ended when something did not work.
+- "The person has control"? Wait and ask them; read the window again after.
 - **Excel:** each cell has its own number and name (`[206] DataItem "B5"`; empty ones are listed together). Always use the number, never a position. Type a table with one `computer_type`: tabs between cells, new lines between rows. Then read again and check the values. A cell that is not in view must be scrolled to first.
 - A dialog, such as "Save as", is a window of its own. The answer tells its id.
 - A tool says that sharing was stopped? Stop too, and ask the person before you go on.

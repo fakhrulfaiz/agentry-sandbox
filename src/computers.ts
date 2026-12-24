@@ -44,7 +44,9 @@ export interface Acted { title: string; app: string; text?: string; note?: strin
 interface Ask { done(answer: Acted): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
-interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; steps: boolean; asks: Map<string, Ask> }
+interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; steps: boolean; asks: Map<string, Ask>
+  /** Only an app that knows control by hand says if it is on. */
+  control?: boolean; controllers: Map<string, WebSocket> }
 
 export class ComputerNotFound extends Error {}
 export class CodeRefused extends Error {
@@ -57,6 +59,8 @@ export class TooManyComputers extends Error {}
 export class NotDone extends Error {}
 
 const STOPPED = 'The person stopped sharing. Do not go on unless they share the window again.'
+const MAX_CONTROL = 4_096
+const MAX_CONTROLLERS = 8
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 const words = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '')
 const say = (socket: WebSocket, message: unknown) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message)) }
@@ -66,6 +70,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
   let wrong: number[] = []
   const live = new Map<string, Live>()
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE, perMessageDeflate: false })
+  const controlSockets = new WebSocketServer({ noServer: true, maxPayload: MAX_CONTROL, perMessageDeflate: false })
   const viewerSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false })
 
   let cache: ComputerRecord[] | undefined
@@ -132,6 +137,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       })
       l.acts = m.acts === true
       l.steps = m.steps === true
+      if (typeof m.control === 'boolean') l.control = m.control
       letGo(l, (window) => l.windows.some((w) => w.id === window))
       for (const [window, viewers] of l.viewers) if (state(l, window) === 'minimized') for (const v of viewers) say(v.socket, { type: 'state', state: 'minimized' })
       return
@@ -145,6 +151,14 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const size = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 8192
       if (m.picture !== undefined && (typeof p.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.data) || !size(p.width) || !size(p.height))) throw new Error('done')
       return ask.done({ title: words(m.title, 300), app: words(m.app, 100), ...(typeof m.text === 'string' ? { text: m.text.slice(0, MAX_TEXT) } : {}), ...(typeof m.note === 'string' ? { note: words(m.note, 1000) } : {}), ...(m.picture !== undefined ? { picture: { data: p.data as string, mime_type: 'image/jpeg', width: p.width as number, height: p.height as number } } : {}) })
+    }
+    // Sealed between the page and the app: it is passed on, and cannot be read here.
+    if (m.type === 'control' || m.type === 'control-end') {
+      const to = l.controllers.get(String(m.view))
+      if (m.type === 'control-end') to?.close(1000)
+      else if (typeof m.data !== 'string' || m.data.length > MAX_CONTROL) throw new Error('control')
+      else if (to?.readyState === to?.OPEN) to?.send(m.data)
+      return
     }
     const window = typeof m.window === 'string' ? m.window : ''
     if (m.type === 'video') {
@@ -218,7 +232,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     async list(owner: string) {
       return (await load()).filter((c) => c.owner === owner).map((c) => {
         const l = live.get(c.id)
-        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], created_at: c.createdAt }
+        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], ...(l?.control === undefined ? {} : { control: l.control }), created_at: c.createdAt }
       })
     },
     /** The program of a shared window; of a dialog, that of the window it came from. */
@@ -275,12 +289,13 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!record) return false
       sockets.handleUpgrade(req, socket, head, (ws) => {
         live.get(record.id)?.socket.close(4002, 'connected again')
-        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, steps: false, asks: new Map() }
+        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, steps: false, asks: new Map(), controllers: new Map() }
         live.set(record.id, l)
         alive(ws)
         ws.on('close', () => {
           letGo(l, () => false)
           giveUp(l, 'That computer is not connected any more.')
+          for (const c of l.controllers.values()) c.close(1000)
           if (live.get(record.id) === l) live.delete(record.id)
         })
         ws.on('message', (data, binary) => {
@@ -317,7 +332,29 @@ export function createComputers(store: Store, now: () => number = Date.now) {
         })
       })
     },
+    /** Control of one window by hand. The app asks the person there, and decides; nothing here says who may. */
+    async control(owner: string, id: string, window: string, req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+      await mine(owner, id)
+      const l = live.get(id)
+      if (!l?.windows.some((w) => w.id === window)) throw new ComputerNotFound('window not found')
+      if (l.control === undefined) throw new NotDone('Agentry Link on that computer is too old for this. Install the new one.')
+      if (l.controllers.size >= MAX_CONTROLLERS) throw new NotDone('Too many pages want to control this computer.')
+      controlSockets.handleUpgrade(req, socket, head, (ws) => {
+        const view = randomBytes(8).toString('hex')
+        l.controllers.set(view, ws)
+        alive(ws)
+        ws.on('message', (data, binary) => {
+          if (binary) ws.close(1008, 'not understood')
+          else say(l.socket, { type: 'control', view, window, data: (data as Buffer).toString('utf8') })
+        })
+        ws.on('close', () => {
+          l.controllers.delete(view)
+          say(l.socket, { type: 'control-gone', view })
+        })
+      })
+    },
     close() {
+      for (const ws of controlSockets.clients) ws.terminate()
       for (const l of live.values()) l.socket.terminate()
       for (const ws of viewerSockets.clients) ws.terminate()
     },

@@ -422,6 +422,19 @@ paths:
       responses:
         "101": { description: Connected. }
         "404": { description: No such computer, or the window is not shared. }
+  /v1/computers/{id}/windows/{window}/control:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+      - { name: window, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A WebSocket for control of a window by hand, for the page only
+      description: "Takes the session cookie of the page, not a key. Its messages are sealed between the browser and the app (`link/sealed.mjs`): the service passes them on and cannot read them. The person at that computer allows each browser once."
+      responses:
+        "101": { description: Connected. }
+        "403": { description: "Not from the page, or the key may not use windows." }
+        "404": { description: "No such computer, or the window is not shared." }
+        "409": { description: The app on that computer is too old. }
   /v1/computers/{id}/windows/{window}/act:
     parameters:
       - { $ref: "#/components/parameters/Id" }

@@ -1,6 +1,6 @@
 # Agentry Link: control a window by hand from the page
 
-Status: plan only, not approved. Researched 2026-12-24. Only stage 1 is built (2026-12-24). It continues [the design of Agentry Link](2026-12-24-agentry-link-design.md).
+Status: stages 1 and 2 are built (2026-12-24). Stage 2 is tested with a real browser and a pretend laptop; **stage 0 and the tests by hand on Windows are still owed**, because they need a computer that nobody is using. Do them before a release. It continues [the design of Agentry Link](2026-12-24-agentry-link-design.md).
 
 ## What it should do
 
@@ -91,7 +91,7 @@ All four must be true. The **app** checks them, not the service.
 1. **The switch "May be controlled from the page" is on.** It is off at first, and off again after each start of the app.
 2. **The window is ticked,** or is a dialog of a ticked one.
 3. **You allowed this browser at the laptop.** The first time, the app asks "Allow this browser to control?" and shows a number that must match the one on the page. It holds until **Stop** or a restart, 12 hours at most. An agent cannot press it, because the app never shares its own window.
-4. **The request is signed with that browser's key.** The key is made in the browser and cannot be copied out of it. Claude has only an access key, so it cannot sign.
+4. **The request is sealed with that browser's key.** The key is made in the browser and cannot be copied out of it. (Built as a shared secret from both keys, ECDH and AES-GCM, not as a separate signature: who cannot seal does not have the key.) Claude has only an access key, so it cannot sign.
 
 Input is also encrypted between the browser and the app, and numbered. So the service cannot read a password you type, and nobody can add a click or send an old one again.
 
@@ -126,7 +126,7 @@ Each stage is useful alone. S, M and L are sizes as in the backlog.
 |---|---|---|
 | **0. Try** | With the screen on: pictures a second, and the time from a click to its picture. `SendInput` in Notepad, Excel and Chrome. Does Windows let us bring the window to the front? Can we tell real input from ours? | S |
 | **1. Close today's gaps** | End open views on sign-out and on a revoked key. `Secure` cookie on `https`. Ctrl+V refused for agents unless allowed. **Built 2026-12-24** | S |
-| **2. Take control** | All of the above: switch, question at the laptop, signed and encrypted input, mouse, keyboard, border, who wins, Claude waits | L |
+| **2. Take control** | All of the above: switch, question at the laptop, signed and encrypted input, mouse, keyboard, border, who wins, Claude waits. **Built 2026-12-24, not yet tried on a real Windows desktop** | L |
 | **3. From far away** | "Always allow this browser", only together with a passkey (fingerprint, face or PIN) each time. A list of allowed browsers with **Remove**. Keep the laptop awake while a window is shared | M |
 | **4. Comfort** | Copy and paste between the computers, only by a button. 30 pictures a second. Phone and touch. WebRTC, only if stage 0 or real use shows that WebSocket is too slow | M |
 | **5. Installer** | Signed, with signed updates, so that Windows does not warn and nobody can swap the app | M |

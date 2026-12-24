@@ -32,6 +32,9 @@ const MODIFIERS = new Map([['ctrl', 'ctrl'], ['control', 'ctrl'], ['shift', 'shi
 const NAMES = new Map([['enter', 'return'], ['return', 'return'], ['esc', 'escape'], ['escape', 'escape'], ['tab', 'tab'], ['space', 'space'], ['backspace', 'backspace'], ['delete', 'delete'], ['del', 'delete'],
   ['up', 'up'], ['down', 'down'], ['left', 'left'], ['right', 'right'], ['home', 'home'], ['end', 'end'], ['pageup', 'pageup'], ['page_up', 'pageup'], ['prior', 'pageup'], ['pagedown', 'pagedown'], ['page_down', 'pagedown'], ['next', 'pagedown']])
 
+/** What runs when the person takes control may end. */
+const GRACE_MS = 1_000
+
 /** A cell takes about 0.2 s, and a second try 1 s. */
 const MOST_CELLS = 120
 
@@ -60,6 +63,7 @@ export function tidy(tree) {
 }
 
 export class Refused extends Error {}
+const HELD = 'The person has control of this computer right now. Wait, and read the window again after.'
 const whole = (n, from, to) => Number.isInteger(n) && n >= from && n <= to
 
 /** `ctrl+shift+Tab` as the driver wants it. Keys that leave the window, or belong to Windows, are refused. */
@@ -89,10 +93,14 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   /** The number Windows gave the clipboard when an agent copied something. It changes with each copy, also the person's. */
   let copied
   let round = 0
+  /** The person controls a window by hand. Windows they may have changed have to be read again after. */
+  let held = false
+  let unread = new Set()
   /** The service waits a minute at most for one request. */
   let until = 0
 
   function find(id) {
+    if (held) throw new Refused(HELD)
     const w = target(id)
     if (!w) throw new Refused('There is no such shared window. Call computer_list.')
     if (w.minimized) throw new Refused('This window is minimized. Ask the person to open it.')
@@ -338,6 +346,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
 
   async function one(id, a) {
     const w = { ...find(id), id }
+    if (a.do !== 'read' && unread.has(id)) throw new Refused('The person used this computer by hand. Call computer_read first.')
     onAct(id)
     until = clock() + 40_000
     const did = []
@@ -345,6 +354,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     try {
       if (a.do === 'read') {
         const answer = await read(w, a)
+        unread.delete(id)
         did.push('read')
         return { title: w.title, app: w.app, ...answer }
       }
@@ -383,6 +393,17 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       })
       last = run.catch(() => {})
       return run
+    },
+    /** Agents wait while the person has control. Resolves when nothing of theirs runs any more. */
+    async hold(on, windows = []) {
+      held = on
+      if (!on) return
+      unread = new Set(windows)
+      seen = new Map()
+      const mine = round
+      let over = false
+      await Promise.race([last.then(() => { over = true }), wait(GRACE_MS)])
+      if (!over && mine === round) driver.stop()
     },
     /** Breaks off what runs, and drops what waits. */
     stop() {

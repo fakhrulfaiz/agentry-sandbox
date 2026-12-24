@@ -127,6 +127,8 @@ export interface Computer {
   name: string
   connected: boolean
   windows: SharedWindow[]
+  /** May be controlled by hand from here. Not there for an old app. */
+  control?: boolean
 }
 
 export interface NewSandbox {
@@ -236,6 +238,8 @@ export const screenSocket = (id: string) =>
   `${socketBase()}${at(id)}/ports/6080/`
 export const windowSocket = (computer: string, window: string) =>
   `${socketBase()}/computers/${computer}/windows/${window}/live`
+export const controlSocket = (computer: string, window: string) =>
+  `${socketBase()}/computers/${computer}/windows/${window}/control`
 /** The screen now. Looking neither wakes a desktop nor keeps it awake. */
 export const pictureUrl = (id: string) => `/v1${at(id)}/screen?at=${Date.now()}`
 export const snapshotUrl = (id: string) =>

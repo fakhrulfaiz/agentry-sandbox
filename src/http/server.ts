@@ -289,6 +289,7 @@ export const ROUTES: Route[] = [
   { method: 'DELETE', openapi: '/v1/computers/{id}' },
   { method: 'POST', openapi: '/v1/computers/{id}/stop' },
   { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/live' },
+  { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/control' },
   { method: 'POST', openapi: '/v1/computers/{id}/windows/{window}/act' },
   { method: 'POST', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes' },
@@ -1094,16 +1095,23 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         else if (known === undefined) rejectUpgrade(socket, 503, 'unavailable', 'try again')
         return
       }
-      const view = /^\/v1\/computers\/(cmp_[0-9a-f]+)\/windows\/(win_[a-z0-9]+)\/live$/.exec(url.pathname)
+      const view = /^\/v1\/computers\/(cmp_[0-9a-f]+)\/windows\/(win_[a-z0-9]+)\/(live|control)$/.exec(url.pathname)
       if (view) {
         try {
-          const { owner, by, may } = await ownerOf(req, url.pathname, true)
-          const no = refusedBy(may, 'GET', url.pathname, true)
+          const { owner, by, may, cookie, name } = await ownerOf(req, url.pathname, true)
+          const hands = view[3] === 'control'
+          // The person at that computer has the last word; an access key alone does not even get to ask.
+          if (hands && !cookie) return rejectUpgrade(socket, 403, 'forbidden', 'control by hand is for the page only')
+          const no = refusedBy(may, 'GET', url.pathname, !hands)
           if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
           if (!mayWindow(may, computers.programOf(view[1]!, view[2]!) ?? '')) throw new ComputerNotFound('window not found')
           guests.add(socket, by)
-          await computers.watch(owner, view[1]!, view[2]!, req, socket, head)
+          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, req, socket, head))
+          const on = computers.nameOf(owner, view[1]!, view[2]!)
+          await computers.control(owner, view[1]!, view[2]!, req, socket, head)
+          activity.add({ owner, by: name, via: 'page', did: 'Asked for control by hand', ...(on ? { on } : {}) })
         } catch (e) {
+          if (e instanceof NotDone) return rejectUpgrade(socket, 409, 'not_done', e.message)
           if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)
           rejectUpgrade(socket, 404, 'not_found', e instanceof Error ? e.message : String(e))
         }

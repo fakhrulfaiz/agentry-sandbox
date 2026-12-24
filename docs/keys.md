@@ -41,6 +41,18 @@ In development, add `AGENTRY_SANDBOX_ADMIN_OWNER=dev` to that `.env` to also see
 
 To take it back, press **Revoke** in its row. What uses it stops working at once.
 
+#### A key that may do less
+
+A key may do everything its user may, unless you choose less when you make it, or with **Change** in its row:
+
+| | |
+|---|---|
+| **Sandboxes** | Use, or nothing. It counts for desktops, snapshots and templates too |
+| **Windows of own computers** | Look and use, only look, or nothing |
+| **Only these programs** | Windows of these programs and their dialogs, such as `EXCEL.EXE`. Empty means all that you ticked |
+
+For example, a key for an agent that only fills in your Excel sheet: Sandboxes **Nothing**, windows **Look and use**, programs `EXCEL.EXE`. Such a key can neither connect nor remove a computer.
+
 ## Tokens from others
 
 Where to put them: **Places**, **Add a place**, choose the kind, paste, then **Test the connection** and **Save**. Each form has the same steps under **Where do I get this?** The token is stored encrypted and never shown again.
