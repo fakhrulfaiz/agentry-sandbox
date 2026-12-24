@@ -63,6 +63,7 @@ export function tidy(tree) {
 }
 
 export class Refused extends Error {}
+const LEAVES = 'This key leaves the window, so it is not allowed.'
 const HELD = 'The person has control of this computer right now. Wait, and read the window again after.'
 const whole = (n, from, to) => Number.isInteger(n) && n >= from && n <= to
 
@@ -74,7 +75,7 @@ export function parseKey(text) {
   const modifiers = [...new Set(words.map((w) => MODIFIERS.get(w)))]
   if (!key || modifiers.includes(undefined)) throw new Refused('This key is not known or not allowed. Use names such as Return, Tab, Escape, Down, F5, ctrl+s or ctrl+shift+Tab.')
   const has = (m) => modifiers.includes(m)
-  if ((has('alt') && (key === 'tab' || key === 'escape')) || (has('ctrl') && (key === 'escape' || has('alt')))) throw new Refused('This key leaves the window, so it is not allowed.')
+  if ((has('alt') && (key === 'tab' || key === 'escape')) || (has('ctrl') && (key === 'escape' || has('alt')))) throw new Refused(LEAVES)
   return { key, modifiers }
 }
 
@@ -83,10 +84,11 @@ export function parseKey(text) {
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
  *   toPicture(png: Buffer, largest: number): { data: string, width: number, height: number, from: { width: number, height: number } },
- *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number, dialogs(id: string): { id: string, title: string }[], onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
- * }} o
+ *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
+ * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
+ * that leave the window on this system, besides those `parseKey` knows.
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
   let last = Promise.resolve()
@@ -238,7 +240,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   }
   /** What the person copied may be a password, and what is pasted into a window an agent can read. */
   function refusePaste() {
-    if (!mayPaste() && (copied === undefined || clipboard() !== copied)) throw new Refused('Pasting is off, because the clipboard has something the person copied. Use computer_type for text, or copy it yourself first. The person can allow it in Agentry Link.')
+    if (!mayPaste() && (copied === undefined || clipboard() !== copied)) throw new Refused(`Pasting is off, because the clipboard ${clipboard() === undefined ? 'may have' : 'has'} something the person copied. Use computer_type for text${clipboard() === undefined ? '' : ', or copy it yourself first'}. The person can allow it in Agentry Link.`)
   }
   const actions = {
     async click(w, a) {
@@ -275,6 +277,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     },
     async key(w, a) {
       const { key, modifiers } = parseKey(a.key)
+      if (leaves(key, modifiers)) throw new Refused(LEAVES)
       const ctrl = modifiers.includes('ctrl')
       if (ctrl && key === 'v') refusePaste()
       const before = clipboard()
@@ -371,7 +374,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       log()
       const { now, r } = await settled(w)
       const opened = dialogs(id).filter((d) => !before.has(d.id))
-      const note = [...told, ...opened.map((d) => `This opened another window, which you can use too: ${d.id} "${d.title}".`)].filter(Boolean).join(' ')
+      const note = [...told, ...opened.map((d) => (d.shared === false ? 'This opened another window, which is not shared. If you need it, ask the person to share it.' : `This opened another window, which you can use too: ${d.id} "${d.title}".`))].filter(Boolean).join(' ')
       const without = (why) => ({ title: w.title, app: w.app, note: `${why} ${note}`.trim() })
       if (!now) return without('Done. The window is closed now, or not shared any more.')
       if (now.minimized) return without('Done. The window is minimized now.')

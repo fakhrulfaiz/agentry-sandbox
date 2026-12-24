@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// Agentry Link for Linux: the same as the Windows app (../main.mjs), in a terminal. The person picks windows by number; the
+// list of shared windows, the rules for agents, the driver and the connection are the same files.
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, hostname } from 'node:os'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import WebSocket from 'ws'
+import { createActing, Refused } from '../acting.mjs'
+import { serviceAddress } from '../address.mjs'
+import { createConnection, link } from '../connection.mjs'
+import { createDriver } from '../driver.mjs'
+import { createKeep } from '../keep.mjs'
+import { createShares } from '../shares.mjs'
+import { createAllowed } from './allowed.mjs'
+import { createDesktop, isTerminal } from './desktop.mjs'
+import { toPicture } from './picture.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const DRIVER = join(HERE, '..', 'driver', 'cua-driver')
+const HELPER = join(HERE, '..', 'driver', 'wayland-helper', 'install.sh')
+const CONFIG = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+/** Written by the driver when the person has allowed keys and the mouse. */
+const ALLOWED = join(CONFIG, 'cua-driver', 'libei-persistent.token')
+const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
+const UUID = 'winrects@cua'
+const LOOK_MS = 1_000
+/** The newest GNOME the driver's helper runs in. In 50 it ended whole sessions, so it refuses to start there. */
+const NEWEST_GNOME = 49
+/** Keys GNOME takes for itself with Alt: menus, the box that runs a command, moving and closing up windows. */
+const ALT_KEYS = new Set(['space', 'f1', 'f2', 'f6', 'f7', 'f8', 'f9', 'f10'])
+
+const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+const say = (...lines) => console.log(lines.join('\n'))
+const stop = (text) => { console.error(text); process.exit(1) }
+/** The file holds the key as it is, so it is for this user only, like a key of SSH. */
+const keep = createKeep({ dir: join(CONFIG, 'agentry-link'), safeStorage: { encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() } })
+const desktop = createDesktop()
+
+function running() {
+  try {
+    const pid = Number(readFileSync(RUNNING, 'utf8'))
+    return pid > 1 && /agentry-link|linux\/main\.mjs/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8')) ? pid : undefined
+  } catch { return undefined }
+}
+
+/** Ends with words for the person when this desktop cannot be used. */
+async function ready() {
+  if (Number(process.versions.node.split('.')[0]) < 22) stop('Agentry Link needs Node 22 or newer.')
+  if (process.platform !== 'linux') stop('This is Agentry Link for Linux.')
+  if (!existsSync(DRIVER)) stop('The CUA driver is missing. Install Agentry Link again.')
+  if (!process.env.DBUS_SESSION_BUS_ADDRESS || !(process.env.WAYLAND_DISPLAY || process.env.DISPLAY)) stop('Start this in a terminal on the desktop, not over SSH.')
+  if (await desktop.helper()) return
+  let gnome
+  try { gnome = Number(/(\d+)/.exec(execFileSync('gnome-shell', ['--version'], { encoding: 'utf8' }))?.[1]) } catch { /* not GNOME */ }
+  if (!gnome) stop('Agentry Link for Linux needs the GNOME desktop.')
+  if (gnome > NEWEST_GNOME) stop(`This computer has GNOME ${gnome}. Agentry Link works up to GNOME ${NEWEST_GNOME}: the part that reads windows is not safe on newer ones yet.`)
+  stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+}
+
+/** Takes the helper out of one of the two lists of GNOME. */
+function dropFrom(key) {
+  const now = spawnSync('gsettings', ['get', 'org.gnome.shell', key], { encoding: 'utf8' }).stdout ?? ''
+  if (!now.includes(`'${UUID}'`)) return
+  const rest = [...now.matchAll(/'([^']*)'/g)].map((m) => m[1]).filter((id) => id !== UUID)
+  spawnSync('gsettings', ['set', 'org.gnome.shell', key, `[${rest.map((id) => `'${id}'`).join(', ')}]`], { stdio: 'ignore' })
+}
+
+async function setup() {
+  if (await desktop.helper()) return say('The helper runs already. Type: agentry-link')
+  say('This adds the GNOME extension "WinRects" (winrects@cua) of the CUA driver for you. It tells the names and places of your windows,',
+    'and takes the picture of one. Any program you run can ask it, so remove it when you stop using Agentry Link: agentry-link remove')
+  if (!/^y(es)?$/i.test((await ask('Add it? (y/n) ')).trim())) return
+  // GNOME remembers one that was turned off, and that wins.
+  dropFrom('disabled-extensions')
+  if (spawnSync('bash', [HELPER], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) stop('It could not be added.')
+  say('Added. Log out and in once, then type: agentry-link')
+}
+
+function remove() {
+  // Agentry's desktop app uses the same helper and permission for its screen.
+  say('If the Agentry app on this computer uses your screen, it needs the helper and the permission too.')
+  dropFrom('enabled-extensions')
+  rmSync(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'gnome-shell', 'extensions', UUID), { recursive: true, force: true })
+  rmSync(ALLOWED, { force: true })
+  keep.forget()
+  say('Removed: the GNOME extension, the permission for keys and the mouse, and the connection.')
+}
+
+function ask(question) {
+  const lines = createInterface({ input: process.stdin, output: process.stdout })
+  return new Promise((done) => {
+    lines.on('close', () => done(''))
+    lines.question(question, (answer) => { done(answer); lines.close() })
+  })
+}
+
+async function connect(address, code) {
+  const where = serviceAddress(address ?? await ask('Address of your Agentry Sandbox: '))
+  if (where.problem) stop(where.problem)
+  const made = await link({ fetch, origin: where.origin, code: code ?? await ask('Code from the page (Computers, Connect a computer): '), name: hostname() })
+  if (made.problem) stop(made.problem)
+  keep.write({ origin: where.origin, name: made.name, key: made.key })
+  say(`Connected to ${where.origin} as ${plain(made.name)}. Now type: agentry-link`)
+}
+
+async function run() {
+  await ready()
+  const connected = keep.read()
+  if (!connected) stop('Not connected yet. On the page of Agentry Sandbox, open Computers and press Connect a computer. Then type: agentry-link connect')
+  if (running()) stop('Agentry Link runs already, in another terminal. To stop it: agentry-link stop')
+  writeFileSync(RUNNING, String(process.pid), { mode: 0o600 })
+  process.on('exit', () => rmSync(RUNNING, { force: true }))
+
+  let stops = 0
+  let state = ''
+  /** The numbers the person sees now. */
+  let shown = []
+  let connection
+  const shares = createShares({ look: desktop.look, onChange: () => sayWindows() })
+  Object.assign(process.env, { CUA_DRIVER_RS_ENABLE_WAYLAND: '1' })
+  const home = join(CONFIG, 'agentry-link', 'driver')
+  mkdirSync(home, { recursive: true })
+  const plainDriver = createDriver({ path: DRIVER, home, onEnd: () => acting.forget() })
+  const allowed = () => existsSync(ALLOWED)
+  const acting = createActing({
+    driver: createAllowed({ driver: plainDriver, allowed }),
+    target: shares.target,
+    toPicture,
+    mayFront: () => true,
+    mayPaste: () => keep.settings().paste,
+    // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
+    clipboard: () => undefined,
+    leaves: (key, modifiers) => modifiers.includes('alt') && ALT_KEYS.has(key),
+    /** Linux does not say which window opened another, so nothing is shared by itself, as dialogs are on Windows. */
+    dialogs: (id) => {
+      const of = shares.list().find((w) => w.id === id)
+      const mine = new Set(shares.list().map((w) => w.handle))
+      return desktop.list().filter((w) => of && w.title && !mine.has(w.handle)).map((w) => ({ id: `other-${w.handle}`, title: '', shared: false }))
+    },
+    onAct(_window, what) { if (what) note(`Agent, in ${plain(what.app)}: ${plain(what.did)}`) },
+  })
+
+  let lost = false
+  async function look() {
+    try {
+      await desktop.refresh()
+      if (lost) note('GNOME answers again.')
+      lost = false
+    } catch {
+      desktop.lost()
+      if (!lost) note('GNOME does not answer. Nothing is shared now.')
+      lost = true
+    }
+    shares.refresh()
+  }
+  async function act({ ask: id, window, action }) {
+    const to = connection
+    let answer
+    // What an action opens or closes is seen sooner.
+    const often = setInterval(() => void look(), 250)
+    try {
+      await look()
+      answer = await acting.act(window, action ?? {})
+    } catch (error) {
+      answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }
+    } finally {
+      clearInterval(often)
+    }
+    to?.say({ type: 'done', ask: id, ...answer })
+  }
+
+  function sayWindows() {
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
+  }
+  function stopAll(why) {
+    acting.stop()
+    shares.stop()
+    note(why)
+  }
+  function heard(m) {
+    if (m.type === 'hello') {
+      stops = 0
+      sayWindows()
+    } else if (m.type === 'act') void act(m)
+    // There is no video yet: the page says that there is no picture.
+    else if (m.type === 'watch') connection.say({ type: 'gone', window: m.window })
+    else if (m.type === 'stop') {
+      stops = Number(m.stops) || 0
+      stopAll('Stopped from the page. Nothing is shared.')
+      sayWindows()
+    }
+  }
+
+  // ---- the terminal ---------------------------------------------------------
+  const lines = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' })
+  function note(text) {
+    process.stdout.write('\r\x1b[K')
+    say(text)
+    lines.prompt(true)
+  }
+  function list() {
+    const shared = new Set(shares.list().map((w) => w.handle))
+    shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
+    say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No windows are open.']), '',
+      `number: share it, or stop sharing it   s: stop sharing all   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`,
+      `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`)
+    lines.prompt()
+  }
+  /** Makes GNOME ask now, while the person is here, and not in the middle of an agent's work. */
+  async function allowKeys() {
+    if (allowed()) return note('Keys and the mouse are allowed already.')
+    await look()
+    const mine = desktop.list().find((w) => w.focused)
+    if (!mine) return note('Click this terminal first, then type k again.')
+    note('GNOME asks you now. Turn on "Allow Remote Interaction", then press Share. You have 10 seconds.')
+    const at = { pid: mine.pid, window_id: mine.handle }
+    await plainDriver.call('press_key', { ...at, key: 'shift', delivery_mode: 'foreground' }).catch(() => {})
+    if (!allowed()) plainDriver.stop()
+    note(allowed() ? 'Allowed. GNOME will not ask again.' : 'Not allowed yet. Type k to be asked again.')
+  }
+  lines.on('line', async (line) => {
+    const typed = line.trim().toLowerCase()
+    if (typed === 'q') return end()
+    if (typed === 's') return stopAll('Stopped. Nothing is shared.')
+    if (typed === 'k') return allowKeys()
+    if (typed === 'p') {
+      keep.set({ paste: !keep.settings().paste })
+      return note(keep.settings().paste ? 'Agents may paste what you copied. It could be a password.' : 'Agents cannot paste.')
+    }
+    await look()
+    if (typed !== '') {
+      const w = /^\d+$/.test(typed) ? shown[Number(typed) - 1] : undefined
+      if (!w) return note('Type a number from the list, or one of the letters below it.')
+      const s = shares.list().find((x) => x.handle === w.handle)
+      if (s) shares.untick(s.id)
+      else if (!shares.tick(w.handle, '')) return note('That window is closed now.')
+      if (!s && !allowed()) say('Shared. Agents can read it, press its buttons and fill its fields. Type k to allow keys and the mouse too.')
+    }
+    list()
+  })
+  let over = false
+  function end() {
+    if (over) return
+    over = true
+    acting.stop()
+    connection?.close()
+    lines.close()
+    say('Agentry Link has ended. Nothing is shared.')
+    setTimeout(() => process.exit(0), 200)
+  }
+  lines.on('close', end)
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, end)
+  process.on('SIGUSR1', () => stopAll('Stopped. Nothing is shared.'))
+
+  await look()
+  connection = createConnection({
+    WebSocket, origin: connected.origin, key: connected.key, onMessage: heard,
+    onState(next) {
+      if (next === 'connected' || (next === 'connecting' && state === 'connected')) note(next === 'connected' ? `Connected to ${connected.origin}.` : 'The connection is lost. Trying again.')
+      state = next
+      if (next !== 'removed') return
+      keep.forget()
+      say('This computer was removed on the page. Connect it again with a new code: agentry-link connect')
+      end()
+    },
+  })
+  setInterval(() => void look(), LOOK_MS)
+  list()
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined) await run()
+else if (command === 'setup') await setup()
+else if (command === 'connect') await connect(...rest)
+else if (command === 'stop') {
+  const pid = running()
+  if (pid) process.kill(pid, 'SIGUSR1')
+  say(pid ? 'Stopped. Nothing is shared.' : 'Agentry Link does not run.')
+} else if (command === 'remove') remove()
+else say('agentry-link            choose windows and start',
+  'agentry-link setup      once: adds the helper to GNOME',
+  'agentry-link connect    connects this computer to your Agentry Sandbox',
+  'agentry-link stop       stops sharing, from another terminal or a keyboard shortcut',
+  'agentry-link remove     removes the helper, the permission and the connection')

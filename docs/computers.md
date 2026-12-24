@@ -63,6 +63,31 @@ After a restart of the app nothing is ticked.
 - When the laptop's screen is off, Windows draws only a few pictures a second, so the video is slow. When the laptop sleeps, it stops.
 - There is no sound. A dialog is a window of its own in the list, so it is not in the picture of its window.
 
+## A Linux computer
+
+Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 to 49 (`gnome-shell --version`; Fedora 43 has 49), and somebody signed in to it.
+
+1. Install it: `sudo dnf install ./agentry-link-<version>-1.x86_64.rpm` ([build it](development.md#agentry-link)).
+2. `agentry-link setup`, once. It adds a small GNOME extension that reads and pictures windows. Log out and in after.
+3. `agentry-link connect <address>`, and type the code from the page.
+4. `agentry-link`. Type the number of a window to share it, and again to stop.
+5. Type `k`, once. GNOME asks if keys and the mouse may be used: turn on **Allow Remote Interaction**, then press **Share** within 10 seconds.
+
+Without step 5 agents can still read a window, press its buttons and fill its fields.
+
+What is different from Windows:
+
+| | Windows | Linux |
+|---|---|---|
+| Live video, and control by hand from the page | Yes | Not yet |
+| A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
+| Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
+| Terminals | You are warned | Never offered |
+| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop`, which you can put on a keyboard shortcut in GNOME's settings |
+| Updates | By itself, when signed | Install the newer `.rpm` |
+
+`agentry-link remove` takes out the extension, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+
 ## Another computer than the one of the service
 
 The app accepts `https` addresses, and `http` only for its own computer (`http://127.0.0.1:3090`). With [Tailscale](https://tailscale.com) on both computers, `tailscale serve --bg 3090` on the service's computer gives an `https` address that only your own devices reach. Open the page at that address, so that the dialog shows it too. The connection goes out from the laptop, so no port is opened there.

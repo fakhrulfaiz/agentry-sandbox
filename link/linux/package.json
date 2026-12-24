@@ -1,0 +1,16 @@
+{
+  "name": "agentry-link-linux",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets agents use windows you choose on this Linux computer, through your Agentry Sandbox. Runs in a terminal.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.node-test.mjs",
+    "build": "./build.sh"
+  },
+  "dependencies": {
+    "jpeg-js": "0.4.4",
+    "pngjs": "7.0.0",
+    "ws": "8.23.4"
+  }
+}

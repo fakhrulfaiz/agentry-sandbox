@@ -30,6 +30,13 @@ npm run build            # makes dist/win-unpacked, a folder that runs as it is
 npm run build:installer  # makes dist/Agentry-Link-Setup-<version>.exe; on Windows, or elsewhere with Wine
 ```
 
+For Linux, in `link/linux` (Node 24 and Docker):
+
+```sh
+npm ci --ignore-scripts && npm test
+npm run build            # makes dist/agentry-link-<version>-1.x86_64.rpm
+```
+
 Signing and releases: [link/README.md](../link/README.md#signing-and-releases).
 
 ## The code
@@ -45,7 +52,7 @@ Signing and releases: [link/README.md](../link/README.md#signing-and-releases).
 | `images/` | The images: standard, browser, desktop, envd, network, virtual machines, DeepSeek Harness's helper |
 | `src/computers.ts` | Connected computers: codes, keys, and passing their video on |
 | `web/` | The page |
-| `link/` | Agentry Link, the Windows app |
+| `link/` | Agentry Link, the Windows app; `link/linux/` is the one for Linux |
 
 ## Images
 

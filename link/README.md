@@ -56,3 +56,4 @@ Installed apps accept only updates signed by the publisher they were built with.
 | `windows.mjs` | What Windows says about a window |
 | `update.mjs` | Self-update: when it is on, and what may be installed |
 | `ui/` | The window with the list |
+| `linux/` | Agentry Link for Linux, in a terminal. It uses `shares.mjs`, `acting.mjs`, `driver.mjs`, `connection.mjs`, `address.mjs` and `keep.mjs` from here. Its own: `desktop.mjs` (what GNOME says about windows), `allowed.mjs` (the person's permission for keys), `parts.mjs` (names of parts as on Windows), `picture.mjs`, `main.mjs` (the terminal), `build.sh` (the driver's version and checksum, and the `.rpm`) |
