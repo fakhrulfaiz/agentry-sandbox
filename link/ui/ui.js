@@ -38,6 +38,10 @@ function draw() {
   if (!state) return
   at('connect').hidden = state.state !== 'off' && state.state !== 'removed'
   at('linked').hidden = !at('connect').hidden
+  at('update').hidden = !state.update
+  at('version').textContent = state.update ? `Version ${state.update} is ready` : ''
+  at('restart').disabled = state.shared.length > 0 || !!state.busyWith
+  at('restart').title = at('restart').disabled ? 'Stop sharing first' : ''
   if (state.state === 'removed') at('problem').textContent = state.note
   at('dot').className = state.state === 'connected' ? 'on' : ''
   at('where').textContent = state.state === 'connected' ? `Connected to ${state.address}` : `Connecting to ${state.address}…`
@@ -81,6 +85,7 @@ at('connect').onsubmit = async (event) => {
   if (!at('problem').textContent) at('code').value = ''
   void look()
 }
+at('restart').onclick = () => void link.update()
 at('leave').onclick = () => void link.leave()
 at('stop').onclick = () => void link.stop()
 at('front').onchange = () => void link.front(at('front').checked)

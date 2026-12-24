@@ -12,6 +12,7 @@ import { createConnection, link } from './connection.mjs'
 import { createDriver } from './driver.mjs'
 import { createKeep } from './keep.mjs'
 import { createShares } from './shares.mjs'
+import { startUpdate } from './update.mjs'
 import { createWatching } from './watching.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -41,6 +42,8 @@ async function run() {
   let busyWith
   /** What agents did, newest first. Kept only while the app runs, and never the text they typed. */
   let did = []
+  /** Only in a signed, installed copy. */
+  let update
 
   const shares = createShares({ look, dialogsOf, onChange: changed })
   const capture = hidden()
@@ -213,7 +216,7 @@ async function run() {
     void ui.loadFile(join(HERE, 'ui', 'index.html'))
   }
   const view = () => ({
-    state, note, address: connected?.origin, name: connected?.name, watched: watching.ids(), busyWith, did, ...keep.settings(),
+    state, note, update: update?.ready(), address: connected?.origin, name: connected?.name, watched: watching.ids(), busyWith, did, ...keep.settings(),
     shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
   })
   function tell() { if (ui && !ui.isDestroyed()) ui.webContents.send('state', view()) }
@@ -252,6 +255,7 @@ async function run() {
   })
   answers('untick', (id) => shares.untick(id))
   answers('stop', stop)
+  answers('update', () => update?.install())
   answers('front', (on) => { keep.set({ front: on === true }); tell() })
   answers('paste', (on) => { keep.set({ paste: on === true }); tell() })
 
@@ -280,4 +284,5 @@ async function run() {
   drawTray()
   if (connected) open()
   show()
+  update = await startUpdate({ app, busy: () => shares.list().length > 0 || Boolean(busyWith), onChange: tell })
 }

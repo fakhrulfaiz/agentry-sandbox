@@ -26,8 +26,11 @@ The Windows app of [your own computer](computers.md) is in `link/`, with its own
 ```sh
 cd link && npm ci --ignore-scripts --os=win32 --cpu=x64
 npm test
-npm run build          # makes dist/win-unpacked, a folder that runs as it is
+npm run build            # makes dist/win-unpacked, a folder that runs as it is
+npm run build:installer  # makes dist/Agentry-Link-Setup-<version>.exe; on Windows, or elsewhere with Wine
 ```
+
+Signing and releases: [link/README.md](../link/README.md#signing-and-releases).
 
 ## The code
 

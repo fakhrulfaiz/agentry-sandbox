@@ -1,7 +1,7 @@
 {
   "name": "agentry-link",
   "productName": "Agentry Link",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Shows windows you choose on this computer to your Agentry Sandbox",
   "author": "fakhrulfaiz",
@@ -10,9 +10,12 @@
   "scripts": {
     "test": "node --test tests/*.node-test.mjs",
     "driver": "node scripts/driver.mjs",
-    "build": "node scripts/driver.mjs && electron-builder --win --dir --config electron-builder.config.mjs"
+    "build": "node scripts/driver.mjs && electron-builder --win --dir --publish never --config electron-builder.config.mjs",
+    "build:installer": "node scripts/driver.mjs && electron-builder --win nsis --publish never --config electron-builder.config.mjs"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
+    "js-yaml": "4.3.3",
     "koffi": "3.5.1",
     "ws": "8.23.4"
   },

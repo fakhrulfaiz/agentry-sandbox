@@ -60,6 +60,18 @@ With [Agentry Link](computers.md) a computer shows windows to its owner, and let
 - The code works once, for 10 minutes. After it the app has a key that opens only this connection. The service keeps its SHA-256 hash; on the computer Windows encrypts it.
 - A shared window shows all that is in it: other tabs of a browser, a password you make visible.
 
+### Updates of Agentry Link
+
+The app can click and type on your computer, so it takes an update only when all of this holds:
+
+- The app itself is signed and installed. Otherwise updating is off.
+- It comes over HTTPS from one release of this repository (`link-update`), whose address is fixed in the app.
+- The version is newer than the one that runs.
+- Windows finds the installer's signature good, the signer is the publisher of the app, and the file itself says it is Agentry Link of that version. Another program or an older version signed by the same publisher is refused.
+- You press **Restart and update** while nothing is shared. The file is checked again just before it runs.
+
+What this does not stop: whoever holds the signing key can make an update that the app accepts, and whoever can change this repository's releases can keep a newer version from you. A program that already runs as you can change the installed app, which needs no administrator.
+
 ## Who sees what
 
 Each sandbox, snapshot and connected computer belongs to one owner. Those of others answer 404, as if they did not exist. An access key belongs to one owner; an admin key also manages everything. A key of the whole service (`AGENTRY_SANDBOX_API_KEYS`) may name any owner, so give it to programs like the Agentry API and not to people.

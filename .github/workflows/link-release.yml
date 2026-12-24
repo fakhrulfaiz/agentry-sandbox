@@ -1,0 +1,110 @@
+# Releases Agentry Link, the Windows app, signed. Started by hand from main, or by a tag link-v<version> that names
+# link/package.json "version". It makes two GitHub releases, neither marked "latest" (that is the service's):
+#   link-v<version>   the installer, for people
+#   link-update       what installed apps look at (link/update.mjs); only the newest latest.yml, older installers stay
+# It fails without signing settings (link/README.md).
+name: Link release
+
+on:
+  push:
+    tags: ['link-v*']
+  workflow_dispatch:
+
+concurrency:
+  group: link-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/link-v')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # The signing secrets belong here, where a reviewer can be required.
+    environment: link-release
+    defaults:
+      run:
+        shell: bash
+        working-directory: link
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: The tag names the version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "link-v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, but link/package.json says $version."
+            exit 1
+          fi
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Build the signed installer
+        run: npm run build:installer
+        env:
+          LINK_RELEASE: '1'
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+      - name: Windows accepts the signatures, and the app knows whose to expect
+        shell: powershell
+        run: |
+          foreach ($file in @(Get-ChildItem dist/*.exe) + @(Get-Item 'dist/win-unpacked/Agentry Link.exe')) {
+            $status = (Get-AuthenticodeSignature -LiteralPath $file.FullName).Status
+            if ($status -ne 'Valid') { throw "$($file.Name): signature $status" }
+          }
+          if (-not (Select-String -Path dist/win-unpacked/resources/app-update.yml -Pattern '^publisherName:' -Quiet)) { throw 'The app would not update itself: no publisher name.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: link
+          path: |
+            link/dist/Agentry-Link-Setup-*.exe
+            link/dist/Agentry-Link-Setup-*.exe.blockmap
+            link/dist/latest.yml
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the two releases
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: link
+      - name: GitHub releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^version: //p' latest.yml)
+          installer="Agentry-Link-Setup-$version.exe"
+          if gh release view "link-v$version" >/dev/null 2>&1; then
+            echo "::error::Agentry Link $version is already released. After a run that stopped half way, delete that release and run again."
+            exit 1
+          fi
+          # Installed apps take only a newer version, so an older one in the feed would stop their updates.
+          gh release view link-update >/dev/null 2>&1 || gh release create link-update --target "$GITHUB_SHA" --latest=false --title 'Agentry Link update feed' --notes 'Installed copies of Agentry Link look here for updates. Download the app from the newest "Agentry Link" release.'
+          if gh release download link-update --pattern latest.yml --output feed.yml 2>/dev/null; then
+            now=$(sed -n 's/^version: //p' feed.yml)
+            if [ "$(printf '%s\n%s\n' "$now" "$version" | sort -V | tail -1)" != "$version" ]; then
+              echo "::error::The feed already has $now, which is newer than $version."
+              exit 1
+            fi
+          fi
+          gh release create "link-v$version" --target "$GITHUB_SHA" --latest=false --title "Agentry Link $version" --notes 'Agentry Link for Windows. How to use it: docs/computers.md.' "$installer"
+          # The list last, when what it names is there.
+          gh release upload link-update "$installer" "$installer.blockmap" --clobber
+          gh release upload link-update latest.yml --clobber

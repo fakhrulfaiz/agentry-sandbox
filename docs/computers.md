@@ -11,7 +11,7 @@ You cannot control them from the page yet, only watch.
 3. Copy both into the app. The code works once, for 10 minutes.
 4. Tick a window in the app. It appears on the page; press it to watch.
 
-Use Chrome or Edge to watch. Windows may warn at the first start, because the app is not signed: press **More info**, then **Run anyway**.
+Use Chrome or Edge to watch. Windows may warn about an app that is not signed, or that few people have run yet: press **More info**, then **Run anyway**.
 
 ## Let Claude use a window
 
@@ -52,8 +52,12 @@ After a restart of the app nothing is ticked.
 
 The app accepts `https` addresses, and `http` only for its own computer (`http://127.0.0.1:3090`). With [Tailscale](https://tailscale.com) on both computers, `tailscale serve --bg 3090` on the service's computer gives an `https` address that only your own devices reach. Open the page at that address, so that the dialog shows it too. The connection goes out from the laptop, so no port is opened there.
 
-## Get the app
+## Install and update
 
-There is no download yet. [Build it](development.md#agentry-link), and copy the folder `link/dist/win-unpacked` to the laptop.
+There is no download yet. When there is, it is `Agentry-Link-Setup-<version>.exe` on the newest **Agentry Link** release of this repository. Until then, [build it](development.md#agentry-link).
+
+- The installer is for your user only and never asks for an administrator. Your connection and settings stay through updates, and after an uninstall.
+- A signed, installed app looks for a newer version when it starts and every 4 hours, and downloads it. It then says **Version … is ready**; nothing is installed until you press **Restart and update**, which works only while nothing is shared. After the restart nothing is ticked, as always.
+- An app that is not signed, or that runs from the folder `win-unpacked`, never updates itself. Install the newer one over it.
 
 What the service sees and keeps: [Security](security.md#your-own-computers).

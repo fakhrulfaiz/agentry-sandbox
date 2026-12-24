@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-24: **Agentry Link 0.2.0 has an installer and updates itself.** `npm run build:installer` makes a per-user installer that needs no administrator. A signed, installed copy downloads newer versions from the releases of Link only and installs one when you press **Restart and update**, never while a window is shared. Signing settings come from the environment; without them the build is unsigned and does not update. No signed release exists yet. New workflow **Link release**.
+
 ## 0.6.0 - 2026-12-24
 
 - 2026-12-24: Security: `ws` 8.23.4 in the service and in Agentry Link, for three known problems of older versions (memory use, and a leak of small pieces of memory).
