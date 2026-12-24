@@ -2,7 +2,7 @@
 
 Let Claude Code use windows of your own Windows laptop, and watch them on the page of Agentry Sandbox. A small app on the laptop, **Agentry Link**, connects them. You choose which windows; all others stay private.
 
-You cannot control them from the page yet, only watch.
+You can also take control of a window yourself, from the page.
 
 ## Connect a computer
 
@@ -24,14 +24,29 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 | `computer_list` | Your computers and the ticked windows |
 | `computer_read` | One window: its parts as text, and a picture |
 | `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
+| `computer_steps` | Up to 10 of these with one call, which is much faster. It ends early when one does not work or something opens |
 
-- **Any agent with an access key of yours can use a ticked window**, as you could. Untick it when the work is done.
+- **Any agent with an access key of yours can use a ticked window**, as you could, unless the key [may do less](keys.md#a-key-that-may-do-less). Untick it when the work is done.
 - **Excel** works by cell names, not by aiming. A table of 14 days takes about 12 seconds. The app reads the cells back and types again what Excel missed. Charts, pictures and dragging still need positions, so they are less exact.
 - Dialogs of a ticked window, such as "Save as", are included.
 - Some programs, such as Chrome, take typing only in front. The app then brings the window forward for a moment. Turn off **May bring a window to the front** if that disturbs you; those programs then refuse typing and keys.
 - An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
-- **What agents did** in the app lists each action, without the typed text.
+- **What was done** in the app lists each action, without the typed text. **Activity** on the page also says with which key.
 - Programs that run as administrator cannot be used.
+
+## Control a window yourself
+
+1. In the app, turn on **May be controlled from the page**. It is off again after each start of the app.
+2. On the page, open the window and press **Take control**.
+3. The first time, the laptop asks if it may. Press **Allow** there if both show the same number. The browser is then allowed until **Stop sharing**, a restart of the app, or 12 hours.
+
+Your mouse and keyboard now work in that window, with the real mouse of the laptop, so nobody else can use it meanwhile. The window has an orange border and a bar with **Stop**. Agents wait, and must read the window again after.
+
+- Give it back with **Give back**, or hold Esc for 2 seconds. It also ends after 2 minutes without use, when the laptop is locked, or when the connection is lost.
+- Somebody who uses the laptop comes first: the page then waits 2 seconds.
+- A dialog, such as "Save as", is a window of its own. Its button appears at the top; press it to go on there.
+- The Windows key, Alt+Tab, Ctrl+Esc and Ctrl+Alt with another key are refused. The browser keeps some keys for itself, such as Ctrl+W.
+- The page must be open at an `https` address, or at `http://127.0.0.1` on the service's own computer.
 
 ## Stop
 

@@ -49,7 +49,7 @@ async function run() {
   const capture = hidden()
   const watching = createWatching({
     source: shares.source,
-    start: (id, source) => capture.webContents.send('start', id, source),
+    start: (id, source) => capture.webContents.send('start', id, source, powerMonitor.isOnBatteryPower() ? 15 : 30),
     end: (id) => capture.webContents.send('end', id),
     whole: (id) => capture.webContents.send('whole', id),
     gone: (window) => connection?.say({ type: 'gone', window }),

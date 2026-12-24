@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 2026-12-24: **Take control of a window of your own computer by hand, from the page.** Off until you turn it on in Agentry Link, and each browser is allowed once on that computer, by a number both show. What you type is sealed for the app, so the service cannot read it. Needs the new Agentry Link. New route `/v1/computers/{id}/windows/{window}/control`. See [`docs/computers.md`](docs/computers.md#control-a-window-yourself).
+- 2026-12-24: **Agents are faster.** `computer_steps` and `desktop_steps` do up to 10 things with one call. Agentry Link goes on once a window has changed and keeps still, not always after half a second, and an action can skip its picture. The live picture has 30 pictures a second, 15 on battery.
+- 2026-12-24: **Agents click by name in the browser of a desktop.** New tool `desktop_read`; `desktop_click` and `desktop_type` take a part of the page or its words. It works in desktops made before.
+- 2026-12-24: **An access key can be limited**: no sandboxes, windows of your own computers only to look at, or only those of some programs. Keys made before may do everything, as they did. `may` in `POST` and `PUT /v1/admin/keys`.
+- 2026-12-24: **Activity** on the page, and `GET /v1/activity`: what was done, with which key, for 30 days. It never holds typed text, arguments of commands or window titles.
+
 ## 0.6.0 - 2026-12-24
 
 - 2026-12-24: Security: `ws` 8.23.4 in the service and in Agentry Link, for three known problems of older versions (memory use, and a leak of small pieces of memory).

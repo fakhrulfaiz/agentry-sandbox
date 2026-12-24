@@ -49,12 +49,14 @@ The rules are the host's firewall (`iptables`), checked again every minute. `AGE
 With [Agentry Link](computers.md) a computer shows windows to its owner, and lets agents use them:
 
 - Only windows ticked in the app are sent, and only while somebody watches or an agent asks. Dialogs that such a window opens are included. The page and the service cannot tick one. The titles of ticked windows are sent too.
-- **Every access key of the owner can use a ticked window**, not only watch it: read, click, type, press keys, scroll. The app checks each request against its own list, so the service cannot reach other windows either.
+- **Every access key of the owner can use a ticked window**, not only watch it, unless the key [may do less](keys.md#a-key-that-may-do-less): read, click, type, press keys, scroll. The app checks each request against its own list, so the service cannot reach other windows either.
 - An agent can do all that you can do in that window: open and save files, send a mail, run a command in a terminal. Tick only what the work needs. The app warns at terminals, browsers and password managers.
 - **An agent cannot paste what you copied** with Ctrl+V or a Paste button, only what it copied itself. **May paste what you copied** in the app allows it. This is not complete: with a click by position, a right-click menu or a menu key it could still paste. So do not keep a password on the clipboard while a window is ticked.
 - Text in a window, such as a mail or a web page, can try to trick an agent. Watch it when much depends on it.
 - Keys that leave the window (Windows key, Alt+Tab, Ctrl+Esc) are refused. The app cannot start programs or read files by itself.
 - The app keeps the last 200 actions until it is closed, without the text that was typed.
+- **Control by hand from the page** needs four things, and the app checks all of them, not the service: the switch in the app is on, the window is ticked, you allowed this browser on that computer, and each message is sealed with that browser's own key, which cannot be copied out of it. An access key alone is not enough, so an agent cannot use it. The service passes the messages on, but cannot read, change or repeat them.
+- What this does not stop: the service also delivers the page, so whoever takes over the service could change the page while you control. Somebody at your open browser can take control until you press **Stop sharing**. A window that opens under the mouse in the same few milliseconds may get a click.
 - The connection goes out from that computer. No port is opened on it.
 - The service passes the video on and stores neither it nor the titles. It can see both, so use a service you trust. The way there is HTTPS, or stays on the same computer.
 - The code works once, for 10 minutes. After it the app has a key that opens only this connection. The service keeps its SHA-256 hash; on the computer Windows encrypts it.
@@ -64,9 +66,13 @@ With [Agentry Link](computers.md) a computer shows windows to its owner, and let
 
 Each sandbox, snapshot and connected computer belongs to one owner. Those of others answer 404, as if they did not exist. An access key belongs to one owner; an admin key also manages everything. A key of the whole service (`AGENTRY_SANDBOX_API_KEYS`) may name any owner, so give it to programs like the Agentry API and not to people.
 
+## What is written down
+
+**Activity** on the page lists what was done with your sandboxes and computers, and with which key, also what was refused. It is kept for 30 days, at most 5,000 entries. It never holds what was typed, what follows the first word of a command, or the title of a window. It is a help for you, not proof: a program inside a sandbox can do things that no request asked for, and those are not in it.
+
 ## When a connection ends
 
-A live window, the screen of a desktop and a terminal keep one connection open for long. It ends at once when you sign out, or when the key it came with is revoked. Those of the page also end with its session, after 7 days. Only the connection ends: a command that was started in a sandbox may go on there.
+A live window, the screen of a desktop and a terminal keep one connection open for long. It ends at once when you sign out, or when the key it came with is revoked or may do less. Those of the page also end with its session, after 7 days. Only the connection ends: a command that was started in a sandbox may go on there.
 
 The page's cookie is marked `Secure` when you sign in at an `https` address.
 
