@@ -144,6 +144,7 @@ async function run() {
   })
 
   let lost = false
+  let asking = false
   async function look() {
     try {
       await desktop.refresh()
@@ -158,6 +159,8 @@ async function run() {
   }
   async function act({ ask: id, window, action }) {
     const to = connection
+    // The driver takes nothing else while GNOME's question is open.
+    if (asking) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked to allow keys and the mouse right now. Try again in 10 seconds.' })
     let answer
     // What an action opens or closes is seen sooner.
     const often = setInterval(() => void look(), 250)
@@ -211,13 +214,16 @@ async function run() {
   }
   /** Makes GNOME ask now, while the person is here, and not in the middle of an agent's work. */
   async function allowKeys() {
+    if (asking) return
     if (allowed()) return note('Keys and the mouse are allowed already.')
     await look()
     const mine = desktop.list().find((w) => w.focused)
     if (!mine) return note('Click this terminal first, then type k again.')
     note('GNOME asks you now. Turn on "Allow Remote Interaction", then press Share. You have 10 seconds.')
     const at = { pid: mine.pid, window_id: mine.handle }
+    asking = true
     await plainDriver.call('press_key', { ...at, key: 'shift', delivery_mode: 'foreground' }).catch(() => {})
+    asking = false
     if (!allowed()) plainDriver.stop()
     note(allowed() ? 'Allowed. GNOME will not ask again.' : 'Not allowed yet. Type k to be asked again.')
   }
