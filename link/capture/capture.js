@@ -101,7 +101,7 @@ async function start(id, source, fps) {
   }
 }
 
-link.on('start', (id, source) => void start(id, source))
+link.on('start', (id, source, fps) => void start(id, source, fps))
 link.on('end', (id) => running.get(id)?.stop())
 link.on('whole', (id) => {
   const r = running.get(id)
