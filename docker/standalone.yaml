@@ -11,6 +11,9 @@ name: agentry-sandbox-standalone
 
 services:
   sandbox:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
     image: ghcr.io/fakhrulfaiz/agentry-sandbox-service:${AGENTRY_SANDBOX_TAG:-latest}
     restart: unless-stopped
     network_mode: host
@@ -22,6 +25,8 @@ services:
       AGENTRY_SANDBOX_PUBLIC_URL: http://127.0.0.1:${AGENTRY_SANDBOX_PORT:-3090}
       AGENTRY_SANDBOX_ENVD_REACH: ip
       AGENTRY_SANDBOX_DEFAULT_OWNER: owner
+      # Delete stopped sandboxes, with their files, after this many days without use (0: never).
+      AGENTRY_SANDBOX_DELETE_STOPPED_DAYS: ${AGENTRY_SANDBOX_DELETE_STOPPED_DAYS:-0}
       # The helper that Agentry's chats need inside a sandbox. `none` skips its download (180 MB) when only other agents use it.
       AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: ${AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE:-ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4}
       # Here "this computer" would be this container, which holds the Docker socket.
@@ -31,6 +36,9 @@ services:
       - data:/data
 
   door:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
     image: ghcr.io/fakhrulfaiz/agentry-sandbox-service:${AGENTRY_SANDBOX_TAG:-latest}
     restart: unless-stopped
     ports:
