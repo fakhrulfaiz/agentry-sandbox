@@ -32,4 +32,5 @@ for (const [name, value] of Object.entries(defaults)) if (!env[name]?.trim()) en
 console.log(`[agentry-sandbox] data and keys: ${dir} (pnpm show-token prints the token to sign in with)`)
 await import('./main.ts')
 // The part after # stays in the browser; the page signs in with it and takes it out of the address.
-console.log(`[agentry-sandbox] open http://127.0.0.1:${env.AGENTRY_SANDBOX_PORT?.trim() || '3090'}/#key=${keys.admin_key}`)
+const page = env.AGENTRY_SANDBOX_PUBLIC_URL?.trim().replace(/\/+$/, '') || `http://127.0.0.1:${env.AGENTRY_SANDBOX_PORT?.trim() || '3090'}`
+console.log(`[agentry-sandbox] open ${page}/#key=${keys.admin_key}`)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-24: The service in Docker without Postgres, also on Docker Desktop: [`docker/standalone.yaml`](docker/README.md#on-its-own-or-on-docker-desktop). `pnpm standalone` prints `AGENTRY_SANDBOX_PUBLIC_URL` in its address when it is set.
 - 2026-12-24: **Desktops for agents of your own.** Claude Code and other MCP clients can start a desktop, see its screen, open pages, click and type: nine `desktop_*` tools on `/mcp`. They get a link (`/#/screen/<id>`) that shows only that screen, for you to watch and take control. The skill in `skills/agentry-sandbox` tells them how. New setting `AGENTRY_SANDBOX_PUBLIC_URL`. See `docs/desktops.md`.
 - 2026-12-24: Fix: an open live screen started its desktop again a second after somebody stopped it.
 - 2026-12-24: Docs: [how a full virtual machine works](docs/how-it-works.md#inside-a-full-virtual-machine), with KVM and QEMU, and [installing sbx](docs/places.md#install-sbx-on-this-machine) for Docker Sandboxes.
