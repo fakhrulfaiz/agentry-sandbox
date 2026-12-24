@@ -15,6 +15,7 @@ function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
   const id = shares.list()[0].id
   const did = []
   const board = { n: 7 }
+  let time = 0
   const acting = createActing({
     driver: {
       async call(name, args) {
@@ -23,12 +24,12 @@ function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
       },
       stop: () => { broken++ },
     },
-    target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async () => {},
+    target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async (ms) => { time += ms }, clock: () => time,
     toPicture: () => ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }),
     dialogs: () => { shares.refresh(); return shares.list().filter((w) => w.parent) },
     onAct: (_busy, what) => { if (what) did.push(what) },
   })
-  return { board, acting, shares, windows, calls, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
+  return { time: () => time, board, acting, shares, windows, calls, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
 }
 const acts = (calls) => calls.filter(([name]) => name !== 'get_window_state')
 
@@ -108,6 +109,45 @@ test('replace sets the field, or selects all and types where a program does not 
   calls.length = 0
   await acting.act(id, { do: 'type', part: 3, text: 'x', replace: true })
   assert.deepEqual(acts(calls).slice(2).map(([n, a]) => [n, a.keys ?? a.text]), [ ['hotkey', ['ctrl', 'a']], ['type_text', 'x']])
+})
+
+test('several steps are done in one go, with one picture and one line in the log', async () => {
+  const { acting, calls, id, did } = setUp()
+  await acting.act(id, { do: 'read' })
+  const r = await acting.act(id, { do: 'steps', steps: [{ do: 'click', part: 3 }, { do: 'type', text: 'secret words' }, { do: 'wait', ms: 5 }, { do: 'key', key: 'Return' }] })
+  assert.deepEqual(acts(calls).map(([n]) => n), ['click', 'type_text', 'press_key'])
+  assert.deepEqual([r.note, r.picture.width], [undefined, 1000])
+  assert.deepEqual(did.map((d) => d.did), ['read', 'clicked, typed 12 characters, pressed return'])
+  const read = await acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'Tab' }, { do: 'read', picture: false }] })
+  assert.match(read.text, /Edit "Name"/)
+  assert.equal(read.picture, undefined)
+  assert.equal((await acting.act(id, { do: 'key', key: 'Tab', picture: false })).picture, undefined)
+})
+
+test('steps are looked at before the first is done, and end where one does not work, opens something or the window goes', async () => {
+  const x = setUp({ answer: (name, a) => { if (a.key === 'tab') return { isError: true, structuredContent: { code: 'odd' }, content: [] }; if (name === 'hotkey') x.own([{ handle: 33, of: 11 }]); if (a.key === 'escape') x.windows.delete(11) } })
+  const { acting, calls, id } = x
+  const click = { do: 'key', key: 'Return' }
+  for (const steps of [undefined, [], Array(11).fill(click), [click, { do: 'steps', steps: [click] }], [{ do: 'read' }, click], [click, { do: 'wait', ms: 60_000 }], [click, null], [click, { do: 'constructor' }]]) await assert.rejects(acting.act(id, { do: 'steps', steps }), Refused)
+  assert.deepEqual(acts(calls), [])
+  const failed = await acting.act(id, { do: 'steps', steps: [click, { do: 'key', key: 'Tab' }, click] })
+  assert.match(failed.note, /^Only the first 1 of 3 steps were done\. Step 2: EXCEL\.EXE did not take that/)
+  await assert.rejects(acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'Tab' }, click] }), Refused)
+  const opened = await acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'ctrl+s' }, click, click] })
+  assert.match(opened.note, /^Only the first 1 of 3 .*This opened another window/)
+  calls.length = 0
+  const gone = await acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'Escape' }, click] })
+  assert.match(gone.note, /^Done\. The window is closed now.*Only the first 1 of 2/)
+  assert.equal(acts(calls).length, 1)
+})
+
+test('a window is waited for until it has changed and keeps still, and not forever', async () => {
+  let looks = []
+  const { acting, id, time } = setUp({ answer: (name, a) => (name === 'get_window_state' && a.include_accessibility_tree === false ? { structuredContent: {}, content: [{ type: 'image', data: looks.shift() ?? 'last' }] } : undefined) })
+  const took = async (list) => { looks = [...list]; const from = time(); await acting.act(id, { do: 'key', key: 'a' }); return time() - from }
+  assert.equal(await took(['new', 'new']), 160)
+  assert.equal(await took(['new', 'new', 'new', 'newer', 'newer']), 400)
+  assert.equal(await took(Array.from({ length: 99 }, (_, i) => String(i))), 1520)
 })
 
 test('an action that closes its window is done, not failed', async () => {

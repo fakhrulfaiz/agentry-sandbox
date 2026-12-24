@@ -94,7 +94,7 @@ async function run() {
 
   // ---- the service ----------------------------------------------------------
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
   }
   function heard(m) {
     if (m.type === 'hello') {

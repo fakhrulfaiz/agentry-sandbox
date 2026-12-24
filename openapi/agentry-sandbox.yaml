@@ -428,7 +428,7 @@ paths:
       - { $ref: "#/components/parameters/Owner" }
       - { name: window, in: path, required: true, schema: { type: string } }
     post:
-      summary: Do one thing in a shared window, as an agent
+      summary: Do one thing, or several in a row, in a shared window, as an agent
       description: "The app on that computer checks it again and decides. `read` gives what the window says, with a number for each part, and a picture. The others answer with a new picture. Positions are pixels in the last picture."
       requestBody:
         required: true
@@ -438,7 +438,7 @@ paths:
               type: object
               required: [do]
               properties:
-                do: { type: string, enum: [read, click, type, key, scroll] }
+                do: { type: string, enum: [read, click, type, key, scroll, steps] }
                 find: { type: string, description: "For `read`: only the parts with these words." }
                 part: { type: integer, description: "For `click` and `type`: the number of a part." }
                 x: { type: integer }
@@ -449,6 +449,11 @@ paths:
                 replace: { type: boolean, description: "For `type` with `part`: clear the field first." }
                 key: { type: string, description: "Such as `Return` or `ctrl+s`." }
                 dy: { type: integer, minimum: -20, maximum: 20 }
+                picture: { type: boolean, description: "`false`: answer without a picture, which is faster." }
+                steps:
+                  type: array
+                  description: "For `steps`: 1 to 10 of the others, one after the other, each with its `do` and values. `wait` with `ms` (at most 3000) also counts, and `read` as the last. They end at the first that does not work, or that opens a window; `note` says where."
+                  items: { type: object, required: [do], additionalProperties: true }
       responses:
         "200":
           description: Done.

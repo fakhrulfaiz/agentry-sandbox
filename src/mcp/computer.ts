@@ -3,14 +3,16 @@
  * Agentry Link; the app does each action and refuses what is not ticked (`src/computers.ts` only passes it on).
  */
 import type { SandboxApi } from '../client/index.ts'
+import type { Action } from '../computers.ts'
 import { schema, Shown, str, type Args, type Tool } from './tool.ts'
 
 const NONE = 'There is no such shared window. Call computer_list. Only the person can share one, in Agentry Link on their computer.'
 const WINDOW = { window: { type: 'string', description: 'The id of the window (win_...), from computer_list.' } }
 const PART = { type: 'integer', minimum: 0, description: 'The number of a part, from the last computer_read of this window. Better than a position.' }
+const PICTURE = { picture: { type: 'boolean', description: 'false: no picture, only words. Faster. Take it when you do not need to see the result.' } }
 const px = (description: string) => ({ type: 'integer', minimum: 0, description })
 
-async function act(api: SandboxApi, { window, ...args }: Args, what: 'read' | 'click' | 'type' | 'key' | 'scroll'): Promise<Shown | string> {
+async function act(api: SandboxApi, { window, ...args }: Args, what: Action): Promise<Shown | string> {
   const id = str(window)
   const computer = (await api.computers()).find((c) => c.windows.some((w) => w.id === id))
   if (!id || !computer) throw new Error(NONE)
@@ -20,9 +22,14 @@ async function act(api: SandboxApi, { window, ...args }: Args, what: 'read' | 'c
   const words = about.filter(Boolean).join('\n\n')
   return r.picture ? new Shown(words, { data: r.picture.data, mimeType: r.picture.mime_type }) : words
 }
-const tool = (what: 'read' | 'click' | 'type' | 'key' | 'scroll', description: string, properties: Record<string, unknown>, required: string[] = []): Tool => ({
-  name: `computer_${what}`, description, inputSchema: schema({ ...WINDOW, ...properties }, ['window', ...required]), run: (api, args) => act(api, args, what),
+const tool = (what: Action, description: string, properties: Record<string, unknown>, required: string[] = []): Tool => ({
+  name: `computer_${what}`, description, inputSchema: schema({ ...WINDOW, ...properties, ...PICTURE }, ['window', ...required]), run: (api, args) => act(api, args, what),
 })
+
+const CLICK = { part: PART, x: px('x pixel in the last picture'), y: px('y pixel in the last picture'), button: { type: 'string', enum: ['left', 'right'], description: 'Default left.' }, double: { type: 'boolean' } }
+const TYPE = { part: PART, text: { type: 'string', maxLength: 2000 }, replace: { type: 'boolean', description: 'Clear the field first. Needs part.' } }
+const KEY = { key: { type: 'string', maxLength: 40 } }
+const DY = { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' }
 
 export const COMPUTER_TOOLS: Tool[] = [
   {
@@ -37,8 +44,14 @@ export const COMPUTER_TOOLS: Tool[] = [
     },
   },
   tool('read', "Read a shared window: its parts as text, each with a number in brackets, and a picture. Do this first, and again when the window has changed a lot.", { find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words. For a window with very many parts.' } }),
-  tool('click', 'Click in a shared window: a part by its number, or a position in the last picture. Gives a new picture; the numbers stay good until you read again.', { part: PART, x: px('x pixel in the last picture'), y: px('y pixel in the last picture'), button: { type: 'string', enum: ['left', 'right'], description: 'Default left.' }, double: { type: 'boolean' } }),
-  tool('type', 'Type text into a part of a shared window, or without part where the cursor is. It is added to what the field has; with replace, it takes the place of that. In a spreadsheet, give the number of a cell: its content is replaced and entered. Fill a whole table with one call: a tab between cells, a new line between rows, at most 120 cells. Never type passwords; the person does that.', { part: PART, text: { type: 'string', maxLength: 2000 }, replace: { type: 'boolean', description: 'Clear the field first. Needs part.' } }, ['text']),
-  tool('key', 'Press a key or a combination in a shared window, such as Return, Tab, Escape, ctrl+s or ctrl+shift+Tab. ctrl+v pastes only what you copied yourself, unless the person allows more.', { key: { type: 'string', maxLength: 40 } }, ['key']),
-  tool('scroll', 'Scroll in a shared window. dy above 0 scrolls down, below 0 up. Give a position when only a part of the window scrolls.', { dy: { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' }, x: px('x pixel in the last picture'), y: px('y pixel in the last picture') }, ['dy']),
+  tool('click', 'Click in a shared window: a part by its number, or a position in the last picture. Gives a new picture; the numbers stay good until you read again.', CLICK),
+  tool('type', 'Type text into a part of a shared window, or without part where the cursor is. It is added to what the field has; with replace, it takes the place of that. In a spreadsheet, give the number of a cell: its content is replaced and entered. Fill a whole table with one call: a tab between cells, a new line between rows, at most 120 cells. Never type passwords; the person does that.', TYPE, ['text']),
+  tool('key', 'Press a key or a combination in a shared window, such as Return, Tab, Escape, ctrl+s or ctrl+shift+Tab. ctrl+v pastes only what you copied yourself, unless the person allows more.', KEY, ['key']),
+  tool('scroll', 'Scroll in a shared window. dy above 0 scrolls down, below 0 up. Give a position when only a part of the window scrolls.', { dy: DY, x: CLICK.x, y: CLICK.y }, ['dy']),
+  tool('steps', 'Do up to 10 things in one window with one call, one after the other: much faster than a call for each. Use it whenever you know the next things already, such as click a field, type, Tab, type, Return. Each step takes the same values as the tool of its name. It ends early, and says so, when a step does not work or something opens. End with read when you need new part numbers after.', {
+    steps: {
+      type: 'array', minItems: 1, maxItems: 10,
+      items: schema({ do: { type: 'string', enum: ['click', 'type', 'key', 'scroll', 'wait', 'read'], description: 'read only as the last' }, ...CLICK, ...TYPE, ...KEY, dy: DY, find: { type: 'string', maxLength: 200 }, ms: { type: 'integer', minimum: 1, maximum: 3000, description: 'For wait' } }, ['do']),
+    },
+  }, ['steps']),
 ]

@@ -1,5 +1,5 @@
 // Takes the picture of a window and makes it video. It runs in a hidden page, because only a page can do either.
-const FPS = 15
+const FPS = 30
 const LARGEST = 1600
 /** A whole picture is this much older than the last, at most, so that somebody who lost some sees it again soon. */
 const WHOLE_MS = 10_000

@@ -1,5 +1,7 @@
 // What an agent may do in a shared window, and nothing more: read, click, type, press keys, scroll. Each request is
 // checked here against the list of shared windows, whatever the service has checked before.
+import { createHash } from 'node:crypto'
+
 const LARGEST = 1280
 /** Enough for a full screen of cells in Excel; the menu above them alone has 130 parts. */
 const PARTS = 2_000
@@ -11,8 +13,18 @@ const READ_MS = 3_000
 const AGAIN_MS = 1_000
 /** Said by the driver for a window that is busy with a dialog, or has no parts to tell. */
 const SILENT = /did not answer/
-/** Time for a window to show what an action did. */
+/** Time for a window to show what an action did, when nothing in it changes. */
 const SETTLE_MS = 500
+/** A window that has changed and looks the same twice, this long apart, has settled. */
+const SAME_MS = 80
+/** One that never keeps still, such as a video, is not waited for longer. */
+const MOVING_MS = 1_500
+const MOST_STEPS = 10
+/** Between two steps: time for a menu or a dialog to open. */
+const STEP_MS = 150
+const MOST_WAIT = 3_000
+/** The service waits a minute at most, and the last step may take a while itself. */
+const STEPS_MS = 25_000
 const MAX_TEXT = 2_000
 /** Time for a program to put what it copied on the clipboard. */
 const COPY_MS = 300
@@ -67,16 +79,18 @@ export function parseKey(text) {
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
  *   toPicture(png: Buffer, largest: number): { data: string, width: number, height: number, from: { width: number, height: number } },
- *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number, dialogs(id: string): { id: string, title: string }[], onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>,
+ *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number, dialogs(id: string): { id: string, title: string }[], onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
   let last = Promise.resolve()
   /** The number Windows gave the clipboard when an agent copied something. It changes with each copy, also the person's. */
   let copied
   let round = 0
+  /** The service waits a minute at most for one request. */
+  let until = 0
 
   function find(id) {
     const w = target(id)
@@ -100,11 +114,13 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     }
     if (r.isError) throw failed(r, w)
   }
+  const pngOf = (r) => r.content?.find((c) => c.type === 'image')?.data
+  const mark = (png) => png && createHash('sha1').update(png).digest('base64')
   function picture(w, r) {
-    const png = r.content?.find((c) => c.type === 'image')?.data
+    const png = pngOf(r)
     if (!png) throw new Refused('There is no picture of this window at the moment. Try again, or ask the person to look at it.')
     const { from, ...shown } = toPicture(Buffer.from(png, 'base64'), LARGEST)
-    seen.set(w.id, { ...seen.get(w.id), shown: { width: shown.width, height: shown.height, scale: from.width / shown.width, window: `${w.width}x${w.height}` } })
+    seen.set(w.id, { ...seen.get(w.id), look: mark(png), shown: { width: shown.width, height: shown.height, scale: from.width / shown.width, window: `${w.width}x${w.height}` } })
     return shown
   }
   /** A position in the last picture, as a position in the window. */
@@ -144,7 +160,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
 
   async function read(w, a) {
     const find = typeof a.find === 'string' && a.find.trim() ? { query: a.find.trim().slice(0, 200) } : {}
-    const look = () => driver.call('get_window_state', { ...w.at, max_image_dimension: 0, max_elements: PARTS, timeout_ms: READ_MS, ...find })
+    const look = () => driver.call('get_window_state', { ...w.at, ...(a.picture === false ? { include_screenshot: false } : { max_image_dimension: 0 }), max_elements: PARTS, timeout_ms: READ_MS, ...find })
     const silent = () => SILENT.test(r.structuredContent?.tree_markdown ?? r.content?.find((c) => c.type === 'text')?.text ?? '')
     let r = await look()
     if (!r.isError && !seen.has(w.id) && !silent()) {
@@ -159,7 +175,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     const cut = text.length > MAX_READ
     if (cut) text = text.slice(0, text.lastIndexOf('\n', MAX_READ))
     text = silent() ? '(This window does not tell its parts. Use positions in the picture.)' : `${text}${cut || s.truncated ? '\n(There are more parts. Use find.)' : ''}`
-    return { text, picture: picture(w, r) }
+    return a.picture === false ? { text } : { text, picture: picture(w, r) }
   }
   /** A click opens a cell for editing, and Escape closes it again: it stays selected. */
   async function select(w, where) {
@@ -180,15 +196,13 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     await select(w, cell(now, fresh, from))
     await enter(w, text)
     const missed = (after) => table.filter(([name, t]) => after.has(name) && t !== after.get(name).value && ['', before.get(name)?.value].includes(after.get(name).value))
-    // The service waits a minute at most.
-    const until = Date.now() + 40_000
-    for (let i = 0; i < 2 && Date.now() < until; i++) {
+    for (let i = 0; i < 2 && clock() < until; i++) {
       await wait(SETTLE_MS)
       const again = await reread(w)
       const lost = missed(cells(again.now)).slice(0, 15)
       if (lost.length === 0) break
       for (const [name, t] of lost) {
-        if (Date.now() > until) break
+        if (clock() > until) break
         const { now: seenNow, read: r } = await reread(w)
         await select(w, cell(seenNow, r, name))
         await enter(w, t)
@@ -271,30 +285,91 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     },
   }
 
+  /** The window once it shows what was done: when it has changed and keeps still, or after a while. */
+  async function settled(w) {
+    const before = seen.get(w.id)?.look
+    const from = clock()
+    let last
+    for (;;) {
+      await wait(SAME_MS)
+      const now = target(w.id)
+      if (!now || now.minimized) return { now }
+      const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
+      const look = mark(pngOf(r))
+      const took = clock() - from
+      if (r.isError || took >= MOVING_MS || (look === last && (look !== before || took >= SETTLE_MS))) return { now, r }
+      last = look
+    }
+  }
+  /** Several things one after the other, which ends at the first that does not work or opens something. */
+  async function several(id, a, before, did) {
+    const steps = a.steps
+    if (!Array.isArray(steps) || steps.length === 0 || steps.length > MOST_STEPS) throw new Refused(`steps must be a list of 1 to ${MOST_STEPS}.`)
+    steps.forEach((s, i) => {
+      const known = s && typeof s === 'object' && (Object.hasOwn(actions, s.do) || (s.do === 'wait' && whole(s.ms, 1, MOST_WAIT)) || (s.do === 'read' && i === steps.length - 1 && i > 0))
+      if (!known) throw new Refused(`Step ${i + 1} is not one of click, type, key, scroll, wait (ms, at most ${MOST_WAIT}), or read as the last.`)
+    })
+    const told = []
+    const from = clock()
+    const rest = (i, why) => ({ told: [...told, `Only the first ${i} of ${steps.length} steps were done. ${why}`] })
+    for (const [i, s] of steps.entries()) {
+      if (i > 0) {
+        await wait(STEP_MS)
+        if (!target(id)) return rest(i, 'The window is closed now, or not shared any more.')
+        if (dialogs(id).some((d) => !before.has(d.id))) return rest(i, 'Look at what opened first.')
+        if (clock() - from > STEPS_MS) return rest(i, 'They took long. Go on from there.')
+      }
+      if (s.do === 'read') return { told, read: s }
+      if (s.do === 'wait') {
+        await wait(s.ms)
+        continue
+      }
+      try {
+        const [what, more] = [await actions[s.do]({ ...find(id), id }, s)].flat()
+        did.push(what)
+        if (more) told.push(more)
+      } catch (e) {
+        if (i === 0 || !(e instanceof Refused)) throw e
+        return rest(i, `Step ${i + 1}: ${e.message}`)
+      }
+    }
+    return { told }
+  }
+
   async function one(id, a) {
     const w = { ...find(id), id }
     onAct(id)
+    until = clock() + 40_000
+    const did = []
+    const log = () => { if (did.length > 0) onAct(id, { title: w.title, app: w.app, did: did.splice(0).join(', ') }) }
     try {
       if (a.do === 'read') {
         const answer = await read(w, a)
-        onAct(undefined, { title: w.title, app: w.app, did: 'read' })
+        did.push('read')
         return { title: w.title, app: w.app, ...answer }
       }
-      if (!Object.hasOwn(actions, a.do)) throw new Refused('Not a known action.')
+      if (a.do !== 'steps' && !Object.hasOwn(actions, a.do)) throw new Refused('Not a known action.')
       const before = new Set(dialogs(id).map((d) => d.id))
-      const [did, told] = [await actions[a.do](w, a)].flat()
-      onAct(undefined, { title: w.title, app: w.app, did })
-      await wait(SETTLE_MS)
+      let told, again
+      if (a.do === 'steps') ({ told, read: again } = await several(id, a, before, did))
+      else {
+        const [what, more] = [await actions[a.do](w, a)].flat()
+        did.push(what)
+        told = [more]
+      }
+      log()
+      const { now, r } = await settled(w)
       const opened = dialogs(id).filter((d) => !before.has(d.id))
-      const note = [told, ...opened.map((d) => `This opened another window, which you can use too: ${d.id} "${d.title}".`)].filter(Boolean).join(' ')
-      const now = target(id)
+      const note = [...told, ...opened.map((d) => `This opened another window, which you can use too: ${d.id} "${d.title}".`)].filter(Boolean).join(' ')
       const without = (why) => ({ title: w.title, app: w.app, note: `${why} ${note}`.trim() })
       if (!now) return without('Done. The window is closed now, or not shared any more.')
       if (now.minimized) return without('Done. The window is minimized now.')
-      const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
+      if (again && opened.length === 0) return { title: now.title, app: now.app, ...(note ? { note } : {}), ...(await read({ ...find(id), id }, again)) }
+      if (a.picture === false) return without('Done.')
       if (r.isError) return without('Done, but there is no new picture. Call computer_read.')
       return { title: now.title, app: now.app, ...(note ? { note } : {}), picture: picture({ ...now, id }, r) }
     } finally {
+      log()
       onAct(undefined)
     }
   }

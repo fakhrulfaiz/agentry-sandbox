@@ -178,7 +178,7 @@ export interface SandboxApi {
   /** The person's own computers, and the windows they share from each. */
   computers(): Promise<WireComputer[]>
   /** One action in one shared window of a computer. */
-  act(computer: string, window: string, action: { do: 'read' | 'click' | 'type' | 'key' | 'scroll' } & Record<string, unknown>): Promise<WireActed>
+  act(computer: string, window: string, action: { do: 'read' | 'click' | 'type' | 'key' | 'scroll' | 'steps' } & Record<string, unknown>): Promise<WireActed>
   /** envd for one sandbox, through the relay; calls choose their user with `userHeaders(user)`. */
   envd(id: string): EnvdClient
 }

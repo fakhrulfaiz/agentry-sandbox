@@ -37,13 +37,14 @@ export interface ComputerRecord { id: string; owner: string; name: string; hash:
 /** `parent` is the window this one belongs to: a dialog comes with the window that opened it. */
 export interface SharedWindow { id: string; title: string; app: string; minimized: boolean; parent?: string }
 /** What an agent can do in a window. The app checks all of it again, and is the one that decides. */
-export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll'] as const
+export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll', 'steps'] as const
+export type Action = (typeof ACTIONS)[number]
 /** `text` is what the window says (only for `read`), `note` what the agent should know, such as a dialog that opened. Without `picture` the window is gone. */
 export interface Acted { title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
 interface Ask { done(answer: Acted): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
-interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; asks: Map<string, Ask> }
+interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; steps: boolean; asks: Map<string, Ask> }
 
 export class ComputerNotFound extends Error {}
 export class CodeRefused extends Error {
@@ -130,6 +131,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
         return { id: w.id, title: words(w.title, 300), app: words(w.app, 100), minimized: w.minimized === true, ...(typeof w.parent === 'string' && WINDOW_ID.test(w.parent) ? { parent: w.parent } : {}) }
       })
       l.acts = m.acts === true
+      l.steps = m.steps === true
       letGo(l, (window) => l.windows.some((w) => w.id === window))
       for (const [window, viewers] of l.viewers) if (state(l, window) === 'minimized') for (const v of viewers) say(v.socket, { type: 'state', state: 'minimized' })
       return
@@ -253,6 +255,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const l = live.get(id)
       if (!l?.windows.some((w) => w.id === window)) throw new ComputerNotFound('window not found')
       if (!l.acts) throw new NotDone('Agentry Link on that computer is too old for this. Ask the person to install the new one.')
+      if (action.do === 'steps' && !l.steps) throw new NotDone('Agentry Link on that computer is too old for several steps at once. Do them one by one with the other computer_ tools.')
       if (l.asks.size >= MAX_ASKS) throw new NotDone('Too much at once for this computer. Do one thing after the other.')
       const ask = randomBytes(8).toString('hex')
       return new Promise<Acted>((resolve, reject) => {
@@ -272,7 +275,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!record) return false
       sockets.handleUpgrade(req, socket, head, (ws) => {
         live.get(record.id)?.socket.close(4002, 'connected again')
-        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, asks: new Map() }
+        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, steps: false, asks: new Map() }
         live.set(record.id, l)
         alive(ws)
         ws.on('close', () => {
