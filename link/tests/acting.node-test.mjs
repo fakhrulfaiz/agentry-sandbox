@@ -222,3 +222,22 @@ test('an agent pastes only what it copied itself, unless the person allows more'
   const yes = setUp({ paste: true })
   await yes.acting.act(yes.id, { do: 'key', key: 'ctrl+v' })
 })
+
+test('agents wait while the person has control, and read again after', async () => {
+  let go
+  const { acting, calls, id, broken } = setUp({ answer: (name) => (name === 'type_text' ? new Promise((_r, fail) => { go = fail }) : undefined) })
+  await acting.act(id, { do: 'read' })
+  const running = acting.act(id, { do: 'type', text: 'a' })
+  await new Promise((r) => setTimeout(r, 5))
+  await acting.hold(true, [id])
+  assert.equal(broken(), 1)
+  go(new Error('killed'))
+  await assert.rejects(running)
+  calls.length = 0
+  await assert.rejects(acting.act(id, { do: 'read' }), /person has control/)
+  await acting.hold(false)
+  await assert.rejects(acting.act(id, { do: 'key', key: 'Tab' }), /computer_read first/)
+  assert.deepEqual(calls, [])
+  await acting.act(id, { do: 'read' })
+  await acting.act(id, { do: 'key', key: 'Tab' })
+})
