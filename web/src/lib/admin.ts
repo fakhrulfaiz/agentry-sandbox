@@ -1,5 +1,11 @@
 // What only a session with the admin key may ask.
-import { call, type NetworkLog, type Sandbox, type Snapshot } from "@/lib/api"
+import {
+  call,
+  type KeyLimits,
+  type NetworkLog,
+  type Sandbox,
+  type Snapshot,
+} from "@/lib/api"
 
 export interface Overview {
   backend: {
@@ -46,6 +52,8 @@ export interface AccessKey {
   name: string
   owner: string
   created_at: number
+  /** Nothing is everything. */
+  may: KeyLimits | null
 }
 export type LimitName =
   | "maxPerOwner"
@@ -99,8 +107,14 @@ export const admin = {
     call("PUT", at("places", id), body),
   removePlace: (id: string) => call("DELETE", at("places", id)),
   keys: () => list<AccessKey>("keys"),
-  addKey: (name: string, owner: string) =>
-    call<AccessKey & { key: string }>("POST", "/admin/keys", { name, owner }),
+  addKey: (name: string, owner: string, may: KeyLimits | null) =>
+    call<AccessKey & { key: string }>("POST", "/admin/keys", {
+      name,
+      owner,
+      may,
+    }),
+  limitKey: (id: string, may: KeyLimits | null) =>
+    call<AccessKey>("PUT", at("keys", id), { may }),
   removeKey: (id: string) => call("DELETE", at("keys", id)),
   limits: () => call<Limits>("GET", "/admin/limits"),
   saveLimits: (overrides: Partial<LimitSet>) =>

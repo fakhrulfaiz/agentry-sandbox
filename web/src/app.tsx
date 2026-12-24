@@ -340,7 +340,7 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
     window.addEventListener("hashchange", read)
     return () => window.removeEventListener("hashchange", read)
   }, [])
-  const has = who.owner !== null
+  const has = who.owner !== null && who.may?.sandboxes !== false
   // Somebody without sandboxes of their own starts at the first view.
   const view = views.find((v) => v.id === asked) ?? (has ? undefined : views[0])
 

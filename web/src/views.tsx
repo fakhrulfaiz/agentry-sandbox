@@ -1,6 +1,7 @@
 // Which views the page has, and who sees each. A new role is a new word in `for`.
 // This only decides what is shown: the service itself refuses /v1/admin/* to everybody but an admin.
 import {
+  ActivityIcon,
   CameraIcon,
   GaugeIcon,
   KeyRoundIcon,
@@ -19,6 +20,7 @@ import { Limits } from "@/components/admin/limits"
 import { Overview } from "@/components/admin/overview"
 import { Places } from "@/components/admin/places"
 import { AllSandboxes } from "@/components/admin/sandboxes"
+import { Activity } from "@/components/activity"
 import { Computers } from "@/components/computers"
 import { Screens } from "@/components/screens"
 import { Snapshots } from "@/components/snapshots"
@@ -38,6 +40,8 @@ interface Entry {
   for: Session["role"][]
   /** About the person's own sandboxes: not for somebody who has none of their own. */
   own?: boolean
+  /** Which part of what a key may it needs. */
+  needs?: "sandboxes" | "computers"
   show: (who: Session, mine: Mine) => React.ReactNode
 }
 
@@ -48,6 +52,7 @@ const VIEWS: Entry[] = [
     icon: LayoutGridIcon,
     for: ["user", "admin"],
     own: true,
+    needs: "sandboxes",
     show: (_, mine) => <Screens {...mine} />,
   },
   {
@@ -56,6 +61,7 @@ const VIEWS: Entry[] = [
     icon: LaptopIcon,
     for: ["user", "admin"],
     own: true,
+    needs: "computers",
     show: () => <Computers />,
   },
   {
@@ -64,7 +70,16 @@ const VIEWS: Entry[] = [
     icon: CameraIcon,
     for: ["user", "admin"],
     own: true,
+    needs: "sandboxes",
     show: () => <Snapshots />,
+  },
+  {
+    id: "activity",
+    name: "Activity",
+    icon: ActivityIcon,
+    for: ["user", "admin"],
+    own: true,
+    show: () => <Activity />,
   },
   {
     id: "usage",
@@ -72,6 +87,7 @@ const VIEWS: Entry[] = [
     icon: GaugeIcon,
     for: ["user", "admin"],
     own: true,
+    needs: "sandboxes",
     show: () => <Usage />,
   },
   {
@@ -120,5 +136,9 @@ const VIEWS: Entry[] = [
 
 export const viewsOf = (who: Session) =>
   VIEWS.filter(
-    (v) => v.for.includes(who.role) && (!v.own || who.owner !== null)
+    (v) =>
+      v.for.includes(who.role) &&
+      (!v.own || who.owner !== null) &&
+      !(v.needs === "sandboxes" && who.may?.sandboxes === false) &&
+      !(v.needs === "computers" && who.may?.computers === "no")
   )

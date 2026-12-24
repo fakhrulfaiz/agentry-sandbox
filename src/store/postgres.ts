@@ -1,6 +1,6 @@
 /** Postgres Store: the `sandboxes` and `templates` tables from `migrations/`. */
 import type pg from 'pg'
-import type { PlacePatch, PlaceRecord, SandboxPatch, SandboxRecord, SnapshotPatch, SnapshotRecord, Store, TemplatePatch, TemplateRecord } from './types.ts'
+import type { ActivityEntry, PlacePatch, PlaceRecord, SandboxPatch, SandboxRecord, SnapshotPatch, SnapshotRecord, Store, TemplatePatch, TemplateRecord } from './types.ts'
 
 interface SandboxRow {
   id: string
@@ -263,6 +263,19 @@ export function createPostgresStore(pool: pg.Pool, opts: { ownsPool: boolean } =
       },
       async deleteFor(sandboxId) {
         await pool.query('delete from network_log where sandbox_id = $1', [sandboxId])
+      },
+    },
+    activity: {
+      async add(e) {
+        await pool.query('insert into activity (id, owner, at, body) values ($1, $2, $3, $4)', [e.id, e.owner, ts(e.at), JSON.stringify(e)])
+      },
+      async list(owner, { limit, before }) {
+        const rows = (await pool.query<{ body: ActivityEntry }>('select body from activity where owner = $1 and ($2::text is null or id < $2) order by id desc limit $3', [owner, before ?? null, limit])).rows
+        return rows.map((r) => r.body)
+      },
+      async prune(before, perOwner) {
+        await pool.query('delete from activity where at < $1', [ts(before)])
+        await pool.query('delete from activity where id in (select id from (select id, row_number() over (partition by owner order by id desc) as n from activity) t where n > $1)', [perOwner])
       },
     },
     snapshots: {

@@ -209,6 +209,19 @@ export function storeContract(name: string, make: () => Promise<Store>) {
       expect(await store.snapshots.get(a.id, 'alice')).toBeUndefined()
     })
 
+    it('activity is listed newest first per owner, page by page, and pruned by age and number', async () => {
+      const add = (id: string, owner: string, at: number) => store.activity.add({ id, owner, at, by: 'key', via: 'mcp', did: 'Ran git', on: 'sbx_1', problem: 'no' })
+      for (const [id, at] of [['act_1', 100], ['act_2', 200], ['act_3', 300]] as const) await add(id, 'alice', at)
+      await add('act_4', 'bob', 400)
+      const ids = async (opts: { limit: number; before?: string }) => (await store.activity.list('alice', opts)).map((e) => e.id)
+      expect(await ids({ limit: 2 })).toEqual(['act_3', 'act_2'])
+      expect(await ids({ limit: 2, before: 'act_2' })).toEqual(['act_1'])
+      expect((await store.activity.list('bob', { limit: 9 }))[0]).toEqual({ id: 'act_4', owner: 'bob', at: 400, by: 'key', via: 'mcp', did: 'Ran git', on: 'sbx_1', problem: 'no' })
+      await store.activity.prune(150, 1)
+      expect(await ids({ limit: 9 })).toEqual(['act_3'])
+      expect(await store.activity.list('bob', { limit: 9 })).toHaveLength(1)
+    })
+
     it('listExpired returns snapshots past their expiry, any owner', async () => {
       const old = snapshot({ expiresAt: 100 })
       const oldBob = snapshot({ owner: 'bob', expiresAt: 150 })

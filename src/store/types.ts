@@ -142,6 +142,21 @@ export interface SnapshotRecord {
 
 export type SnapshotPatch = Partial<Pick<SnapshotRecord, 'name' | 'state' | 'handle' | 'handleSecrets' | 'sizeBytes' | 'error' | 'expiresAt'>>
 
+/** One thing that was done, and with which key. `on` is a sandbox's id, or a program and its computer. */
+export interface ActivityEntry {
+  /** Sorts by time. */
+  id: string
+  owner: string
+  at: number
+  /** The name of the key. */
+  by: string
+  via: 'page' | 'mcp' | 'api'
+  did: string
+  on?: string
+  /** Why it was refused or did not work. */
+  problem?: string
+}
+
 export type SandboxPatch = Partial<Pick<SandboxRecord, 'owner' | 'name' | 'template' | 'templateId' | 'state' | 'handle' | 'handleSecrets' | 'error' | 'progress' | 'startedAt' | 'lastUsedAt' | 'keepRunning'>>
 export type TemplatePatch = Partial<Pick<TemplateRecord, 'name' | 'spec' | 'updatedAt'>>
 
@@ -187,6 +202,13 @@ export interface Store {
     prune(before: number, perSandbox: number): Promise<void>
     /** Deletes a sandbox's entries. */
     deleteFor(sandboxId: string): Promise<void>
+  }
+  /** What was done (30 days, 5,000 entries per owner). */
+  activity: {
+    add(entry: ActivityEntry): Promise<void>
+    /** Newest first; `before` is the id of the last one already seen. */
+    list(owner: string, opts: { limit: number; before?: string }): Promise<ActivityEntry[]>
+    prune(before: number, perOwner: number): Promise<void>
   }
   places: {
     list(): Promise<PlaceRecord[]>

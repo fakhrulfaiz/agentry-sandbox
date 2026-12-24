@@ -37,9 +37,28 @@ export const STATES: Record<State, string> = {
 }
 
 /** Who is signed in. `owner` is null for an admin who has no sandboxes of their own. */
+/** What a key may do. Without it, everything its user may. */
+export interface KeyLimits {
+  sandboxes: boolean
+  computers: "no" | "look" | "use"
+  /** Only windows of these programs. */
+  apps?: string[]
+}
+
 export interface Session {
   owner: string | null
   role: "user" | "admin"
+  may?: KeyLimits
+}
+
+export interface ActivityEntry {
+  id: string
+  at: number
+  by: string
+  via: "page" | "mcp" | "api"
+  did: string
+  on?: string
+  problem?: string
 }
 
 export interface Snapshot {
@@ -194,6 +213,9 @@ export const api = {
   removeSnapshot: (id: string) =>
     call("DELETE", `/snapshots/${encodeURIComponent(id)}`),
   usage: () => call<Usage>("GET", "/limits"),
+  activity: async (limit: number) =>
+    (await call<{ data: ActivityEntry[] }>("GET", `/activity?limit=${limit}`))
+      .data,
   computers: async () =>
     (await call<{ data: Computer[] }>("GET", "/computers")).data,
   computerCode: () =>

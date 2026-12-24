@@ -219,6 +219,18 @@ export function createComputers(store: Store, now: () => number = Date.now) {
         return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], created_at: c.createdAt }
       })
     },
+    /** The program of a shared window; of a dialog, that of the window it came from. */
+    programOf(id: string, window: string): string | undefined {
+      const windows = live.get(id)?.windows ?? []
+      const w = windows.find((x) => x.id === window)
+      return (windows.find((x) => x.id === w?.parent) ?? w)?.app
+    },
+    /** For the activity: the program and the computer, without the title. */
+    nameOf(owner: string, id: string, window: string): string | undefined {
+      const app = this.programOf(id, window)
+      const c = cache?.find((x) => x.id === id && x.owner === owner)
+      return app && c ? `${app} on ${c.name}` : undefined
+    },
     async remove(owner: string, id: string) {
       await mine(owner, id)
       await change((all) => ({ all: all.filter((c) => c.id !== id), result: undefined }))

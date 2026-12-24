@@ -7,6 +7,7 @@
 import type http from 'node:http'
 import { posix } from 'node:path'
 import { createSandboxApi, runInEnvd, SandboxApiError, type WireSandbox, type WireSnapshot, type WireTemplate } from '../client/index.ts'
+import type { KeyLimits } from '../http/owner-keys.ts'
 import { COMPUTER_TOOLS } from './computer.ts'
 import { DESKTOP_TOOLS, pageUrl } from './desktop.ts'
 import { ID, schema, Shown, str, strs, type Args, type Tool } from './tool.ts'
@@ -111,6 +112,9 @@ export const TOOLS: Tool[] = [
 const snapSummary = (s: WireSnapshot) => ({ id: s.id, sandbox: s.sandbox_id, name: s.name, level: s.level, state: s.state, size_bytes: s.size_bytes, ...(s.error ? { error: s.error } : {}), created_at: s.created_at })
 const SNAPSHOT_WAIT_MS = 10 * 60_000
 
+/** A tool the key can do nothing with is not even listed. */
+const mayTool = (may: KeyLimits | undefined, tool: string) => !may || (tool.startsWith('computer_') ? may.computers === 'use' || (may.computers === 'look' && (tool === 'computer_list' || tool === 'computer_read')) : may.sandboxes)
+
 const reply = (res: http.ServerResponse, status: number, body?: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(body === undefined ? undefined : JSON.stringify(body))
@@ -126,7 +130,7 @@ function selfUrl(req: http.IncomingMessage): string {
 }
 
 /** Handles one `/mcp` request; `who` is the caller's key and whose sandboxes it opens (already verified by the caller of this function); `publicUrl` is where people open the page. */
-export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, who: { key: string; owner: string }, readBody: () => Promise<Record<string, unknown>>, publicUrl: string | null = null): Promise<void> {
+export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, who: { key: string; owner: string; inner: string; may?: KeyLimits }, readBody: () => Promise<Record<string, unknown>>, publicUrl: string | null, note: (tool: string, args: Args, problem?: string) => void): Promise<void> {
   if (req.method !== 'POST') return reply(res, 405, rpcError(null, -32000, 'use POST'))
   const message = (await readBody()) as { jsonrpc?: string; id?: unknown; method?: string; params?: Args }
   const { id, method, params = {} } = message
@@ -135,15 +139,19 @@ export async function handleMcp(req: http.IncomingMessage, res: http.ServerRespo
     return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Isolated Linux sandboxes. Create one, run commands in it with sandbox_exec, and delete it when done. For a screen that a person can watch, use desktop_start. When the person says "my computer", "my laptop", "my screen" or "my window", they mean their own computer: call computer_list and use the computer_* tools, not a desktop, also when they call this service "agentry sandbox" in the same sentence. Without such words use a sandbox or a desktop.' } })
   }
   if (method === 'ping') return reply(res, 200, { jsonrpc: '2.0', id, result: {} })
-  if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })
+  if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.filter((t) => mayTool(who.may, t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })
   if (method === 'tools/call') {
-    const tool = TOOLS.find((t) => t.name === params.name)
+    const tool = TOOLS.find((t) => t.name === params.name && mayTool(who.may, t.name))
     if (!tool) return reply(res, 200, rpcError(id, -32602, `unknown tool "${String(params.name)}"`))
-    const api = createSandboxApi({ url: selfUrl(req), ...who, timeoutMs: 660_000 })
+    const api = createSandboxApi({ url: selfUrl(req), key: who.key, owner: who.owner, timeoutMs: 660_000, headers: { 'x-agentry-inner': who.inner } })
+    const args = (params.arguments ?? {}) as Args
     try {
-      return reply(res, 200, { jsonrpc: '2.0', id, result: { content: content(await tool.run(api, (params.arguments ?? {}) as Args, { page: pageUrl(publicUrl, req.headers.host, selfUrl(req)) })) } })
+      const answer = content(await tool.run(api, args, { page: pageUrl(publicUrl, req.headers.host, selfUrl(req)) }))
+      note(tool.name, args)
+      return reply(res, 200, { jsonrpc: '2.0', id, result: { content: answer } })
     } catch (error) {
       const message = error instanceof SandboxApiError || error instanceof Error ? error.message : String(error)
+      note(tool.name, args, 'It did not work.')
       return reply(res, 200, { jsonrpc: '2.0', id, result: { content: content({ error: message }), isError: true } })
     }
   }

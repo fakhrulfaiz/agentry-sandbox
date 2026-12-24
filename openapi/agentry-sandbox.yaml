@@ -296,6 +296,37 @@ paths:
         "200": { $ref: "#/components/responses/Sandbox" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/activity:
+    get:
+      summary: What was done with your sandboxes and computers, and with which key, newest first
+      description: "Kept 30 days, at most 5,000 entries. It never holds text that was typed, the arguments of a command, or the title of a window."
+      parameters:
+        - { $ref: "#/components/parameters/Owner" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: before, in: query, description: The id of the last entry already seen., schema: { type: string } }
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        object: { const: activity }
+                        at: { type: integer }
+                        by: { type: string, description: The name of the key. }
+                        via: { type: string, enum: [page, mcp, api] }
+                        did: { type: string, description: "Such as `Ran git` or `Typed`." }
+                        "on": { type: string, description: "A sandbox's id, or a program and its computer." }
+                        problem: { type: string, description: Why it was refused or did not work. }
+        "400": { $ref: "#/components/responses/Error" }
   /v1/computers:
     get:
       summary: List your computers, connected with the app Agentry Link, and the windows shared from each
@@ -716,10 +747,29 @@ paths:
               properties:
                 name: { type: string }
                 owner: { type: string }
+                may: { $ref: "#/components/schemas/KeyLimits" }
       responses:
         "201": { description: The key record with `key`., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
         "400": { $ref: "#/components/responses/Error" }
   /v1/admin/keys/{id}:
+    put:
+      summary: Admin. Change what an access key may do
+      description: Connections that are open with the key end, and are checked again when they come back.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [may]
+              properties:
+                may: { $ref: "#/components/schemas/KeyLimits" }
+      responses:
+        "200": { description: The key record. }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     delete:
       summary: Admin. Revoke an access key
       security: [{ bearer: [] }]
@@ -785,6 +835,14 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    KeyLimits:
+      type: [object, "null"]
+      description: "What a key may do; null or nothing is everything. Only a key without limits may connect or remove computers."
+      required: [sandboxes, computers]
+      properties:
+        sandboxes: { type: boolean, description: "Sandboxes, desktops, snapshots and templates." }
+        computers: { type: string, enum: ["no", look, use], description: "Windows of the person's own computers: nothing, watch and read, or use." }
+        apps: { type: array, items: { type: string }, description: "Only windows of these programs, such as EXCEL.EXE, and their dialogs." }
     Computer:
       type: object
       properties:

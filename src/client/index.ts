@@ -183,10 +183,10 @@ export interface SandboxApi {
   envd(id: string): EnvdClient
 }
 
-export function createSandboxApi(opts: { url: string; key: string; owner: string; fetch?: typeof fetch; timeoutMs?: number }): SandboxApi {
+export function createSandboxApi(opts: { url: string; key: string; owner: string; fetch?: typeof fetch; timeoutMs?: number; headers?: Record<string, string> }): SandboxApi {
   const base = opts.url.replace(/\/+$/, '')
   const doFetch = opts.fetch ?? fetch
-  const auth = { Authorization: `Bearer ${opts.key}`, 'X-Agentry-Owner': opts.owner }
+  const auth = { ...opts.headers, Authorization: `Bearer ${opts.key}`, 'X-Agentry-Owner': opts.owner }
   const seg = encodeURIComponent
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
