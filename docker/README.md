@@ -42,7 +42,7 @@ docker compose -f standalone.yaml logs sandbox                                  
 docker compose -f standalone.yaml exec sandbox tsx src/show-token.ts --agent    # the key for Claude Code
 ```
 
-It needs a service image newer than 0.5.0. Keys, records and snapshots are in the volume `agentry-sandbox-standalone_data`; `down -v` deletes them.
+It needs service image 0.6.0 or newer. Keys, records and snapshots are in the volume `agentry-sandbox-standalone_data`; `down -v` deletes them.
 
 To use it from the Agentry desktop app, connect `http://127.0.0.1:3090` with the key of the last command. Sandboxes of the app belong to the owner `local`, those of Claude Code to `owner`, so neither lists the other's. The admin page lists all. The first start downloads the helper that Agentry's chats need in a sandbox (180 MB); `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none` leaves it out.
 

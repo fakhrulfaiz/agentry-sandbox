@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-24
+
 - 2026-12-24: Security: `ws` 8.23.4 in the service and in Agentry Link, for three known problems of older versions (memory use, and a leak of small pieces of memory).
 - 2026-12-24: `GET /v1/limits` says whether Agentry's chats can run in a new sandbox (`chat_helper`: `ready` or `missing`), so Agentry can warn before a chat fails.
 - 2026-12-24: **The Docker package for one person works with the Agentry desktop app.** `docker/standalone.yaml` left out the helper that Agentry's chats need inside a sandbox, so the app connected but its chats could not work there. Sandboxes made before get it at their next start.
