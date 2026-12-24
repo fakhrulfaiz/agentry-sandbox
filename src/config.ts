@@ -30,6 +30,8 @@ export interface Limits {
 
 export interface SandboxConfig {
   port: number
+  /** Where people open the page, for links given to agents (no slash at the end); null: the address the agent used. */
+  publicUrl: string | null
   /** `postgres://...`, or `sqlite:<file>` for one person on one computer. */
   databaseUrl: string
   /** Whose sandboxes a request with an API key but no `X-Agentry-Owner` is about; null: the header is required. */
@@ -104,6 +106,13 @@ function integer(env: Env, name: string, fallback: number, min = 1): number {
   return n
 }
 
+function webUrl(env: Env, name: string): string | null {
+  const raw = env[name]?.trim()
+  if (!raw) return null
+  if (!/^https?:\/\//.test(raw) || !URL.canParse(raw)) throw new ConfigError(`${name} must be a whole http or https address`)
+  return raw.replace(/\/+$/, '')
+}
+
 function oneOf<T extends string>(env: Env, name: string, allowed: readonly T[], fallback: T): T {
   const raw = env[name]?.trim()
   if (!raw) return fallback
@@ -166,6 +175,7 @@ export function loadConfig(env: Env): SandboxConfig {
   const host = env.DOCKER_HOST?.trim()
   return {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
+    publicUrl: webUrl(env, 'AGENTRY_SANDBOX_PUBLIC_URL'),
     databaseUrl,
     defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     adminOwner: env.AGENTRY_SANDBOX_ADMIN_OWNER?.trim() || env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,

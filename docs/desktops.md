@@ -23,7 +23,25 @@ All of these are ports of the sandbox, reached through `$URL/v1/sandboxes/$ID/po
 
 `GET /v1/sandboxes/{id}/screen` gives a small picture without waking the sandbox.
 
+## From an agent of your own
+
+Claude Code and other MCP clients [connected to this service](using.md#from-an-agent-mcp) can use a desktop while you watch. Give them the skill, which tells them how:
+
+```sh
+npx skills add fakhrulfaiz/agentry-sandbox     # or copy skills/agentry-sandbox to ~/.claude/skills/
+```
+
+Then ask, for example, "open example.com on a desktop and tell me what you see". The agent starts a desktop and opens a window for you with only its screen: `/#/screen/<sandbox id>`. The address holds no key; you sign in once, as on the page.
+
+- While you have control, these tools refuse. That is a rule, not a wall: the agent can also run commands in that sandbox. Put nothing in it that the agent must not see.
+- The agent never gets the tool that types secrets. Sign in yourself with **Take control**.
+- A page can try to give the agent orders. For pages you do not trust, let the desktop reach only listed sites: ask for `allowed_sites`.
+- Is the page behind another address, such as a proxy? Set [`AGENTRY_SANDBOX_PUBLIC_URL`](settings.md#the-service).
+
 ## What the agent uses
+
+An agent in Agentry uses these directly:
+
 
 - `desktop-mcp.mjs`, an MCP server in the image: look at the screen, click, type, scroll, open an app, and type a secret without seeing it.
 - The browser itself over DevTools on `127.0.0.1:9222`, with Playwright MCP, which is in the image.

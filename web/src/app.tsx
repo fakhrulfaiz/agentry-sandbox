@@ -21,6 +21,7 @@ import { Files } from "@/components/files"
 import { Field, Problem, Quiet } from "@/components/form"
 import { NetworkSites } from "@/components/network-log"
 import { NewSandboxForm } from "@/components/new-sandbox"
+import { OneScreen } from "@/components/one-screen"
 import { ago } from "@/components/parts"
 import { Screen } from "@/components/screen"
 import { RunsInLabel, WALLS } from "@/components/runs-in"
@@ -572,8 +573,17 @@ const first = given
   ? api.signIn(given).catch(() => api.session())
   : api.session()
 
+/** The desktop the address names (`/#/screen/sbx_…`): then the page is only its screen. */
+const screenOf = () => /^#\/screen\/([\w-]+)$/.exec(location.hash)?.[1]
+
 export function App() {
   const [who, setWho] = useState<Session | null>()
+  const [screen, setScreen] = useState(screenOf)
+  useEffect(() => {
+    const read = () => setScreen(screenOf())
+    window.addEventListener("hashchange", read)
+    return () => window.removeEventListener("hashchange", read)
+  }, [])
   const leave = useCallback(() => setWho(null), [])
   useEffect(() => {
     first.then(setWho, leave)
@@ -583,5 +593,6 @@ export function App() {
   }, [leave])
   if (who === undefined) return null
   if (who === null) return <SignIn onDone={setWho} />
+  if (screen) return <OneScreen key={screen} id={screen} />
   return <Home who={who} onLeave={leave} />
 }

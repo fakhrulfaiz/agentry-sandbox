@@ -61,6 +61,17 @@ Then ask:
 
 The agent's files appear under **Files** of `first`. Your own computer was not touched. Cursor and other MCP clients need the same address and header.
 
+Now let it use the desktop while you watch. Leave Claude Code, add the skill, and start it again:
+
+```sh
+npx skills add fakhrulfaiz/agentry-sandbox
+claude
+```
+
+> Use the desktop named desk. Open wikipedia.org, search for "sandbox", and tell me what the first paragraph says.
+
+A window opens with the screen of `desk`, and you see it click and type. Press **Take control** at any time.
+
 ## 7. A stronger wall
 
 Press **New sandbox** and choose **Full VM** under **What it runs in**. The page then shows **Full VM** beside its name. Compare:

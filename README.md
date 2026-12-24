@@ -44,7 +44,7 @@ KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 ```
 
-Then ask, for example, "make a sandbox, clone this repository there and run its tests". Other MCP clients need the same address and header. For HTTP, see [Using it](docs/using.md#from-a-program).
+Then ask, for example, "make a sandbox, clone this repository there and run its tests". It can also [use a desktop while you watch](docs/desktops.md#from-an-agent-of-your-own). Other MCP clients need the same address and header. For HTTP, see [Using it](docs/using.md#from-a-program).
 
 ## How safe is it?
 

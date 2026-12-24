@@ -82,7 +82,7 @@ Any MCP client, such as Claude Code or Cursor, can use sandboxes:
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 ```
 
-The tools are `sandbox_list`, `sandbox_create`, `sandbox_start`, `sandbox_stop`, `sandbox_delete`, `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`. An access key acts only for its owner, and limits and network rules apply as for everybody. There are no interactive terminals over MCP. In a shared service, make a key for each person under **Access keys**; it is shown once.
+The tools are `sandbox_list`, `sandbox_create`, `sandbox_start`, `sandbox_stop`, `sandbox_delete`, `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`, and for [desktops](desktops.md#from-an-agent-of-your-own) `desktop_start`, `desktop_screenshot`, `desktop_open`, `desktop_click`, `desktop_type`, `desktop_key`, `desktop_scroll`, `desktop_drag` and `desktop_move`. An access key acts only for its owner, and limits and network rules apply as for everybody. There are no interactive terminals over MCP. In a shared service, make a key for each person under **Access keys**; it is shown once.
 
 ## Without a container
 

@@ -25,6 +25,7 @@ Losing or changing `AGENTRY_SANDBOX_SECRET` locks the service out of its running
 | Variable | Default | |
 |---|---|---|
 | `AGENTRY_SANDBOX_HOST` / `_PORT` | `127.0.0.1` / `3090` | |
+| `AGENTRY_SANDBOX_PUBLIC_URL` | the address the agent used | where people open the page, such as `https://sandbox.example.com`; used for the links that agents get |
 | `AGENTRY_SANDBOX_ENVD_REACH` | `loopback` | `loopback` (Docker Desktop) or `ip` (native Docker on the same host) |
 | `AGENTRY_SANDBOX_DATA_DIR` | `~/.agentry-sandbox` | where `pnpm standalone` keeps everything, and where sandboxes without a container have their folders |
 | `AGENTRY_SANDBOX_THIS_COMPUTER` | `off` | `on` offers sandboxes without a container ([not isolated](using.md#without-a-container)) |

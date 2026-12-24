@@ -159,6 +159,7 @@ export const api = {
   signOut: () => call<void>("DELETE", "/session"),
   places: async () => (await call<{ data: Place[] }>("GET", "/backends")).data,
   list: async () => (await call<{ data: Sandbox[] }>("GET", "/sandboxes")).data,
+  get: (id: string) => call<Sandbox>("GET", at(id)),
   create: (body: NewSandbox) => call<Sandbox>("POST", "/sandboxes", body),
   start: (id: string) => call<Sandbox>("POST", `${at(id)}/start`),
   stop: (id: string) => call<Sandbox>("POST", `${at(id)}/stop`),

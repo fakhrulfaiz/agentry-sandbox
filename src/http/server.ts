@@ -942,7 +942,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
           const { owner } = await ownerOf(req, url.pathname)
-          return await handleMcp(req, res, { key: token, owner }, () => (mcpBody ??= readJson(req)))
+          return await handleMcp(req, res, { key: token, owner }, () => (mcpBody ??= readJson(req)), config.publicUrl)
         }
         const { owner, cookie } = await ownerOf(req, url.pathname)
         // What a sandbox answers must stay inert in the page's address.
