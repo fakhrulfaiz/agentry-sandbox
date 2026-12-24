@@ -79,7 +79,7 @@ function webAddress(url: string): string {
 export const DESKTOP_TOOLS: Tool[] = [
   {
     name: 'desktop_start',
-    description: 'Start a desktop: a sandbox with a screen, a browser, a terminal and files, which a person can watch live. With id it starts that desktop again; without, it makes a new one, which counts against your limits. Returns a picture of the screen and screen_url. Open screen_url for the person once, in their own browser, so that they can watch and take control.',
+    description: 'Start a desktop: a sandbox with a screen, a browser, a terminal and files, which a person can watch live. It is not the person\'s own computer: when they say "my computer", "my laptop" or "my window", call computer_list instead. With id it starts that desktop again; without, it makes a new one, which counts against your limits. Returns a picture of the screen and screen_url. Open screen_url for the person once, in their own browser, so that they can watch and take control.',
     inputSchema: schema({
       id: { type: 'string', description: 'A desktop you already have (see sandbox_list). Omit to make a new one.' },
       name: { type: 'string', description: 'Short name for a new one, such as "Website check".' },

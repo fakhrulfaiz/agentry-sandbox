@@ -1,0 +1,283 @@
+// Agentry Link: shares windows a person ticks with their Agentry Sandbox. The parts: what is shared (shares.mjs), who
+// watches (watching.mjs), what an agent may do (acting.mjs, driver.mjs), the connection (connection.mjs), the capture
+// (capture/) and the window with the list (ui/).
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, safeStorage, session, Tray } from 'electron'
+import { hostname } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import WebSocket from 'ws'
+import { createActing, Refused } from './acting.mjs'
+import { serviceAddress } from './address.mjs'
+import { createConnection, link } from './connection.mjs'
+import { createDriver } from './driver.mjs'
+import { createKeep } from './keep.mjs'
+import { createShares } from './shares.mjs'
+import { createWatching } from './watching.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const STOP_KEYS = 'Control+Alt+S'
+const LOOK_MS = 1_000
+const MOST_LOGGED = 200
+const DRIVER = join(HERE, 'driver', 'cua-driver.exe')
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else void app.whenReady().then(run)
+
+async function run() {
+  if (process.platform !== 'win32') {
+    console.error('Agentry Link works on Windows only.')
+    return app.exit(1)
+  }
+  const { look, dialogsOf, clipboard } = await import('./windows.mjs')
+  const keep = createKeep({ dir: app.getPath('userData'), safeStorage })
+  let connected = keep.read()
+  let state = 'off'
+  let note = ''
+  let connection
+  /** How often the page said Stop on this connection; lists made before that do not count there. */
+  let stops = 0
+  let quitting = false
+  /** The window an agent is using right now. */
+  let busyWith
+  /** What agents did, newest first. Kept only while the app runs, and never the text they typed. */
+  let did = []
+
+  const shares = createShares({ look, dialogsOf, onChange: changed })
+  const capture = hidden()
+  const watching = createWatching({
+    source: shares.source,
+    start: (id, source) => capture.webContents.send('start', id, source),
+    end: (id) => capture.webContents.send('end', id),
+    whole: (id) => capture.webContents.send('whole', id),
+    gone: (window) => connection?.say({ type: 'gone', window }),
+    onChange: () => { drawTray(); tell() },
+  })
+
+  // ---- what an agent does ---------------------------------------------------
+  const driver = createDriver({ path: DRIVER, home: join(app.getPath('userData'), 'driver'), onEnd: () => acting.forget() })
+  const acting = createActing({
+    driver,
+    target: shares.target,
+    toPicture(png, largest) {
+      const image = nativeImage.createFromBuffer(png)
+      const from = image.getSize()
+      const shrink = Math.min(1, largest / Math.max(from.width, from.height, 1))
+      const small = shrink < 1 ? image.resize({ width: Math.max(1, Math.round(from.width * shrink)), quality: 'best' }) : image
+      return { data: small.toJPEG(80).toString('base64'), ...small.getSize(), from }
+    },
+    mayFront: () => keep.settings().front,
+    mayPaste: () => keep.settings().paste,
+    clipboard,
+    dialogs(id) {
+      shares.refresh()
+      const root = shares.list().find((w) => w.id === id)
+      return shares.list().filter((w) => w.parent && w.parent === (root?.parent ?? id) && w.id !== id)
+    },
+    onAct(window, what) {
+      busyWith = window
+      if (what) did = [{ at: Date.now(), ...what }, ...did].slice(0, MOST_LOGGED)
+      drawTray()
+      tell()
+    },
+  })
+  async function act({ ask, window, action }) {
+    const to = connection
+    let answer
+    try {
+      answer = await acting.act(window, action ?? {})
+    } catch (error) {
+      if (!(error instanceof Refused)) console.error('an action failed:', error?.message)
+      answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }
+    }
+    to?.say({ type: 'done', ask, ...answer })
+  }
+
+  // ---- the service ----------------------------------------------------------
+  function sayWindows() {
+    connection?.say({ type: 'windows', stops, acts: true, windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
+  }
+  function heard(m) {
+    if (m.type === 'hello') {
+      stops = 0
+      sayWindows()
+    } else if (m.type === 'watch' && shares.list().some((w) => w.id === m.window)) watching.watch(m.window)
+    else if (m.type === 'act') void act(m)
+    else if (m.type === 'whole') watching.whole(m.window)
+    else if (m.type === 'unwatch') watching.unwatch(m.window)
+    else if (m.type === 'stop') {
+      stops = Number(m.stops) || 0
+      acting.stop()
+      shares.stop()
+      note = 'Stopped from the page.'
+      sayWindows()
+      tell()
+    }
+  }
+  function open() {
+    connection = createConnection({
+      WebSocket, origin: connected.origin, key: connected.key, onMessage: heard,
+      onState(next) {
+        state = next
+        // Whoever watched has to ask again.
+        if (next !== 'connected') watching.clear()
+        if (next === 'removed') {
+          keep.forget()
+          connected = undefined
+          connection = undefined
+          acting.stop()
+          shares.stop()
+          note = 'This computer was removed on the page. Connect it again with a new code.'
+        }
+        drawTray()
+        tell()
+      },
+    })
+  }
+  function leave() {
+    connection?.close()
+    connection = undefined
+    connected = undefined
+    state = 'off'
+    keep.forget()
+    watching.clear()
+    acting.stop()
+    shares.stop()
+  }
+
+  // ---- what is shared -------------------------------------------------------
+  function changed() {
+    watching.update(shares.list())
+    sayWindows()
+    // Other programs use these keys too, so they are taken only while something is shared.
+    const on = shares.list().length > 0
+    if (on && !globalShortcut.isRegistered(STOP_KEYS)) globalShortcut.register(STOP_KEYS, stop)
+    if (!on) globalShortcut.unregister(STOP_KEYS)
+    drawTray()
+    tell()
+  }
+  function stop() {
+    acting.stop()
+    shares.stop()
+    note = 'Stopped. Nothing is shared.'
+    tell()
+  }
+  setInterval(() => shares.refresh(), LOOK_MS)
+
+  // ---- the capture ----------------------------------------------------------
+  function hidden() {
+    const own = session.fromPartition('capture')
+    own.setPermissionRequestHandler((contents, permission, answer) => answer(permission === 'media' && contents === capture.webContents))
+    const w = new BrowserWindow({ show: false, webPreferences: { session: own, preload: join(HERE, 'capture', 'preload.cjs'), sandbox: true, contextIsolation: true, backgroundThrottling: false } })
+    void w.loadFile(join(HERE, 'capture', 'index.html'))
+    w.webContents.on('render-process-gone', () => {
+      const ids = watching.ids()
+      w.webContents.once('did-finish-load', () => { for (const id of ids) watching.ended(id) })
+      void w.loadFile(join(HERE, 'capture', 'index.html'))
+    })
+    return w
+  }
+  const fromCapture = (channel, handle) => ipcMain.on(channel, (event, ...args) => { if (event.sender === capture.webContents) handle(...args) })
+  fromCapture('video', (window, video) => connection?.say({ type: 'video', window, ...video }))
+  fromCapture('picture', (window, whole, at, data) => {
+    const head = Buffer.alloc(21)
+    head.write(window, 'latin1')
+    head[12] = whole ? 1 : 0
+    head.writeDoubleBE(at, 13)
+    // A picture that is left out breaks the ones after it, until the next whole one.
+    if (connection && !connection.picture(Buffer.concat([head, data]))) watching.whole(window)
+  })
+  fromCapture('ended', (window) => watching.ended(window))
+
+  // ---- the window -----------------------------------------------------------
+  let ui
+  function show() {
+    if (ui) {
+      if (ui.isMinimized()) ui.restore()
+      ui.show()
+      return ui.focus()
+    }
+    ui = new BrowserWindow({
+      width: 520, height: 640, minWidth: 380, minHeight: 420, show: false, title: 'Agentry Link', icon: join(HERE, 'assets', 'icon.png'), autoHideMenuBar: true,
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161c' : '#ffffff',
+      webPreferences: { preload: join(HERE, 'ui', 'preload.cjs'), sandbox: true, contextIsolation: true },
+    })
+    ui.removeMenu()
+    ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    ui.webContents.on('will-navigate', (event) => event.preventDefault())
+    ui.once('ready-to-show', () => ui.show())
+    ui.on('close', (event) => {
+      if (quitting) return
+      event.preventDefault()
+      ui.hide()
+    })
+    void ui.loadFile(join(HERE, 'ui', 'index.html'))
+  }
+  const view = () => ({
+    state, note, address: connected?.origin, name: connected?.name, watched: watching.ids(), busyWith, did, ...keep.settings(),
+    shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
+  })
+  function tell() { if (ui && !ui.isDestroyed()) ui.webContents.send('state', view()) }
+  /** Every window that can be shown now, but never this app's own. */
+  async function windows() {
+    const found = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: true })
+    return found.flatMap((s) => {
+      const handle = Number(s.id.split(':')[1])
+      const w = look(handle)
+      return w.open && w.exe && w.pid !== process.pid ? [{ handle, source: s.id, title: w.title || s.name, app: w.exe, icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.resize({ width: 32 }).toDataURL() : undefined }] : []
+    })
+  }
+  const answers = (channel, handle) => ipcMain.handle(channel, (event, ...args) => {
+    if (event.sender !== ui?.webContents) throw new Error('not from here')
+    return handle(...args)
+  })
+  answers('view', view)
+  answers('windows', windows)
+  answers('connect', async (address, code) => {
+    const where = serviceAddress(address)
+    if (where.problem) return where.problem
+    const made = await link({ fetch, origin: where.origin, code, name: hostname() })
+    if (made.problem) return made.problem
+    connected = { origin: where.origin, name: made.name, key: made.key }
+    keep.write(connected)
+    note = ''
+    open()
+    tell()
+  })
+  answers('leave', () => { leave(); note = ''; tell() })
+  answers('tick', async (handle) => {
+    // Only a window that is in the list at this moment.
+    const w = (await windows()).find((x) => x.handle === handle)
+    note = w && shares.tick(handle, w.source) ? '' : 'That window cannot be shared.'
+    tell()
+  })
+  answers('untick', (id) => shares.untick(id))
+  answers('stop', stop)
+  answers('front', (on) => { keep.set({ front: on === true }); tell() })
+  answers('paste', (on) => { keep.set({ paste: on === true }); tell() })
+
+  // ---- the tray -------------------------------------------------------------
+  const plain = nativeImage.createFromPath(join(HERE, 'assets', 'tray.png'))
+  const busy = nativeImage.createFromPath(join(HERE, 'assets', 'tray-watched.png'))
+  const tray = new Tray(plain)
+  tray.on('click', show)
+  function drawTray() {
+    if (tray.isDestroyed()) return
+    const n = shares.list().length
+    const watched = watching.ids().length > 0
+    tray.setImage(watched || busyWith ? busy : plain)
+    tray.setToolTip(busyWith ? 'Agentry Link: an agent is using a window' : watched ? 'Agentry Link: somebody is watching' : n > 0 ? `Agentry Link: ${n} shared` : 'Agentry Link: nothing is shared')
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open', click: show },
+      { label: 'Stop sharing', enabled: n > 0, click: stop, accelerator: STOP_KEYS, registerAccelerator: false },
+      { type: 'separator' },
+      { label: 'Quit', click: () => { quitting = true; app.quit() } },
+    ]))
+  }
+
+  app.on('second-instance', show)
+  app.on('window-all-closed', () => {})
+  app.on('before-quit', () => { quitting = true; acting.stop(); connection?.close() })
+  drawTray()
+  if (connected) open()
+  show()
+}

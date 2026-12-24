@@ -142,7 +142,12 @@ export interface WireLimits {
   creates_last_hour: { used: number; max: number }
   max_cpus: number
   max_memory_mb: number
+  /** Whether Agentry chats can run in a new sandbox: `missing` when their helper is switched off (absent from an older service). */
+  chat_helper?: 'ready' | 'missing'
 }
+
+export interface WireComputer { id: string; name: string; connected: boolean; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string }[]; created_at: number }
+export interface WireActed { id: string; title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
 
 export interface SandboxApi {
   /** The owner's limits and what they use now. */
@@ -170,6 +175,10 @@ export interface SandboxApi {
   networkLog(id: string, opts?: { limit?: number; since?: number; group?: 'host' }): Promise<WireNetworkLog>
   /** Records the desktop's own choice: `browser` (`chromium`, `chrome`, `edge` or `brave`) and/or the extra `firefox` app; it applies at the next start, and only what the admin allows. */
   desktopBrowser(id: string, choice: { browser?: 'chromium' | 'chrome' | 'edge' | 'brave'; firefox?: boolean }): Promise<WireSandbox>
+  /** The person's own computers, and the windows they share from each. */
+  computers(): Promise<WireComputer[]>
+  /** One action in one shared window of a computer. */
+  act(computer: string, window: string, action: { do: 'read' | 'click' | 'type' | 'key' | 'scroll' } & Record<string, unknown>): Promise<WireActed>
   /** envd for one sandbox, through the relay; calls choose their user with `userHeaders(user)`. */
   envd(id: string): EnvdClient
 }
@@ -226,6 +235,8 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     restore: (id, snapId) => call('POST', `/v1/sandboxes/${seg(id)}/restore`, { snapshot: snapId }),
     networkLog: (id, o = {}) => call('GET', `/v1/sandboxes/${seg(id)}/network-log${o.limit !== undefined || o.since !== undefined || o.group ? `?${new URLSearchParams({ ...(o.limit !== undefined ? { limit: String(o.limit) } : {}), ...(o.since !== undefined ? { since: String(o.since) } : {}), ...(o.group ? { group: o.group } : {}) }).toString()}` : ''}`),
     desktopBrowser: (id, choice) => call('PUT', `/v1/sandboxes/${seg(id)}/desktop-browser`, choice),
+    computers: async () => (await call<{ data: WireComputer[] }>('GET', '/v1/computers')).data,
+    act: (computer, window, action) => call('POST', `/v1/computers/${seg(computer)}/windows/${seg(window)}/act`, action),
     envd: (id) => createEnvdClient({ baseUrl: `${base}/v1/sandboxes/${seg(id)}/envd`, accessToken: '', headers: auth, userVia: 'header', fetch: doFetch }),
   }
 }

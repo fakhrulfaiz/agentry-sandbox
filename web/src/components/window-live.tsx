@@ -1,0 +1,182 @@
+import { ArrowLeftIcon, ExpandIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+
+import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { type SharedWindow, windowSocket } from "@/lib/api"
+
+type Now = "connecting" | "live" | "minimized" | "closed" | "unable"
+const AGAIN_MS = 1_500
+/** One byte that says if it is a whole picture, and the time. */
+const HEAD_BYTES = 9
+
+interface Told {
+  type: "video" | "state"
+  codec: string
+  width: number
+  height: number
+  state: "waiting" | "minimized" | "closed"
+}
+
+/** Draws the video of one shared window on `canvas`, and says how it goes. Returns how to end it. */
+function watch(
+  url: string,
+  canvas: HTMLCanvasElement,
+  say: (now: Now) => void
+) {
+  let over = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let socket: WebSocket
+  let decoder: VideoDecoder | undefined
+  let last: Told | undefined
+  let whole = false
+  const pen = canvas.getContext("2d")!
+
+  const stopDecoder = () => {
+    if (decoder && decoder.state !== "closed") decoder.close()
+    decoder = undefined
+    whole = false
+  }
+  const setUp = (video: Told) => {
+    stopDecoder()
+    last = video
+    let drawn = false
+    const mine = new VideoDecoder({
+      output: (frame) => {
+        if (over || decoder !== mine) return frame.close()
+        if (
+          canvas.width !== frame.displayWidth ||
+          canvas.height !== frame.displayHeight
+        ) {
+          canvas.width = frame.displayWidth
+          canvas.height = frame.displayHeight
+        }
+        pen.drawImage(frame, 0, 0)
+        frame.close()
+        drawn = true
+        say("live")
+      },
+      // A picture that cannot be read: go on at the next whole one. When not even one could, this browser has no such video.
+      error: () => {
+        if (over || decoder !== mine || !last) return
+        if (drawn) return setUp(last)
+        stopDecoder()
+        say("unable")
+      },
+    })
+    decoder = mine
+    mine.configure({ codec: video.codec, optimizeForLatency: true })
+  }
+  const connect = () => {
+    socket = new WebSocket(url)
+    socket.binaryType = "arraybuffer"
+    socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof data === "string") {
+        const told = JSON.parse(data) as Told
+        if (told.type === "video") return setUp(told)
+        stopDecoder()
+        if (told.state === "closed") {
+          over = true
+          socket.close()
+        }
+        return say(told.state === "waiting" ? "connecting" : told.state)
+      }
+      if (!decoder) return
+      const head = new DataView(data, 0, HEAD_BYTES)
+      if (head.getUint8(0) === 1) whole = true
+      if (!whole) return
+      decoder.decode(
+        new EncodedVideoChunk({
+          type: head.getUint8(0) === 1 ? "key" : "delta",
+          timestamp: head.getFloat64(1),
+          data: new Uint8Array(data, HEAD_BYTES),
+        })
+      )
+    }
+    socket.onclose = () => {
+      stopDecoder()
+      if (over) return
+      say("connecting")
+      timer = setTimeout(connect, AGAIN_MS)
+    }
+  }
+  connect()
+  return () => {
+    over = true
+    clearTimeout(timer)
+    stopDecoder()
+    socket.close()
+  }
+}
+
+/** One window of a person's own computer, live. */
+export function WindowLive(props: {
+  computer: string
+  window: SharedWindow
+  onBack: () => void
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  const [now, setNow] = useState<Now>("connecting")
+  const able = "VideoDecoder" in window
+  const { computer, window: shown } = props
+  useEffect(() => {
+    if (!able || !canvas.current) return
+    return watch(windowSocket(computer, shown.id), canvas.current, setNow)
+  }, [able, computer, shown.id])
+
+  return (
+    <section
+      aria-label={shown.title}
+      className="flex h-full min-h-0 flex-1 flex-col gap-3 p-4"
+    >
+      <header className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" onClick={props.onBack}>
+          <ArrowLeftIcon /> Computers
+        </Button>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
+          {shown.title}
+        </h2>
+        <p role="status" className="text-sm text-muted-foreground">
+          {now === "live" ? "You are watching." : ""}
+        </p>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={now !== "live"}
+          onClick={() => void frame.current?.requestFullscreen()}
+        >
+          <ExpandIcon /> Full screen
+        </Button>
+      </header>
+      <div
+        ref={frame}
+        className="relative min-h-0 flex-1 overflow-hidden rounded-lg bg-black"
+      >
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={`${shown.title}, live`}
+          className="absolute inset-0 size-full object-contain"
+        />
+        {(now !== "live" || !able) && (
+          <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 bg-black/70 p-4 text-center text-sm text-white">
+            {!able ? (
+              "This browser shows video only on an https address, or on the computer of the service itself."
+            ) : now === "unable" ? (
+              "This browser cannot show this video. Try Chrome or Edge."
+            ) : now === "minimized" ? (
+              "This window is minimized. Open it on that computer to see it."
+            ) : now === "closed" ? (
+              "This window is not shared any more."
+            ) : (
+              <>
+                <Spinner /> Connecting to the window…
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

@@ -41,7 +41,7 @@ Losing or changing `AGENTRY_SANDBOX_SECRET` locks the service out of its running
 | `AGENTRY_SANDBOX_RUNTIME` | `runc` | `runsc` makes gVisor the default for all sandboxes |
 | `AGENTRY_SANDBOX_EGRESS` | `on` | the firewall rules of [the network](security.md#the-network) |
 | `AGENTRY_SANDBOX_DEFAULT_IMAGE` / `_ENVD_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-sandbox:1` / `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` | |
-| `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` | [the helper](how-it-works.md#the-deepseek-harness-helper) for Agentry; `none` leaves it out, as `pnpm standalone` does |
+| `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` | [the helper](how-it-works.md#the-deepseek-harness-helper) for Agentry; `none` leaves it out, as `pnpm standalone` does. `docker/standalone.yaml` has it on |
 | `AGENTRY_SANDBOX_VM_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-vm:1` | runs [full virtual machines](using.md#a-full-virtual-machine) |
 | `AGENTRY_SANDBOX_VM_DISK_GB` | `20` | the most that the system and the workspace of such a machine may each take; only what is written takes space |
 | `AGENTRY_SANDBOX_START_TIMEOUT_MS` | `60000` | how long a sandbox may take to answer after its start |

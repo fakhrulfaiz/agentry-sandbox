@@ -6,6 +6,7 @@ import {
   KeyRoundIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  LaptopIcon,
   LayoutGridIcon,
   type LucideIcon,
   ServerIcon,
@@ -18,6 +19,7 @@ import { Limits } from "@/components/admin/limits"
 import { Overview } from "@/components/admin/overview"
 import { Places } from "@/components/admin/places"
 import { AllSandboxes } from "@/components/admin/sandboxes"
+import { Computers } from "@/components/computers"
 import { Screens } from "@/components/screens"
 import { Snapshots } from "@/components/snapshots"
 import { Usage } from "@/components/usage"
@@ -47,6 +49,14 @@ const VIEWS: Entry[] = [
     for: ["user", "admin"],
     own: true,
     show: (_, mine) => <Screens {...mine} />,
+  },
+  {
+    id: "computers",
+    name: "Computers",
+    icon: LaptopIcon,
+    for: ["user", "admin"],
+    own: true,
+    show: () => <Computers />,
   },
   {
     id: "snapshots",

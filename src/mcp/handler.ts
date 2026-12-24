@@ -7,6 +7,7 @@
 import type http from 'node:http'
 import { posix } from 'node:path'
 import { createSandboxApi, runInEnvd, SandboxApiError, type WireSandbox, type WireSnapshot, type WireTemplate } from '../client/index.ts'
+import { COMPUTER_TOOLS } from './computer.ts'
 import { DESKTOP_TOOLS, pageUrl } from './desktop.ts'
 import { ID, schema, Shown, str, strs, type Args, type Tool } from './tool.ts'
 
@@ -104,6 +105,7 @@ export const TOOLS: Tool[] = [
   { name: 'sandbox_list_snapshots', description: 'List your snapshots (optionally of one sandbox) with their state and size. A snapshot outlives its sandbox.', inputSchema: schema({ id: { type: 'string', description: "Only this sandbox's snapshots." } }), run: async (api, a) => ({ snapshots: (await api.listSnapshots(str(a.id) ? { sandbox: str(a.id)! } : {})).map(snapSummary) }) },
   { name: 'sandbox_delete_snapshot', description: 'Delete a snapshot and its saved data. This cannot be undone.', inputSchema: schema({ snapshot: { type: 'string' } }, ['snapshot']), run: async (api, a) => { await api.deleteSnapshot(String(a.snapshot)); return { snapshot: String(a.snapshot), deleted: true } } },
   ...DESKTOP_TOOLS,
+  ...COMPUTER_TOOLS,
 ]
 
 const snapSummary = (s: WireSnapshot) => ({ id: s.id, sandbox: s.sandbox_id, name: s.name, level: s.level, state: s.state, size_bytes: s.size_bytes, ...(s.error ? { error: s.error } : {}), created_at: s.created_at })
@@ -130,7 +132,7 @@ export async function handleMcp(req: http.IncomingMessage, res: http.ServerRespo
   const { id, method, params = {} } = message
   if (id === undefined) return reply(res, 202) // a notification (notifications/initialized, ...)
   if (method === 'initialize') {
-    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Isolated Linux sandboxes. Create one, run commands in it with sandbox_exec, and delete it when done. For a screen that a person can watch, use desktop_start.' } })
+    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Isolated Linux sandboxes. Create one, run commands in it with sandbox_exec, and delete it when done. For a screen that a person can watch, use desktop_start. When the person says "my computer", "my laptop", "my screen" or "my window", they mean their own computer: call computer_list and use the computer_* tools, not a desktop, also when they call this service "agentry sandbox" in the same sentence. Without such words use a sandbox or a desktop.' } })
   }
   if (method === 'ping') return reply(res, 200, { jsonrpc: '2.0', id, result: {} })
   if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })

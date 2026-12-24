@@ -59,6 +59,7 @@ A normal sandbox is a hardened container. That is good for your own agents on yo
 | [Places](docs/places.md) | Where sandboxes run, and how to set up each kind |
 | [Keys and tokens](docs/keys.md) | Where to click to get each one: ours, Docker, E2B, Daytona, AWS, Proxmox |
 | [Desktops](docs/desktops.md) | Screens, control, browsers, recording |
+| [Your own computer](docs/computers.md) | Windows of your Windows laptop, live on the page and for Claude Code |
 | [Snapshots](docs/snapshots.md) | Saving and restoring |
 | [Security](docs/security.md) | The wall, the network, keys, running it for others |
 | [Settings](docs/settings.md) | Every variable and limit |

@@ -95,6 +95,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      # The Windows app; these need none of its packages.
+      - run: node --test link/tests/*.node-test.mjs
       # The Docker integration suites need the real images.
       - run: bash scripts/images-build.sh
       - run: pnpm test

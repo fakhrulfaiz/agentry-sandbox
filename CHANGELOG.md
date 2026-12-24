@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 2026-12-24: Security: `ws` 8.23.4 in the service and in Agentry Link, for three known problems of older versions (memory use, and a leak of small pieces of memory).
+- 2026-12-24: `GET /v1/limits` says whether Agentry's chats can run in a new sandbox (`chat_helper`: `ready` or `missing`), so Agentry can warn before a chat fails.
+- 2026-12-24: **The Docker package for one person works with the Agentry desktop app.** `docker/standalone.yaml` left out the helper that Agentry's chats need inside a sandbox, so the app connected but its chats could not work there. Sandboxes made before get it at their next start.
+- 2026-12-24: **Open connections end with the sign-in.** The connection of a live window, a desktop's screen or a terminal now ends at once when you sign out or its key is revoked; before, it stayed open. The page's cookie is marked `Secure` at an `https` address.
+- 2026-12-24: **Windows of your own computer, live on the page, and for agents.** The new Windows app Agentry Link (`link/`) connects with a code and streams the windows you tick; **Computers** shows them. An agent on `/mcp` can read and use them with six new tools: `computer_list`, `computer_read`, `computer_click`, `computer_type`, `computer_key` and `computer_scroll`. Control by hand from the page comes later. New routes `/v1/computers`. See [`docs/computers.md`](docs/computers.md).
 - 2026-12-24: The service in Docker without Postgres, also on Docker Desktop: [`docker/standalone.yaml`](docker/README.md#on-its-own-or-on-docker-desktop). `pnpm standalone` prints `AGENTRY_SANDBOX_PUBLIC_URL` in its address when it is set.
 - 2026-12-24: **Desktops for agents of your own.** Claude Code and other MCP clients can start a desktop, see its screen, open pages, click and type: nine `desktop_*` tools on `/mcp`. They get a link (`/#/screen/<id>`) that shows only that screen, for you to watch and take control. The skill in `skills/agentry-sandbox` tells them how. New setting `AGENTRY_SANDBOX_PUBLIC_URL`. See `docs/desktops.md`.
 - 2026-12-24: Fix: an open live screen started its desktop again a second after somebody stopped it.

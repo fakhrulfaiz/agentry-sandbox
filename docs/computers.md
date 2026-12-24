@@ -1,0 +1,59 @@
+# Windows of your own computer
+
+Let Claude Code use windows of your own Windows laptop, and watch them on the page of Agentry Sandbox. A small app on the laptop, **Agentry Link**, connects them. You choose which windows; all others stay private.
+
+You cannot control them from the page yet, only watch.
+
+## Connect a computer
+
+1. Start Agentry Link on the laptop.
+2. On the page, open **Computers** and press **Connect a computer**. It shows an address and a code.
+3. Copy both into the app. The code works once, for 10 minutes.
+4. Tick a window in the app. It appears on the page; press it to watch.
+
+Use Chrome or Edge to watch. Windows may warn at the first start, because the app is not signed: press **More info**, then **Run anyway**.
+
+## Let Claude use a window
+
+Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect it](using.md#from-an-agent-mcp)). Start a new chat after an update, so that it sees the new tools. Then say that you mean your own window, or it will take a desktop in a sandbox:
+
+> In the Excel window I shared from my laptop, put the total of column B in B12.
+
+| Tool | Does |
+|---|---|
+| `computer_list` | Your computers and the ticked windows |
+| `computer_read` | One window: its parts as text, and a picture |
+| `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
+
+- **Any agent with an access key of yours can use a ticked window**, as you could. Untick it when the work is done.
+- **Excel** works by cell names, not by aiming. A table of 14 days takes about 12 seconds. The app reads the cells back and types again what Excel missed. Charts, pictures and dragging still need positions, so they are less exact.
+- Dialogs of a ticked window, such as "Save as", are included.
+- Some programs, such as Chrome, take typing only in front. The app then brings the window forward for a moment. Turn off **May bring a window to the front** if that disturbs you; those programs then refuse typing and keys.
+- An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
+- **What agents did** in the app lists each action, without the typed text.
+- Programs that run as administrator cannot be used.
+
+## Stop
+
+- **Stop sharing** in the app, in its tray menu or on the page unticks everything, and breaks off what an agent is doing. Ctrl+Alt+S does the same while a window is shared.
+- Closing the app's window does not stop it; it stays in the tray. **Quit** in the tray menu does.
+- **Remove** on the page, or **Disconnect** in the app, ends the connection. You need a new code to connect again.
+
+After a restart of the app nothing is ticked.
+
+## What to know
+
+- The app says **Being watched** or **An agent is using it** next to a window, and its tray icon changes.
+- A minimized window has no picture. Open it on the laptop.
+- When the laptop's screen is off, Windows draws only a few pictures a second, so the video is slow. When the laptop sleeps, it stops.
+- There is no sound. A dialog is a window of its own in the list, so it is not in the picture of its window.
+
+## Another computer than the one of the service
+
+The app accepts `https` addresses, and `http` only for its own computer (`http://127.0.0.1:3090`). With [Tailscale](https://tailscale.com) on both computers, `tailscale serve --bg 3090` on the service's computer gives an `https` address that only your own devices reach. Open the page at that address, so that the dialog shows it too. The connection goes out from the laptop, so no port is opened there.
+
+## Get the app
+
+There is no download yet. [Build it](development.md#agentry-link), and copy the folder `link/dist/win-unpacked` to the laptop.
+
+What the service sees and keeps: [Security](security.md#your-own-computers).

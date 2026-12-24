@@ -94,6 +94,22 @@ export interface Place {
   }
 }
 
+/** A window its person shares, by the app Agentry Link on their computer. */
+export interface SharedWindow {
+  id: string
+  title: string
+  app: string
+  minimized: boolean
+  /** This is a dialog of that window. */
+  parent?: string
+}
+export interface Computer {
+  id: string
+  name: string
+  connected: boolean
+  windows: SharedWindow[]
+}
+
 export interface NewSandbox {
   name: string
   place?: string
@@ -178,6 +194,12 @@ export const api = {
   removeSnapshot: (id: string) =>
     call("DELETE", `/snapshots/${encodeURIComponent(id)}`),
   usage: () => call<Usage>("GET", "/limits"),
+  computers: async () =>
+    (await call<{ data: Computer[] }>("GET", "/computers")).data,
+  computerCode: () =>
+    call<{ code: string; expires_at: number }>("POST", "/computers/codes"),
+  stopComputer: (id: string) => call<void>("POST", `/computers/${id}/stop`),
+  removeComputer: (id: string) => call<void>("DELETE", `/computers/${id}`),
   control: (id: string, action: "take" | "release") =>
     call<{ holder: "person" | null }>("POST", `${at(id)}/ports/6081/control`, {
       action,
@@ -186,8 +208,12 @@ export const api = {
     call<{ holder: "person" | null }>("GET", `${at(id)}/ports/6081/control`),
 }
 
+const socketBase = () =>
+  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`
 export const screenSocket = (id: string) =>
-  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1${at(id)}/ports/6080/`
+  `${socketBase()}${at(id)}/ports/6080/`
+export const windowSocket = (computer: string, window: string) =>
+  `${socketBase()}/computers/${computer}/windows/${window}/live`
 /** The screen now. Looking neither wakes a desktop nor keeps it awake. */
 export const pictureUrl = (id: string) => `/v1${at(id)}/screen?at=${Date.now()}`
 export const snapshotUrl = (id: string) =>

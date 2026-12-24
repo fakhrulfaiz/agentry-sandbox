@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createActing, parseKey, Refused, tidy } from '../acting.mjs'
+import { createShares } from '../shares.mjs'
+
+const PNG = Buffer.from('png').toString('base64')
+/** A driver that notes what it is told. `answer` may give another answer, or a promise. */
+function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
+  const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false, width: 2000, height: 1000 }]])
+  const calls = []
+  let broken = 0
+  let owned = []
+  const shares = createShares({ look: (h) => (windows.has(h) ? { open: true, ...windows.get(h) } : { open: false, pid: 0, exe: null, title: '', minimized: false }), dialogsOf: () => owned, onChange() {} })
+  shares.tick(11, 's')
+  const id = shares.list()[0].id
+  const did = []
+  const board = { n: 7 }
+  const acting = createActing({
+    driver: {
+      async call(name, args) {
+        calls.push([name, args])
+        return (await answer(name, args)) ?? { structuredContent: { snapshot_id: 's7', tree_markdown: '- [3] Edit "Name"' }, content: [{ type: 'image', data: PNG }] }
+      },
+      stop: () => { broken++ },
+    },
+    target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async () => {},
+    toPicture: () => ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }),
+    dialogs: () => { shares.refresh(); return shares.list().filter((w) => w.parent) },
+    onAct: (_busy, what) => { if (what) did.push(what) },
+  })
+  return { board, acting, shares, windows, calls, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
+}
+const acts = (calls) => calls.filter(([name]) => name !== 'get_window_state')
+
+test('only a shared window is read or used, and the driver hears nothing about others', async () => {
+  const { acting, shares, windows, calls, id } = setUp()
+  for (const a of [{ do: 'read' }, { do: 'click', x: 1, y: 1 }, { do: 'type', text: 'x' }, { do: 'key', key: 'a' }, { do: 'scroll', dy: 1 }]) await assert.rejects(acting.act('win_00000000', a), Refused)
+  windows.set(11, { pid: 9, exe: 'KeePass.exe', title: 'Passwords', minimized: false })
+  await assert.rejects(acting.act(id, { do: 'read' }), Refused)
+  assert.deepEqual([calls, shares.list()], [[], []])
+})
+
+test('only the known actions, and nothing the agent adds, reach the driver', async () => {
+  const { acting, calls, id } = setUp()
+  await acting.act(id, { do: 'read' })
+  for (const a of [{ do: 'launch_app' }, { do: 'constructor' }, { do: 'click', part: '3' }, { do: 'click' }, { do: 'click', x: 1000, y: 1 }, { do: 'type', text: 'a\u001b' }, { do: 'type', text: '' }, { do: 'scroll', dy: 0 }]) await assert.rejects(acting.act(id, a), Refused)
+  assert.deepEqual(acts(calls), [])
+  await acting.act(id, { do: 'click', x: 100, y: 50, pid: 4, window_id: 22, scope: 'desktop', delivery_mode: 'foreground' })
+  await acting.act(id, { do: 'click', part: 3 })
+  assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, x: 200, y: 100 }], ['click', { pid: 1, window_id: 11, element_token: 's7:3' }]])
+})
+
+test('keys that leave the window are refused', () => {
+  for (const key of ['win+r', 'super', 'meta+e', 'alt+Tab', 'alt+shift+tab', 'alt+Escape', 'ctrl+Escape', 'ctrl+shift+Escape', 'ctrl+alt+Delete', 'ctrl+alt+s', 'ctrl+', '', undefined, 'printscreen']) assert.throws(() => parseKey(key), Refused, String(key))
+  assert.deepEqual(parseKey('ctrl+shift+Tab'), { key: 'tab', modifiers: ['ctrl', 'shift'] })
+  assert.deepEqual(parseKey('Return'), { key: 'return', modifiers: [] })
+})
+
+test('a window comes to the front only when it has to, and the person allows it', async () => {
+  const answer = (name, args) => (name === 'press_key' && !args.delivery_mode ? { isError: true, structuredContent: { code: 'background_unavailable' }, content: [] } : undefined)
+  const yes = setUp({ answer })
+  await yes.acting.act(yes.id, { do: 'key', key: 'Tab' })
+  assert.deepEqual(acts(yes.calls).map(([, a]) => a.delivery_mode), [undefined, 'foreground'])
+  const no = setUp({ answer, front: false })
+  await assert.rejects(no.acting.act(no.id, { do: 'key', key: 'Tab' }), /does not allow/)
+  assert.equal(acts(no.calls).length, 1)
+})
+
+test('Stop breaks off what runs, and what waits is never done', async () => {
+  let let_go
+  const { acting, shares, calls, id, broken } = setUp({ answer: (name) => (name === 'type_text' ? new Promise((_r, fail) => { let_go = fail }) : undefined) })
+  const running = acting.act(id, { do: 'type', text: 'a' })
+  const waiting = acting.act(id, { do: 'key', key: 'Return' })
+  await new Promise((r) => setTimeout(r, 5))
+  acting.stop()
+  shares.stop()
+  let_go(new Error('killed'))
+  await assert.rejects(running)
+  await assert.rejects(waiting, Refused)
+  assert.deepEqual([broken(), acts(calls).map(([n]) => n)], [1, ['type_text']])
+})
+
+test('a dialog comes with its window, is told to the agent, and goes with it', async () => {
+  const { acting, shares, id, own, did } = setUp({ answer: (name) => { if (name === 'hotkey') own([{ handle: 33, of: 11 }]) } })
+  const { note } = await acting.act(id, { do: 'key', key: 'ctrl+s' })
+  const dialog = shares.list().find((w) => w.parent === id)
+  assert.equal(dialog.title, 'Save as')
+  assert.match(note, new RegExp(dialog.id))
+  own([])
+  shares.refresh()
+  assert.deepEqual(shares.list().map((w) => w.id), [id])
+  await acting.act(id, { do: 'type', text: 'secret words' })
+  assert.doesNotMatch(JSON.stringify(did), /secret/)
+  own([{ handle: 33, of: 11 }])
+  shares.refresh()
+  shares.untick(id)
+  assert.deepEqual(shares.list(), [])
+})
+
+test('replace sets the field, or selects all and types where a program does not take that', async () => {
+  let takes = true
+  const { acting, calls, id } = setUp({ answer: (name) => (name === 'set_value' && !takes ? { isError: true, content: [] } : undefined) })
+  await acting.act(id, { do: 'read' })
+  await assert.rejects(acting.act(id, { do: 'type', text: 'x', replace: true }), Refused)
+  await acting.act(id, { do: 'type', part: 3, text: 'x', replace: true })
+  assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, element_token: 's7:3' }], ['set_value', { pid: 1, window_id: 11, element_token: 's7:3', value: 'x' }]])
+  takes = false
+  calls.length = 0
+  await acting.act(id, { do: 'type', part: 3, text: 'x', replace: true })
+  assert.deepEqual(acts(calls).slice(2).map(([n, a]) => [n, a.keys ?? a.text]), [ ['hotkey', ['ctrl', 'a']], ['type_text', 'x']])
+})
+
+test('an action that closes its window is done, not failed', async () => {
+  const { acting, windows, id } = setUp({ answer: (name) => { if (name === 'press_key') windows.delete(11) } })
+  const r = await acting.act(id, { do: 'key', key: 'Return' })
+  assert.match(r.note, /^Done\. The window is closed/)
+  assert.equal(r.picture, undefined)
+})
+
+/** A sheet that shows the cells from row `top`. */
+const sheet = (top, values = {}, at) => ['- [1] Button "Bold" [actions=[invoke]]', ...[0, 1].flatMap((r) => ['A', 'B'].map((c, i) => [`${c}${top + r}`, 2 + r * 2 + i])).map(([name, n]) => `  - [${n}] DataItem "${name}" [${values[name] ? `value="${values[name]}" ` : ''}id=${name} selected=${at === name} actions=[invoke,select,set_value]]`)].join('\n')
+/** Excel, as far as typing goes: `loses` are texts it does not take the first time. */
+function excel(loses = []) {
+  const x = { top: 1, at: 'A1', values: {}, typed: [] }
+  let start = 'A'
+  x.answer = (name, a) => {
+    const [c, r] = [x.at[0], Number(x.at.slice(1))]
+    if (name === 'get_window_state') return { structuredContent: { snapshot_id: 't', tree_markdown: sheet(x.top, x.values, x.at) }, content: [{ type: 'image', data: PNG }] }
+    if (name === 'click') { x.at = `${'AB'[a.element_token.split(':')[1] % 2]}${x.top + Math.floor((a.element_token.split(':')[1] - 2) / 2)}`; start = x.at[0] }
+    if (name === 'type_text') { x.typed.push(`${x.at}=${a.text}`); if (loses.includes(a.text)) loses.splice(loses.indexOf(a.text), 1); else x.values[x.at] = a.text }
+    if (a.key === 'tab') x.at = `${String.fromCharCode(c.charCodeAt(0) + 1)}${r}`
+    if (a.key === 'return') x.at = `${start}${r + 1}`
+  }
+  return x
+}
+
+test('a cell is found by its name after scrolling, and one out of view is refused', async () => {
+  const x = excel()
+  const { acting, id } = setUp({ answer: x.answer })
+  await acting.act(id, { do: 'read' })
+  x.top = 2
+  await acting.act(id, { do: 'type', part: 5, text: 'Room 1' })
+  assert.deepEqual(x.values, { B2: 'Room 1' })
+  await assert.rejects(acting.act(id, { do: 'click', part: 2 }), /A1 is not in view/)
+  await assert.rejects(acting.act(id, { do: 'type', part: 5, text: 'x\n'.repeat(200) }), Refused)
+  assert.deepEqual(x.typed, ['B2=Room 1'])
+})
+
+test('a table goes cell by cell, and what Excel lost is typed again or told', async () => {
+  const x = excel(['2', 'b', 'b', 'b'])
+  const { acting, id } = setUp({ answer: x.answer })
+  await acting.act(id, { do: 'read' })
+  const { note } = await acting.act(id, { do: 'type', part: 2, text: '1\t2\na\tb\nlast' })
+  assert.deepEqual(x.values, { A1: '1', B1: '2', A2: 'a', A3: 'last' })
+  assert.match(note, /did not change, check them: B2\. Not checked, because not in view: A3\./)
+})
+
+test('the list an agent reads is short, and keeps names, values and numbers', () => {
+  assert.equal(tidy(`${sheet(1)}\n  - [6] DataItem "A3" [value="a actions=[x]" id=A3 selected=true actions=[invoke]]\n  - [7] Edit "" [id=name actions=[set_value]]`),
+    '- [1] Button "Bold"\n - empty: [2]A1 [3]B1 [4]A2 [5]B2\n - [6] DataItem "A3" [value="a actions=[x]" selected=true]\n - [7] Edit "" [id=name]')
+})
+
+test('an agent pastes only what it copied itself, unless the person allows more', async () => {
+  const tree = '- [1] Button "Paste" []\n- [2] Button "Pasteboard notes" []'
+  const x = setUp({ answer: (name, a) => { if (a.keys?.at(-1) === 'c' && !x.nothing) x.board.n++; return name === 'get_window_state' ? { structuredContent: { snapshot_id: 's', tree_markdown: tree }, content: [{ type: 'image', data: PNG }] } : undefined } })
+  await x.acting.act(x.id, { do: 'read' })
+  const refused = async () => { for (const a of [{ do: 'key', key: 'ctrl+v' }, { do: 'key', key: 'ctrl+shift+V' }, { do: 'click', part: 1 }]) await assert.rejects(x.acting.act(x.id, a), /Pasting is off/) }
+  await refused()
+  assert.deepEqual(acts(x.calls), [])
+  await x.acting.act(x.id, { do: 'click', part: 2 })
+  // Nothing was selected, so the clipboard is still the person's.
+  x.nothing = true
+  await x.acting.act(x.id, { do: 'key', key: 'ctrl+c' })
+  await refused()
+  x.nothing = false
+  await x.acting.act(x.id, { do: 'key', key: 'ctrl+c' })
+  await x.acting.act(x.id, { do: 'key', key: 'ctrl+v' })
+  await x.acting.act(x.id, { do: 'click', part: 1 })
+  // The person copies something.
+  x.board.n++
+  await refused()
+  const yes = setUp({ paste: true })
+  await yes.acting.act(yes.id, { do: 'key', key: 'ctrl+v' })
+})

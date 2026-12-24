@@ -22,6 +22,8 @@ services:
       AGENTRY_SANDBOX_PUBLIC_URL: http://127.0.0.1:${AGENTRY_SANDBOX_PORT:-3090}
       AGENTRY_SANDBOX_ENVD_REACH: ip
       AGENTRY_SANDBOX_DEFAULT_OWNER: owner
+      # The helper that Agentry's chats need inside a sandbox. `none` skips its download (180 MB) when only other agents use it.
+      AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: ${AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE:-ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4}
       # Here "this computer" would be this container, which holds the Docker socket.
       AGENTRY_SANDBOX_THIS_COMPUTER: "off"
     volumes:
