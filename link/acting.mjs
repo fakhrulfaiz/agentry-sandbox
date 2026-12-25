@@ -35,7 +35,9 @@ const NAMES = new Map([['enter', 'return'], ['return', 'return'], ['esc', 'escap
 /** What runs when the person takes control may end. */
 const GRACE_MS = 1_000
 
-/** A cell takes about 0.2 s, and a second try 1 s. */
+/** Time for Excel to take a cell in. Without it, it lost about one cell in ten that came right after, and typing that again takes longer. */
+const CELL_MS = 120
+/** A cell takes about 0.3 s, and a second try 1 s. */
 const MOST_CELLS = 120
 
 /** What each number in the driver's list stands for. */
@@ -100,8 +102,13 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
       took[what] = [times + 1, ms + clock() - from]
     }
   }
+  /** The window whose picture the driver took with its last look. It takes a position only in that one. */
+  let pictured
   const driver = {
-    call: (name, args) => timed(name !== 'get_window_state' ? 'act' : args.include_accessibility_tree === false ? 'picture' : 'read', () => plain.call(name, args)),
+    async call(name, args) {
+      if (name === 'get_window_state') pictured = args.include_screenshot === false ? undefined : args.window_id
+      return timed(name !== 'get_window_state' ? 'act' : args.include_accessibility_tree === false ? 'picture' : 'read', () => plain.call(name, args))
+    },
     stop: () => plain.stop(),
   }
   const wait = (ms) => timed('wait', () => sleep(ms))
@@ -115,6 +122,8 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
   /** The person controls a window by hand. Windows they may have changed have to be read again after. */
   let held = false
   let unread = new Set()
+  /** The window was read after the last thing that was done in it, so it has settled. */
+  let looked = false
   /** The person said stop; the windows stay shared. */
   let paused = false
   /** The service waits a minute at most for one request. */
@@ -137,6 +146,8 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
   }
   /** First without bringing the window to the front; then with, where the window needs that and the person allows it. */
   async function send(w, name, args) {
+    looked = false
+    if (pictures && args.x !== undefined && pictured !== w.handle) await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
     let r = await driver.call(name, args)
     if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) {
       r = await inFront(() => {
@@ -222,38 +233,52 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
     text = silent() ? `(This window does not tell its parts.${pictures ? ' Use positions in the picture.' : ' There are no pictures of this computer either.'})` : `${text}${cut || s.truncated ? '\n(There are more parts. Use find.)' : ''}`
     return noPicture(a) ? { text } : { text, picture: picture(w, r) }
   }
-  /** A click opens a cell for editing, and Escape closes it again: it stays selected. */
-  async function select(w, where) {
-    await send(w, 'click', { ...w.at, ...where })
+  /**
+   * A click opens a cell for editing, and Escape closes it again: it stays selected. A cell that is cut off at the edge, or
+   * has something over it, does not get the click, and what is typed then would replace another cell: so this looks.
+   */
+  async function select(w, name, { now, read: fresh }) {
+    await send(w, 'click', { ...w.at, ...cell(now, fresh, name) })
     await send(w, 'press_key', { ...w.at, key: 'escape' })
+    for (let i = 0; ; i++) {
+      const after = await reread(w)
+      if (cells(after.now).get(name)?.selected) return after
+      if (i === 1) throw new Refused(`Cell ${name} could not be selected, so nothing was typed there. It may be cut off at the edge of the window, or have something over it. Click a cell beside it, go there with the arrow keys, and type without part.`)
+      await wait(STEP_MS)
+    }
   }
   /**
    * Types a table from the cell `start`, or from the selected one. One cell after the other, because Excel loses letters
    * that come while it enters a cell. It still misses a cell now and then, so what did not change is typed again.
    */
   async function fill(w, start, text) {
-    const { now, read: fresh } = await reread(w)
-    const before = cells(now)
-    const from = start ?? [...before.values()].find((c) => c.selected)?.name
+    let at = await reread(w)
+    const from = start ?? [...cells(at.now).values()].find((c) => c.selected)?.name
     if (!from) throw new Refused('No cell is selected in view. Give the number of a cell as part.')
     const table = plan(from, text)
     if (table.length > MOST_CELLS) throw new Refused(`Fill at most ${MOST_CELLS} cells at once.`)
-    await select(w, cell(now, fresh, from))
+    if (start) at = await select(w, from, at)
+    else await send(w, 'press_key', { ...w.at, key: 'escape' })
+    const before = cells(at.now)
     await enter(w, text)
     const missed = (after) => table.filter(([name, t]) => after.has(name) && t !== after.get(name).value && ['', before.get(name)?.value].includes(after.get(name).value))
-    let after
     for (let i = 0; ; i++) {
-      await wait(SETTLE_MS)
-      after = cells((await reread(w)).now)
-      const lost = missed(after)
+      at = await reread(w)
+      if (missed(cells(at.now)).length > 0) {
+        // It may only be late.
+        await wait(SETTLE_MS)
+        at = await reread(w)
+      }
+      const lost = missed(cells(at.now))
       if (lost.length === 0 || i === 2 || clock() > until) break
       for (const [name, t] of lost.slice(0, 15)) {
         if (clock() > until) break
-        const { now: seenNow, read: r } = await reread(w)
-        await select(w, cell(seenNow, r, name))
+        at = await select(w, name, at)
         await enter(w, t)
       }
     }
+    const after = cells(at.now)
+    looked = true
     const list = (names) => `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`
     const same = missed(after).map(([name]) => name)
     const hidden = table.map(([name]) => name).filter((name) => !after.has(name))
@@ -265,6 +290,7 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
       find(w.id)
       if (piece === '\t' || piece === '\n') {
         await send(w, 'press_key', { ...w.at, key: piece === '\t' ? 'tab' : 'return' })
+        await wait(CELL_MS)
       } else if (piece) {
         await send(w, 'type_text', { ...w.at, text: piece })
         // Excel completes "Room 1" to "Room 10" of a cell above. Delete takes that away again.
@@ -281,7 +307,7 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
       if (a.button !== undefined && a.button !== 'left' && a.button !== 'right') throw new Refused('button must be left or right.')
       const where = a.part === undefined ? position(w, a) : undefined
       if (!where && known(w, a)?.kind !== 'Cell' && /^paste\b/i.test(known(w, a)?.name ?? '')) refusePaste()
-      if (!where && known(w, a)?.kind === 'Cell' && a.button !== 'right' && a.double !== true) await select(w, await part(w, a))
+      if (!where && known(w, a)?.kind === 'Cell' && a.button !== 'right' && a.double !== true) await select(w, known(w, a).name, await reread(w))
       else await send(w, 'click', { ...w.at, ...(where ?? (await part(w, a))), ...(a.button === 'right' ? { button: 'right' } : {}), ...(a.double === true ? { count: 2 } : {}) })
       return `${a.double === true ? 'double-clicked' : a.button === 'right' ? 'right-clicked' : 'clicked'}`
     },
@@ -415,7 +441,7 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
         told = [more]
       }
       log()
-      const { now, r } = await settled(w)
+      const { now, r } = looked && noPicture(a) ? { now: target(id), r: {} } : await settled(w)
       const opened = dialogs(id).filter((d) => !before.has(d.id))
       const note = [...told, ...opened.map((d) => (d.shared === false ? 'This opened another window, which is not shared. If you need it, ask the person to share it.' : `This opened another window, which you can use too: ${d.id} "${d.title}".`))].filter(Boolean).join(' ')
       const without = (why) => ({ title: w.title, app: w.app, note: `${why} ${note}`.trim() })
@@ -475,6 +501,6 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
       driver.stop()
     },
     /** The driver is a new one: the numbers it gave are worth nothing now. */
-    forget() { seen = new Map() },
+    forget() { seen = new Map(); pictured = undefined },
   }
 }

@@ -28,7 +28,7 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 | `computer_steps` | Up to 10 of these with one call, which is much faster. It ends early when one does not work or something opens |
 
 - **Any agent with an access key of yours can use a ticked window**, as you could, unless the key [may do less](keys.md#a-key-that-may-do-less). Untick it when the work is done.
-- **Excel** works by cell names, not by aiming. A table of 14 days takes about 12 seconds. The app reads the cells back and types again what Excel missed. Charts, pictures and dragging still need positions, so they are less exact.
+- **Excel** works by cell names, not by aiming. A table of 6 cells takes about 4 seconds. The app reads the cells back and types again what Excel missed. When a cell cannot be selected, such as one cut off at the edge of the window, nothing is typed. Charts, pictures and dragging still need positions, so they are less exact.
 - Dialogs of a ticked window, such as "Save as", are included.
 - Some programs, such as Chrome, take typing only in front. The app then brings the window forward for a moment. Turn off **May bring a window to the front** if that disturbs you; those programs then refuse typing and keys.
 - An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).

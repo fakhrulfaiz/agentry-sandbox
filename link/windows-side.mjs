@@ -1,10 +1,11 @@
 // What share.mjs needs from Windows.
 import { look, dialogsOf, clipboard } from './windows.mjs'
 import { createHands, idleFor } from './hands.mjs'
+import { idle, usedSince } from './person.mjs'
 
 export function windowsSide({ electron: { desktopCapturer }, newDriver }) {
   return {
-    look, dialogsOf, clipboard, idleFor, hands: createHands(), video: true, pictures: true, escape: true,
+    look, dialogsOf, clipboard, idleFor: () => idle() ?? idleFor(), hands: createHands({ usedSince }), video: true, pictures: true, escape: true,
     driver: (onEnd) => newDriver({ onEnd }),
     /** Every window that can be shown now. */
     async windows() {

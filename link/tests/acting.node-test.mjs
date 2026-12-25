@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createActing, parseKey, Refused, tidy } from '../acting.mjs'
-import { createTwice, realKey } from '../escape.mjs'
+import { createTwice, createUse, readInput } from '../person.mjs'
 import { createQuiet } from '../quiet.mjs'
 import { createShares } from '../shares.mjs'
 
@@ -180,7 +180,7 @@ function excel(loses = []) {
   x.answer = (name, a) => {
     const [c, r] = [x.at[0], Number(x.at.slice(1))]
     if (name === 'get_window_state') return { structuredContent: { snapshot_id: 't', tree_markdown: sheet(x.top, x.values, x.at) }, content: [{ type: 'image', data: PNG }] }
-    if (name === 'click') { x.at = `${'AB'[a.element_token.split(':')[1] % 2]}${x.top + Math.floor((a.element_token.split(':')[1] - 2) / 2)}`; start = x.at[0] }
+    if (name === 'click' && a.element_token && !x.misses) { x.at = `${'AB'[a.element_token.split(':')[1] % 2]}${x.top + Math.floor((a.element_token.split(':')[1] - 2) / 2)}`; start = x.at[0] }
     if (name === 'type_text') { x.typed.push(`${x.at}=${a.text}`); if (loses.includes(a.text)) loses.splice(loses.indexOf(a.text), 1); else x.values[x.at] = a.text }
     if (a.key === 'tab') x.at = `${String.fromCharCode(c.charCodeAt(0) + 1)}${r}`
     if (a.key === 'return') x.at = `${start}${r + 1}`
@@ -207,13 +207,30 @@ test('a table goes cell by cell, and what Excel lost is typed again or told', as
   const { note } = await acting.act(id, { do: 'type', part: 2, text: '1\t2\na\tb\nlast' })
   assert.deepEqual(x.values, { A1: '1', B1: '2', A2: 'a', A3: 'last' })
   assert.match(note, /did not change, check them: B2\. Not checked, because not in view: A3\./)
-  // Nothing lost: read once before and once after.
+  // Nothing lost: read before, once the cell is selected, and after.
   const y = excel([])
   const well = setUp({ answer: y.answer })
   await well.acting.act(well.id, { do: 'read' })
   well.calls.length = 0
   await well.acting.act(well.id, { do: 'type', part: 2, text: '1\t2', picture: false })
-  assert.equal(well.calls.filter(([n, a]) => n === 'get_window_state' && a.include_accessibility_tree !== false).length, 2)
+  assert.equal(well.calls.filter(([n, a]) => n === 'get_window_state' && a.include_accessibility_tree !== false).length, 3)
+  // The driver takes a position only after a look with a picture.
+  well.calls.length = 0
+  await well.acting.act(well.id, { do: 'click', x: 9, y: 9 })
+  assert.deepEqual(well.calls.slice(0, 2).map(([n, a]) => [n, a.include_accessibility_tree]), [['get_window_state', false], ['click', undefined]])
+})
+
+test('nothing is typed when the click does not select the cell, such as one cut off at the edge', async () => {
+  const x = excel()
+  x.misses = true
+  const { acting, id } = setUp({ answer: x.answer })
+  await acting.act(id, { do: 'read' })
+  for (const a of [{ do: 'type', part: 5, text: '1\t2' }, { do: 'type', part: 5, text: 'x' }, { do: 'click', part: 5 }]) await assert.rejects(acting.act(id, a), /B2 could not be selected/)
+  assert.deepEqual(x.typed, [])
+  // Going there with the arrow keys works.
+  x.at = 'B2'
+  await acting.act(id, { do: 'type', text: '7\n' })
+  assert.deepEqual(x.values, { B2: '7' })
 })
 
 test('the list an agent reads is short, and keeps names, values and numbers', () => {
@@ -311,5 +328,21 @@ test('only two presses of Escape by a real keyboard count, close together', () =
   press(0x1b, 1000); press(0x1b); press(0x1b)
   assert.equal(ran, 1)
   const raw = (device) => { const b = Buffer.alloc(40); b.writeUInt32LE(1, 0); b.writeBigUInt64LE(device, 8); b.writeUInt16LE(1, 26); b.writeUInt16LE(0x1b, 30); return b }
-  assert.deepEqual([realKey(raw(0n)), realKey(raw(65_599n))], [undefined, { key: 0x1b, up: true }])
+  assert.deepEqual([readInput(raw(0n)), readInput(raw(65_599n))], [{ real: false, key: 0x1b, up: true }, { real: true, key: 0x1b, up: true }])
+})
+
+test('a mouse that trembles by itself is not the person; keys, buttons and moving it are', () => {
+  let time = 0
+  const use = createUse({ clock: () => time })
+  const move = (dy, more = {}) => use.heard({ real: true, placed: false, buttons: 0, dx: 0, dy, ...more })
+  for (; time < 5000; time += 1000) { move(1); move(-1); move(1) }
+  assert.deepEqual([use.idle(), use.since(0)], [Infinity, false])
+  for (let i = 0; i < 5; i++) { time += 10; move(1) }
+  assert.deepEqual([use.idle(), use.since(5000)], [0, true])
+  for (const input of [{ real: true, key: 65, up: false }, { real: true, buttons: 1, dx: 0, dy: 0 }]) { time += 2000; use.heard(input); assert.equal(use.idle(), 0) }
+  const before = time
+  time += 2000
+  // Somebody who controls this computer from another one, or an agent.
+  use.heard({ real: false, placed: true, buttons: 0, dx: 9, dy: 9 })
+  assert.deepEqual([use.idle(), use.since(before)], [0, false])
 })

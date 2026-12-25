@@ -90,12 +90,14 @@ const pointer = () => {
   return { x: at[0], y: at[1] }
 }
 
-export function createHands() {
+/** `usedSince(ms)`: has the person used the mouse or keyboard since? Undefined when that is not known. */
+export function createHands({ usedSince = () => undefined } = {}) {
   let held = []
   let buttons = []
   /** Where we put the pointer, and when we last sent something: what differs came from the person. */
   let put
   let sentAt = 0
+  let lookedAt = 0
   function send(...inputs) {
     if (inputs.length === 0) return
     SendInput(inputs.length, Buffer.concat(inputs), 40)
@@ -110,13 +112,15 @@ export function createHands() {
     start() {
       put = undefined
       sentAt = GetTickCount()
+      lookedAt = Date.now()
     },
     /** Did somebody at this computer use the mouse or the keyboard? */
     person() {
       const at = pointer()
-      const late = (lastInput() - sentAt) | 0
+      const used = usedSince(lookedAt) ?? ((lastInput() - sentAt) | 0) > OURS_MS
+      lookedAt = Date.now()
       const moved = put !== undefined && (Math.abs(at.x - put.x) > NEAR || Math.abs(at.y - put.y) > NEAR)
-      if (!moved && late <= OURS_MS) return false
+      if (!moved && !used) return false
       put = undefined
       sentAt = GetTickCount()
       return true

@@ -3,7 +3,9 @@
 ## Unreleased
 
 - 2026-12-25: **Esc twice stops agents on your Windows computer.** It works in any program and within a second. The windows stay ticked; "Let agents go on" in Agentry Link or its tray menu lets them back, and they have to read a window again first. An Escape that an agent presses does not count.
-- 2026-12-25: Typing a table in Excel checks the cells once instead of twice, and the first look at a sheet no longer waits a second.
+- 2026-12-26: **Fix: text for one Excel cell could replace another.** A cell cut off at the edge of the window did not get the click, and the text went to the cell selected before. Agentry Link now looks whether the right cell is selected, and types nothing when it is not.
+- 2026-12-26: Fix: a mouse that sends tiny movements by itself was taken for the person. Agents waited up to 4 seconds before a key, and control by hand from the page paused again and again.
+- 2026-12-26: Agents fill Excel faster: a small job took 6.9 s instead of 9.9 s on a real computer. Agentry Link looks at a typed table at once, waits only when a cell is missing, and leaves Excel a moment after each cell, so that it no longer loses one now and then. The first look at a sheet no longer waits a second.
 - 2026-12-25: Agents are told to leave out pictures in the middle of a job.
 - 2026-12-25: `AGENTRY_LINK_TIMES=<file>` makes Agentry Link note how long the parts of each action took, never what was read or typed. `node scripts/link-times.mjs <file>` prints them.
 - 2026-12-25: **Agents look closer at a window of your own computer.** New tool `computer_zoom` gives a part of a shared window at full size; a large window is made smaller in the usual picture, so small text could not be read. A key that may only look can use it. It needs the new Agentry Link (0.2.2, on Linux 0.1.2).
