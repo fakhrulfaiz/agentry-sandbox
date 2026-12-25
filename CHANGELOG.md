@@ -4,6 +4,7 @@
 
 - 2026-12-25: **Esc twice stops agents on your Windows computer.** It works in any program and within a second. The windows stay ticked; "Let agents go on" in Agentry Link or its tray menu lets them back, and they have to read a window again first. An Escape that an agent presses does not count.
 - 2026-12-25: Typing a table in Excel checks the cells once instead of twice, and the first look at a sheet no longer waits a second.
+- 2026-12-25: Agents are told to leave out pictures in the middle of a job.
 - 2026-12-25: `AGENTRY_LINK_TIMES=<file>` makes Agentry Link note how long the parts of each action took, never what was read or typed. `node scripts/link-times.mjs <file>` prints them.
 - 2026-12-25: **Agents look closer at a window of your own computer.** New tool `computer_zoom` gives a part of a shared window at full size; a large window is made smaller in the usual picture, so small text could not be read. A key that may only look can use it. It needs the new Agentry Link (0.2.2, on Linux 0.1.2).
 - 2026-12-25: Agents find a file in a long folder by typing the start of its name, instead of scrolling: the tools say so now.

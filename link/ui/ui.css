@@ -25,6 +25,7 @@ form input { color: var(--ink); }
 main { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; padding: 12px 16px; }
 #paused { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--board); }
 #paused p { margin: 0; }
+#paused button { white-space: nowrap; }
 #update { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; background: var(--board); border-bottom: 1px solid var(--line); }
 header { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
 #where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -9,7 +9,7 @@ import { schema, Shown, str, type Args, type Tool } from './tool.ts'
 const NONE = 'There is no such shared window. Call computer_list. Only the person can share one, in Agentry Link on their computer.'
 const WINDOW = { window: { type: 'string', description: 'The id of the window (win_...), from computer_list.' } }
 const PART = { type: 'integer', minimum: 0, description: 'The number of a part, from the last computer_read of this window. Better than a position.' }
-const PICTURE = { picture: { type: 'boolean', description: 'false: no picture, only words. Faster. Take it when you do not need to see the result.' } }
+const PICTURE = { picture: { type: 'boolean', description: 'false: only words, which is faster. Use it for each action in the middle of a job, and look at the picture of the last one.' } }
 const px = (description: string) => ({ type: 'integer', minimum: 0, description })
 
 async function act(api: SandboxApi, { window, ...args }: Args, what: Action): Promise<Shown | string> {

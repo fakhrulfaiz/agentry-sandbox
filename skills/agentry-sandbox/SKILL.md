@@ -67,14 +67,14 @@ This is their real computer, with their files and accounts. Nothing there can be
 3. Click and type by `part`. Use `x` and `y` only for what has no number, such as a drawing or a dialog that does not tell its parts.
 4. `computer_type` adds to what a field has. To change it, use `replace` with the `part`.
 5. Small text or a chart you cannot read? `computer_zoom` shows that part at full size. Keep using the positions of the picture before.
-6. Look at the picture you get after each action, and read again when the window has changed a lot.
+6. In the middle of a job leave the picture out (`picture: false`): it is faster. Look at the picture of the last action, and whenever you are not sure. Read again when the window has changed a lot.
 
 - **Do several things with one `computer_steps`** when you know them already, such as type, Tab, type, Return, with `read` as the last. It says where it ended when something did not work.
 - "The person has control"? Wait and ask them; read the window again after.
 - **Excel:** each cell has its own number and name (`[206] DataItem "B5"`; empty ones are listed together). Always use the number, never a position. Type a table with one `computer_type`: tabs between cells, new lines between rows. Then read again and check the values. A cell that is not in view must be scrolled to first.
 - **A code editor** such as VS Code indents new lines itself, so spaces you type at the start of a line are doubled. Type the lines without them, look at the result, and correct it with Tab or shift+Tab.
 - A dialog, such as "Save as", is a window of its own. The answer tells its id.
-- A tool says that sharing was stopped? Stop too, and ask the person before you go on.
+- A tool says that sharing was stopped, or that the person pressed Escape twice? Stop too, and ask the person before you go on.
 - Never use a shared terminal or browser to get around something you were refused.
 
 ## Rules
