@@ -66,7 +66,7 @@ export function tidy(tree) {
 
 export class Refused extends Error {}
 const LEAVES = 'This key leaves the window, so it is not allowed.'
-const PAUSED = 'The person pressed Escape twice: no agent may use this computer until they allow it again. Stop here, and tell them what was done.'
+const PAUSED = 'The person stopped agents: no agent may use this computer until they allow it again. Stop here, and tell them what was done.'
 const HELD = 'The person has control of this computer right now. Wait, and read the window again after.'
 const whole = (n, from, to) => Number.isInteger(n) && n >= from && n <= to
 

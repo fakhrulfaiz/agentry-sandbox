@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
+import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { createLimitedDesktop, createPartsOnly, windowsOf } from './limited.mjs'
 
 export const CONFIG = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
@@ -75,6 +76,7 @@ export async function linuxSide({ newDriver, home }) {
       await refresh()
       return desktop.list().filter((w) => w.title && !isTerminal(w.app)).map(({ handle, pid, title, app }) => ({ handle, pid, source: '', title, app }))
     },
+    stopKey: { ...createStopKey(), keys: STOP_KEY, heard: onStopKey },
     keys: () => (limited ? undefined : allowed()),
     /** Makes GNOME ask now, while the person is here, and not in the middle of an agent's work. @returns words when it did not work. */
     async allowKeys() {

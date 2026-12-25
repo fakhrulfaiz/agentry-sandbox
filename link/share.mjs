@@ -64,10 +64,13 @@ export async function createSharing({
   let over = false
   /** The window an agent is using right now. */
   let busyWith
-  /** The person pressed Escape twice. The windows stay ticked, but no agent uses them. */
+  /** The person pressed Escape twice, or the stop key on Linux. The windows stay ticked, but no agent uses them. */
   let paused = false
   /** Ends listening for that. */
   let deaf
+  /** The stop key of Linux in words, '' when the person has not added it, undefined where there is none. */
+  let stopKey
+  const readStopKey = async () => { stopKey = await side.stopKey?.state(); tell() }
   /** What agents did, newest first. Kept only while the app runs, and never the text they typed. */
   let did = []
 
@@ -281,6 +284,7 @@ export async function createSharing({
     if (on && !globalShortcut.isRegistered(STOP_KEYS)) globalShortcut.register(STOP_KEYS, stop)
     if (!on) globalShortcut.unregister(STOP_KEYS)
     if (on && side.escape) deaf ??= onEscapeTwice({ electron, run: () => pause(true) })
+    if (on && side.stopKey) deaf ??= side.stopKey.heard(() => pause(true))
     if (!on) {
       deaf?.()
       deaf = undefined
@@ -335,6 +339,7 @@ export async function createSharing({
   // ---- the window -----------------------------------------------------------
   let ui
   function show() {
+    void readStopKey()
     if (ui) {
       if (ui.isMinimized()) ui.restore()
       ui.show()
@@ -357,7 +362,7 @@ export async function createSharing({
     void ui.loadFile(join(HERE, 'ui', 'index.html'))
   }
   const view = () => ({
-    paused, escape: side.escape === true,
+    paused, escape: side.escape === true, stopKey, stopKeys: side.stopKey?.keys,
     state, note: note || problem, brand, own: ownConnection, update: update(), address: connected?.label ?? connected?.origin, watched: watching.ids(), busyWith, did, controlled: controlled?.window, ...keep.settings(),
     ...(hands ? { control: mayControl } : {}), front: side.mayFront === undefined ? keep.settings().front : undefined, keys: side.keys?.(), limited: side.limited === true,
     shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
@@ -393,6 +398,10 @@ export async function createSharing({
   answers('untick', (id) => shares.untick(id))
   answers('stop', stop)
   answers('resume', () => pause(false))
+  answers('stop-key', async () => {
+    note = await side.stopKey?.add().then(() => '', () => 'GNOME did not take the shortcut.') ?? ''
+    await readStopKey()
+  })
   answers('update', () => install())
   answers('keys', async () => { note = (await side.allowKeys?.()) ?? ''; tell() })
   answers('front', (on) => { keep.set({ front: on === true }); tell() })

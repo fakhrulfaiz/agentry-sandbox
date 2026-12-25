@@ -19,6 +19,7 @@ import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
 import { createPartsOnly } from './limited.mjs'
 import { toPicture } from './picture.mjs'
+import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -27,6 +28,7 @@ const HELPER = join(HERE, '..', 'driver', 'wayland-helper', 'install.sh')
 const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
 const UUID = 'winrects@cua'
 const LOOK_MS = 1_000
+const stopKey = createStopKey()
 
 const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
 const say = (...lines) => console.log(lines.join('\n'))
@@ -74,27 +76,33 @@ function dropFrom(key) {
 
 async function setup() {
   await ready({ settingUp: true })
-  if (limited) return
+  if (await stopKey.state() === '') {
+    say(`A shortcut of GNOME can stop agents at once, in any program: ${STOP_KEY}. You can change it in GNOME's settings.`)
+    if (yes(await ask('Add it? (y/n) '))) await stopKey.add()
+  }
+  if (limited) return say('Type: agentry-link')
   if (await desktop.helper()) return say('The helper runs already. Type: agentry-link')
   say('This adds the GNOME extension "WinRects" (winrects@cua) of the CUA driver for you. It tells the names and places of your windows,',
     'and takes the picture of one. Any program you run can ask it, so remove it when you stop using Agentry Link: agentry-link remove')
-  if (!/^y(es)?$/i.test((await ask('Add it? (y/n) ')).trim())) return
+  if (!yes(await ask('Add it? (y/n) '))) return
   // GNOME remembers one that was turned off, and that wins.
   dropFrom('disabled-extensions')
   if (spawnSync('bash', [HELPER], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) stop('It could not be added.')
   say('Added. Log out and in once, then type: agentry-link')
 }
 
-function remove() {
+async function remove() {
   // Agentry's desktop app uses the same helper and permission for its screen.
-  say('If the Agentry app on this computer uses your screen, it needs the helper and the permission too.')
+  say('If the Agentry app on this computer uses your screen, it needs the helper, the shortcut and the permission too.')
+  await stopKey.remove().catch(() => {})
   dropFrom('enabled-extensions')
   rmSync(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'gnome-shell', 'extensions', UUID), { recursive: true, force: true })
   rmSync(ALLOWED, { force: true })
   keep.forget()
-  say('Removed: the GNOME extension, the permission for keys and the mouse, and the connection.')
+  say('Removed: the GNOME extension, the shortcut, the permission for keys and the mouse, and the connection.')
 }
 
+const yes = (answer) => /^y(es)?$/i.test(answer.trim())
 function ask(question) {
   const lines = createInterface({ input: process.stdin, output: process.stdout })
   return new Promise((done) => {
@@ -126,7 +134,7 @@ async function run() {
   /** The numbers the person sees now. */
   let shown = []
   let connection
-  const shares = createShares({ look: desktop.look, onChange: () => sayWindows() })
+  const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows() } })
   const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
@@ -143,6 +151,18 @@ async function run() {
     dialogs: (id) => otherWindows(desktop, shares.list(), id),
     onAct(_window, what) { if (what) note(`Agent, in ${plain(what.app)}: ${plain(what.did)}`) },
   })
+
+  /** The stop key was pressed: the windows stay shared, but no agent uses them. */
+  let paused = false
+  function pause(on) {
+    if (on === paused || (on && shares.list().length === 0)) return
+    paused = on
+    acting.pause(on, shares.list().map((w) => w.id))
+    if (on || shares.list().length > 0) note(on ? 'Agents are stopped. The windows are still shared. Type g to let agents go on.' : 'Agents may go on.')
+  }
+  const deaf = onStopKey(() => pause(true))
+  /** In words; '' when it is not added, undefined where there is none. */
+  let keys = await stopKey.state()
 
   let lost = false
   let asking = false
@@ -181,6 +201,8 @@ async function run() {
   }
   function stopAll(why) {
     acting.stop()
+    acting.pause(false)
+    paused = false
     shares.stop()
     note(why)
   }
@@ -210,7 +232,9 @@ async function run() {
     shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
     say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No windows are open.']), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
-      `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`)
+      `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
+      ...(paused ? ['g: let agents go on (they are stopped now)'] : []),
+      ...(keys ? [`${keys} stops agents at once, in any program.`] : keys === '' ? [`e: add the shortcut ${STOP_KEY}, which stops agents at once`] : []))
     lines.prompt()
   }
   /** Makes GNOME ask now, while the person is here, and not in the middle of an agent's work. */
@@ -232,7 +256,13 @@ async function run() {
     const typed = line.trim().toLowerCase()
     if (typed === 'q') return end()
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
+    if (typed === 'g') return pause(false)
     if (typed === 'k' && !limited) return allowKeys()
+    if (typed === 'e' && keys === '') {
+      await stopKey.add().catch(() => {})
+      keys = await stopKey.state()
+      return note(keys ? `Added. ${keys} stops agents at once, in any program.` : 'GNOME did not take the shortcut.')
+    }
     if (typed === 'p') {
       keep.set({ paste: !keep.settings().paste })
       return note(keep.settings().paste ? 'Agents may paste what you copied. It could be a password.' : 'Agents cannot paste.')
@@ -252,6 +282,7 @@ async function run() {
   function end() {
     if (over) return
     over = true
+    deaf()
     acting.stop()
     connection?.close()
     lines.close()
@@ -286,9 +317,9 @@ else if (command === 'stop') {
   const pid = running()
   if (pid) process.kill(pid, 'SIGUSR1')
   say(pid ? 'Stopped. Nothing is shared.' : 'Agentry Link does not run.')
-} else if (command === 'remove') remove()
+} else if (command === 'remove') await remove()
 else say('agentry-link            choose windows and start',
-  'agentry-link setup      once: adds the helper to GNOME',
+  'agentry-link setup      once: adds the helper and the shortcut to GNOME',
   'agentry-link connect    connects this computer to your Agentry Sandbox',
   'agentry-link stop       stops sharing, from another terminal or a keyboard shortcut',
-  'agentry-link remove     removes the helper, the permission and the connection')
+  'agentry-link remove     removes the helper, the shortcut, the permission and the connection')

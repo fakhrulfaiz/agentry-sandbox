@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createStopKey, onStopKey, STOP_KEY } from '../stop-key.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import jpeg from 'jpeg-js'
@@ -75,4 +80,40 @@ test('keys of the desktop are refused, and a window that opens is told without i
   const { note } = await acting.act('w', { do: 'key', key: 'Return' })
   assert.match(note, /not shared/)
   assert.doesNotMatch(note, /bank/)
+})
+
+test('the stop key is added beside the shortcuts of the person, and taken out alone', async () => {
+  const kept = new Map([['custom-keybindings', "['/a/custom0/']"]])
+  const gsettings = async (what, schema, key, value) => {
+    const name = schema.includes(':') ? `ours ${key}` : key
+    if (what === 'get') return `${kept.get(name)}\n`
+    if (what === 'set') kept.set(name, value.startsWith('[') ? value : `'${value}'`)
+    return ''
+  }
+  const key = createStopKey({ gsettings })
+  assert.equal(await key.state(), '')
+  await key.add()
+  await key.add()
+  assert.equal(await key.state(), STOP_KEY)
+  assert.equal(kept.get('custom-keybindings').match(/agentry-stop/g).length, 1)
+  await key.remove()
+  assert.equal(kept.get('custom-keybindings'), "['/a/custom0/']")
+  assert.equal(await createStopKey({ gsettings: async () => { throw new Error('No such schema') } }).state(), undefined)
+})
+
+test('the command of the stop key reaches every program that watches, once for each press', { skip: process.platform !== 'linux' }, async () => {
+  const runtime = mkdtempSync(join(tmpdir(), 'agentry-stop-'))
+  let command
+  await createStopKey({ gsettings: async (what, _schema, key, value) => { if (key === 'command') command = value; return what === 'get' ? '@as []' : '' } }).add()
+  const press = () => execFileSync('sh', ['-c', command], { env: { ...process.env, XDG_RUNTIME_DIR: runtime }, stdio: 'ignore' })
+  assert.throws(press)
+  const heard = [0, 0]
+  const ends = heard.map((_, i) => onStopKey(() => { heard[i] += 1 }, runtime))
+  press()
+  await new Promise((r) => setTimeout(r, 400))
+  press()
+  await new Promise((r) => setTimeout(r, 100))
+  assert.deepEqual(heard, [2, 2])
+  for (const end of ends) end()
+  rmSync(runtime, { recursive: true })
 })

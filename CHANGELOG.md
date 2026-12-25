@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-26: **Linux: Ctrl+Super+Esc stops agents at once**, in any program, on every GNOME from 45 (Agentry Link 0.1.3). It is an ordinary GNOME shortcut that you add once (`e`, or at `agentry-link setup`) and can change in GNOME's settings; Agentry Link reads no keys for it. The windows stay shared, and `g` lets agents go on.
 - 2026-12-25: **Esc twice stops agents on your Windows computer.** It works in any program and within a second. The windows stay ticked; "Let agents go on" in Agentry Link or its tray menu lets them back, and they have to read a window again first. An Escape that an agent presses does not count.
 - 2026-12-26: **Fix: text for one Excel cell could replace another.** A cell cut off at the edge of the window did not get the click, and the text went to the cell selected before. Agentry Link now looks whether the right cell is selected, and types nothing when it is not.
 - 2026-12-26: Fix: a mouse that sends tiny movements by itself was taken for the person. Agents waited up to 4 seconds before a key, and control by hand from the page paused again and again.

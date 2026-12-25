@@ -70,7 +70,7 @@ After a restart of the app nothing is ticked.
 Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 or newer (`gnome-shell --version`), and somebody signed in to it. The steps are for 45 to 49 (Fedora 43 has 49); for newer ones see [GNOME 50](#gnome-50-and-newer).
 
 1. Install it: `sudo dnf install ./agentry-link-<version>-1.x86_64.rpm` ([build it](development.md#agentry-link)).
-2. `agentry-link setup`, once. It adds a small GNOME extension that reads and pictures windows. Log out and in after.
+2. `agentry-link setup`, once. It offers two things: a GNOME shortcut that stops agents at once (**Ctrl+Super+Esc**), and a small GNOME extension that reads and pictures windows. Log out and in after.
 3. `agentry-link connect <address>`, and type the code from the page.
 4. `agentry-link`. Type the number of a window to share it, and again to stop.
 5. Type `k`, once. GNOME asks if keys and the mouse may be used: turn on **Allow Remote Interaction**, then press **Share** within 10 seconds.
@@ -85,15 +85,15 @@ What is different from Windows:
 | A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
 | Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
 | Terminals | You are warned | Never offered |
-| Stop agents, windows stay shared | Esc twice | Not yet |
-| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop`, which you can put on a keyboard shortcut in GNOME's settings |
+| Stop agents, windows stay shared | Esc twice | **Ctrl+Super+Esc**, once you added it (`e`, or at `setup`). `g` lets agents go on. Change the keys in GNOME's Settings, Keyboard, Custom Shortcuts |
+| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop` |
 | Updates | By itself, when signed | Install the newer `.rpm` |
 
-`agentry-link remove` takes out the extension, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+`agentry-link remove` takes out the extension, the shortcut, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
 
 ### GNOME 50 and newer
 
-Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: skip steps 2 and 5. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
 
 A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
 

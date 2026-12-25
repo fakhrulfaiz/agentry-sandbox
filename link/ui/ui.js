@@ -54,7 +54,12 @@ function draw() {
   at('where').textContent = state.state === 'connected' ? `Connected to ${state.address}` : state.address ? `Connecting to ${state.address}…` : 'Not connected'
   at('note').textContent = state.note
   at('paused').hidden = !state.paused
-  at('escape').hidden = !state.escape || state.paused || state.shared.length === 0
+  at('escape').hidden = !(state.escape || state.stopKey) || state.paused || state.shared.length === 0
+  at('escape').textContent = `Press ${state.stopKey || 'Esc twice'} to stop agents at once.`
+  at('stop-key').hidden = state.stopKey !== ''
+  at('stop-key').textContent = `Add the shortcut ${state.stopKeys} to stop agents`
+  // On Linux a program cannot take a key for itself.
+  if (state.stopKeys) at('stop').removeAttribute('title')
   at('stop').disabled = state.shared.length === 0
   at('front').checked = state.front === true
   at('paste').checked = state.paste
@@ -99,6 +104,7 @@ at('restart').onclick = () => void link.update()
 at('leave').onclick = () => void link.leave()
 at('keys').onclick = () => void link.keys()
 at('stop').onclick = () => void link.stop()
+at('stop-key').onclick = () => void link.stopKey()
 at('resume').onclick = () => void link.resume()
 at('front').onchange = () => void link.front(at('front').checked)
 at('control').onchange = () => void link.control(at('control').checked)
