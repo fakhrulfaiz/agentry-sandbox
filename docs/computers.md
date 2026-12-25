@@ -89,6 +89,8 @@ What is different from Windows:
 | Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop` |
 | Updates | By itself, when signed | Install the newer `.rpm` |
 
+While GNOME itself asks something, such as a password, it takes every key, so the shortcut works again only after that question is closed.
+
 `agentry-link remove` takes out the extension, the shortcut, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
 
 ### GNOME 50 and newer
