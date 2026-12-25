@@ -22,7 +22,7 @@ DSH has a CUA driver adapter for its own computer use on the same machine. It do
 
 ## Left for later
 
-- **Wait while the person uses the computer** (first in line). Checked 2026-12-25 in Fedora 43, GNOME 49, with a second input session as the person: the driver does not take the mouse or keyboard (it was fine after the start, during work, and after being killed in the middle of Ctrl+Shift+Alt+C). But when the person clicked their own window while the driver typed in front, text landed there in 2 of 8 tries; pieces of 16 characters did not help. Plan: before an action in front, ask GNOME when the last input was (`org.gnome.Mutter.IdleMonitor`), leave out Link's own, and wait for a quiet second; refuse after 10. It makes this rare, not impossible: the driver does not check the window again before it types.
+- **Wait while the person uses the computer**: built 2026-12-25 (`link/quiet.mjs`, for Windows too). Tried in Fedora 43, GNOME 49, with a second input session as the person: in 4 runs the agent began only when the person had stopped, and none of 384 characters landed in their note. Before the rule, text landed there in 2 of 8 tries. Left: a click in the middle of a piece of typing.
 
 1. GNOME 50 (Fedora 44): wait for the helper, or `computer-use-linux` for those. M.
 2. Live video on the page. The protocol wants H.264 or VP8: PipeWire and GStreamer, or a picture every second. M.

@@ -82,6 +82,8 @@ const lastInput = () => {
   GetLastInputInfo(info)
   return info[1]
 }
+/** Milliseconds since the last key, click or movement on this computer, from anybody. */
+export const idleFor = () => (GetTickCount() - lastInput()) >>> 0
 const pointer = () => {
   const at = [0, 0]
   GetCursorPos(at)

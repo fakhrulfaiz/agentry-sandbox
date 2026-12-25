@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createActing, parseKey, Refused, tidy } from '../acting.mjs'
+import { createQuiet } from '../quiet.mjs'
 import { createShares } from '../shares.mjs'
 
 const PNG = Buffer.from('png').toString('base64')
@@ -240,4 +241,24 @@ test('agents wait while the person has control, and read again after', async () 
   assert.deepEqual(calls, [])
   await acting.act(id, { do: 'read' })
   await acting.act(id, { do: 'key', key: 'Tab' })
+})
+
+test('an agent waits while the person uses mouse and keyboard, and its own input does not count', async () => {
+  let time = 0, person = 0, did = 0
+  const last = { at: 0 }
+  const quiet = createQuiet({ idle: () => time - last.at, clock: () => time, wait: async (ms) => { time += ms; if (time < person) last.at = time } })
+  const act = async () => { did = time; time += 300; last.at = time - 5 }
+  person = 3000
+  await quiet.run(act)
+  assert.ok(did >= 3900 && did < 4300, `did it at ${did}`)
+  const after = time
+  await quiet.run(act)
+  assert.equal(did, after)
+  time += 500
+  last.at = time
+  person = Infinity
+  await assert.rejects(quiet.run(act), /person is using the mouse and keyboard/)
+  assert.equal(did, after)
+  await createQuiet({ idle: () => undefined }).run(async () => { did = -1 })
+  assert.equal(did, -1)
 })

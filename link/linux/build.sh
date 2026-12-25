@@ -15,7 +15,7 @@ if ! echo "$SHA  dist/cache/$FILE" | sha256sum -c --quiet; then rm -f "dist/cach
 
 APP=dist/root/usr/lib/agentry-link
 rm -rf dist/root; mkdir -p "$APP/linux" "$APP/driver" dist/root/usr/bin
-cp ../{acting,address,connection,driver,keep,shares}.mjs "$APP/"
+cp ../{acting,address,connection,driver,keep,quiet,shares}.mjs "$APP/"
 cp ./{main,allowed,desktop,parts,picture}.mjs package.json package-lock.json "$APP/linux/"
 (cd "$APP/linux" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
 tar xzf "dist/cache/$FILE" -C "$APP/driver" cua-driver cua-cursor-theme wayland-helper

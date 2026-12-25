@@ -24,6 +24,14 @@ function programOf(pid) {
   try { return readFileSync(`/proc/${pid}/comm`, 'utf8').trim() } catch { return null }
 }
 
+/** Milliseconds since the last key, click or movement on this computer, from anybody. GNOME counts them for its screen saver. */
+export async function idleFor(ask = () => run('gdbus', ['call', '--session', '--timeout', '2', '-d', 'org.gnome.Mutter.IdleMonitor', '-o', '/org/gnome/Mutter/IdleMonitor/Core', '-m', 'org.gnome.Mutter.IdleMonitor.GetIdletime'])) {
+  try {
+    const [, ms] = /^\(uint64 (\d+),\)/.exec((await ask()).stdout) ?? []
+    return ms === undefined ? undefined : Number(ms)
+  } catch { return undefined }
+}
+
 export const isTerminal = (program) => TERMINALS.has(program) || /terminal|console/i.test(program)
 
 /** @param {{ call?: (method: string) => Promise<string>, program?: (pid: number) => string | null }} [deps] */

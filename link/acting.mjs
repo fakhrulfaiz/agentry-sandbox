@@ -84,11 +84,11 @@ export function parseKey(text) {
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
  *   toPicture(png: Buffer, largest: number): { data: string, width: number, height: number, from: { width: number, height: number } },
- *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
+ *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
- * that leave the window on this system, besides those `parseKey` knows.
+ * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
   let last = Promise.resolve()
@@ -119,8 +119,10 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   async function send(w, name, args) {
     let r = await driver.call(name, args)
     if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) {
-      find(w.id)
-      r = await driver.call(name, { ...args, delivery_mode: 'foreground' })
+      r = await inFront(() => {
+        find(w.id)
+        return driver.call(name, { ...args, delivery_mode: 'foreground' })
+      })
     }
     if (r.isError) throw failed(r, w)
   }

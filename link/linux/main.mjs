@@ -12,10 +12,11 @@ import { createActing, Refused } from '../acting.mjs'
 import { serviceAddress } from '../address.mjs'
 import { createConnection, link } from '../connection.mjs'
 import { createDriver } from '../driver.mjs'
+import { createQuiet } from '../quiet.mjs'
 import { createKeep } from '../keep.mjs'
 import { createShares } from '../shares.mjs'
 import { createAllowed } from './allowed.mjs'
-import { createDesktop, isTerminal } from './desktop.mjs'
+import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
 import { toPicture } from './picture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -132,6 +133,7 @@ async function run() {
     target: shares.target,
     toPicture,
     mayFront: () => true,
+    inFront: createQuiet({ idle: idleFor }).run,
     mayPaste: () => keep.settings().paste,
     // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
     clipboard: () => undefined,

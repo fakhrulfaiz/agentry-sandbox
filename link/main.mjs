@@ -11,6 +11,7 @@ import { serviceAddress } from './address.mjs'
 import { createConnection, link } from './connection.mjs'
 import { createControl } from './control.mjs'
 import { createDriver } from './driver.mjs'
+import { createQuiet } from './quiet.mjs'
 import { createKeep } from './keep.mjs'
 import { makeKey } from './sealed.mjs'
 import { createShares } from './shares.mjs'
@@ -32,7 +33,7 @@ async function run() {
     return app.exit(1)
   }
   const { look, dialogsOf, clipboard } = await import('./windows.mjs')
-  const { createHands } = await import('./hands.mjs')
+  const { createHands, idleFor } = await import('./hands.mjs')
   const keep = createKeep({ dir: app.getPath('userData'), safeStorage })
   let connected = keep.read()
   let state = 'off'
@@ -72,6 +73,7 @@ async function run() {
       return { data: small.toJPEG(80).toString('base64'), ...small.getSize(), from }
     },
     mayFront: () => keep.settings().front,
+    inFront: createQuiet({ idle: idleFor }).run,
     mayPaste: () => keep.settings().paste,
     clipboard,
     dialogs(id) {

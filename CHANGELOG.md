@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-25: **An agent waits while you use the mouse and keyboard** (Agentry Link, Windows and Linux). Before it does something that needs a window in front, it waits until you have not touched them for a second, and gives up after ten. Before, some of its text could land in a window you clicked. See [`docs/security.md`](docs/security.md).
 - 2026-12-25: **Agentry Link for Linux** (`link/linux/`, first version, an `.rpm`): agents use windows of a Linux computer with GNOME 45 to 49, through the same `computer_*` tools. It runs in a terminal, where you pick windows by number. No live video and no control by hand from the page yet. The service did not change. See [`docs/computers.md`](docs/computers.md#a-linux-computer).
 - 2026-12-24: **Stopped sandboxes can be deleted by themselves.** `AGENTRY_SANDBOX_DELETE_STOPPED_DAYS` (default `0`, never) deletes a stopped sandbox not used for that many days, as deleting it yourself does; snapshots stay. Running, sleeping and kept-on sandboxes, those with an open connection and those whose last use is unknown stay. Stopping a sandbox now counts as using it (`last_used_at`), and so does a connection that stays open.
 - 2026-12-24: The Docker files limit each container's log to 5 files of 10 MB.

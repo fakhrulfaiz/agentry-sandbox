@@ -49,6 +49,7 @@ Installed apps accept only updates signed by the publisher they were built with.
 | `main.mjs` | Puts the parts together: window, tray, capture |
 | `shares.mjs` | Which windows are ticked. It is the wall: nothing else is ever shown |
 | `acting.mjs` | What an agent may do in a ticked window: each request is checked here |
+| `quiet.mjs` | Waits until the person has not used mouse and keyboard for a second, before something is done with a window in front |
 | `driver.mjs`, `scripts/driver.mjs` | The [CUA driver](https://github.com/trycua/cua) that clicks, types and reads, and its fixed version |
 | `control.mjs`, `sealed.mjs`, `hands.mjs` | Control by hand from the page: who may, the sealed messages (the page uses the same file), and the real mouse and keyboard |
 | `watching.mjs`, `capture/` | The video of a window, while somebody watches |
@@ -56,4 +57,4 @@ Installed apps accept only updates signed by the publisher they were built with.
 | `windows.mjs` | What Windows says about a window |
 | `update.mjs` | Self-update: when it is on, and what may be installed |
 | `ui/` | The window with the list |
-| `linux/` | Agentry Link for Linux, in a terminal. It uses `shares.mjs`, `acting.mjs`, `driver.mjs`, `connection.mjs`, `address.mjs` and `keep.mjs` from here. Its own: `desktop.mjs` (what GNOME says about windows), `allowed.mjs` (the person's permission for keys), `parts.mjs` (names of parts as on Windows), `picture.mjs`, `main.mjs` (the terminal), `build.sh` (the driver's version and checksum, and the `.rpm`) |
+| `linux/` | Agentry Link for Linux, in a terminal. It uses `shares.mjs`, `acting.mjs`, `quiet.mjs`, `driver.mjs`, `connection.mjs`, `address.mjs` and `keep.mjs` from here. Its own: `desktop.mjs` (what GNOME says about windows), `allowed.mjs` (the person's permission for keys), `parts.mjs` (names of parts as on Windows), `picture.mjs`, `main.mjs` (the terminal), `build.sh` (the driver's version and checksum, and the `.rpm`) |
