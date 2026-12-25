@@ -32,6 +32,8 @@
       <p id="note" role="status"></p>
       <ul id="list" aria-label="Windows"></ul>
       <p class="small">A minimized window is not in the list. Open it first.</p>
+      <p class="small" id="limited" hidden>This GNOME is new: agents can read a window, press its buttons and fill its fields. No pictures, keys or mouse. A program is in the list only while it has one window open.</p>
+      <button id="keys" hidden>Allow keys and the mouse</button>
       <label class="switch"><input id="front" type="checkbox" /> <span>May bring a window to the front<small>Some programs, such as Chrome, take typing and keys only there.</small></span></label>
       <label class="switch"><input id="paste" type="checkbox" /> <span>May paste what you copied<small>An agent could then read it, also a password.</small></span></label>
       <label class="switch"><input id="control" type="checkbox" /> <span>May be controlled from the page<small>With the real mouse and keyboard. You are asked first. Off again after a restart.</small></span></label>

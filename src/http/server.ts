@@ -64,6 +64,9 @@ function templateToWire(t: TemplateSpec): Record<string, unknown> {
 }
 
 /** What a new key may, as the page sends it; null and nothing are everything. */
+/** Access keys a service key can make for one user. */
+const MOST_KEYS = 20
+
 function limitsFromWire(v: unknown): KeyLimits | undefined {
   if (v === undefined || v === null) return undefined
   const { sandboxes, computers, apps } = v as Record<string, unknown>
@@ -264,6 +267,8 @@ const list = <T>(data: T[]) => ({ object: 'list', data })
 
 interface Ctx {
   owner: string
+  /** The key that names its owner in each request, such as the one of an Agentry server. */
+  service: boolean
   may?: KeyLimits
   body: () => Promise<Record<string, unknown>>
   req: http.IncomingMessage
@@ -281,6 +286,10 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/health' },
   { method: 'GET', openapi: '/v1/backends' },
   { method: 'GET', openapi: '/v1/limits' },
+  { method: 'GET', openapi: '/v1/me' },
+  { method: 'GET', openapi: '/v1/keys' },
+  { method: 'POST', openapi: '/v1/keys' },
+  { method: 'DELETE', openapi: '/v1/keys/{id}' },
   { method: 'GET', openapi: '/v1/activity' },
   { method: 'GET', openapi: '/v1/computers' },
   { method: 'POST', openapi: '/v1/computers/codes' },
@@ -751,6 +760,28 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const chats = config.dshRuntimeImage !== '' && places.list().find((p) => p.isDefault)?.kind !== 'this-computer'
       return { status: 200, body: { object: 'limits', ...(await service.ownerUsage(ctx.owner)), chat_helper: chats ? 'ready' : 'missing' } }
     }
+    // Whose key this is: a client shows it, and refuses one that does not fit.
+    if (a === 'me' && !id && method === 'GET') {
+      return { status: 200, body: { object: 'key', kind: ctx.service ? 'service' : 'access', owner: ctx.service ? null : ctx.owner, may: ctx.may ?? null } }
+    }
+    // Access keys for the owner a service key names. It could already do all that these can.
+    if (a === 'keys' && !action) {
+      if (!ctx.service) throw new HttpError(403, 'forbidden', 'only a service key makes keys')
+      const own = async () => (await ownerKeys.list()).filter((k) => k.owner === ctx.owner)
+      if (!id && method === 'GET') return { status: 200, body: list((await own()).map(keyToWire)) }
+      if (!id && method === 'POST') {
+        const b = await ctx.body()
+        if ((await own()).length >= MOST_KEYS) throw new HttpError(409, 'too_many_keys', `at most ${MOST_KEYS} keys for one user`)
+        const { record, key } = await ownerKeys.create(name(b), ctx.owner, limitsFromWire(b.may))
+        return { status: 201, body: { ...keyToWire(record), key, address: config.publicUrl } }
+      }
+      if (id && method === 'DELETE') {
+        if (!(await own()).some((k) => k.id === id)) throw new NotFoundError('key')
+        await ownerKeys.revoke(id)
+        guests.endKey(id)
+        return { status: 200, body: { id, object: 'owner_key.deleted', deleted: true } }
+      }
+    }
     if (a === 'backends' && !id && method === 'GET') {
       const out = await Promise.all(places.list().filter((p) => p.enabled).map(async (p) => {
         const probed = await p.probe()
@@ -776,7 +807,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map((c) => ({ ...c, windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
       if (id === 'codes' && !action && method === 'POST') {
         const { code, expiresAt } = computers.newCode(ctx.owner)
-        return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt) } }
+        return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt), address: config.publicUrl } }
       }
       if (id && !action && method === 'DELETE') {
         await computers.remove(ctx.owner, id)
@@ -1028,8 +1059,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         }
         const token = bearerOf(req)
         if (url.pathname === '/mcp') {
-          // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
-          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(config.defaultOwner !== null && authorized(req)))) {
+          // The MCP endpoint needs to know whose sandboxes and computers the tools touch: from an owner-bound key, or from the API key with X-Agentry-Owner (or a default owner).
+          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(authorized(req) && (config.defaultOwner !== null || req.headers['x-agentry-owner'] !== undefined)))) {
             res.setHeader('www-authenticate', 'Bearer')
             return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }
@@ -1061,7 +1092,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         if (acts) noted = { owner, by: byName, via: req.headers['x-agentry-inner'] === inner ? 'mcp' : cookie ? 'page' : 'api', did: DID[String(what)] ?? 'Asked for something unknown', on: computers.nameOf(owner, acts[1]!, acts[2]!) ?? 'A window that is not shared' }
         const no = refusedBy(may, method, url.pathname, what === 'read')
         if (no) throw new HttpError(403, 'forbidden', no)
-        const result = await dispatch(method, url.pathname, { owner, ...(may ? { may } : {}), body, req, res }, url.searchParams)
+        const result = await dispatch(method, url.pathname, { owner, service: authorized(req), ...(may ? { may } : {}), body, req, res }, url.searchParams)
         if (noted) activity.add(noted)
         if (result !== 'handled') send(res, result.status, result.body)
       } catch (e) {

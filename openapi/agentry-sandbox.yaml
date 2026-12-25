@@ -41,6 +41,56 @@ paths:
                   max_cpus: { type: number }
                   max_memory_mb: { type: integer }
                   chat_helper: { enum: [ready, missing], description: "Whether Agentry's chats can run in a new sandbox here: `missing` when `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none`, or on a default place without containers." }
+  /v1/me:
+    get:
+      summary: What the key is
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200":
+          description: "`service` names its owner in each request; `access` belongs to one owner, whatever X-Agentry-Owner says."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: key }
+                  kind: { enum: [service, access] }
+                  owner: { type: [string, "null"], description: "Of an access key; null for a service key." }
+                  may: { oneOf: [{ $ref: "#/components/schemas/KeyLimits" }, { type: "null" }] }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/keys:
+    get:
+      summary: The owner's access keys (service key only)
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200": { description: "The keys, never with the key itself.", content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make an access key for the owner (service key only)
+      description: "The key is in this response only. `address` is the public address of this service, or null when none is set."
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                may: { $ref: "#/components/schemas/KeyLimits" }
+      responses:
+        "201": { description: The key record with `key` and `address`., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/keys/{id}:
+    delete:
+      summary: Revoke one of the owner's access keys (service key only)
+      parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200": { description: Revoked. }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/backends:
     get:
       summary: Places (enabled ones, default first) and their availability
@@ -358,6 +408,7 @@ paths:
                   object: { const: computer.code }
                   code: { type: string }
                   expires_at: { type: integer }
+                  address: { type: [string, "null"], description: Where the app connects to (`AGENTRY_SANDBOX_PUBLIC_URL`). Null when it is not set. }
   /v1/computers/link:
     post:
       summary: Trade a code for the key of one computer (the app does this). Needs no key

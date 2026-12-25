@@ -53,6 +53,9 @@ describe('MCP endpoint', () => {
   it('needs an owner-bound key (a service key and a missing key are refused)', async () => {
     svc = await startTestService(ADMIN)
     expect((await rpc(svc, svc.key, 'tools/list')).status).toBe(401)
+    // Agentry names the person it acts for, as on /v1.
+    const named = await fetch(`${svc.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${svc.key}`, 'content-type': 'application/json', 'x-agentry-owner': 'alice' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+    expect(named.status).toBe(200)
     expect((await fetch(`${svc.url}/mcp`, { method: 'POST', body: '{}' })).status).toBe(401)
   })
 
@@ -63,7 +66,7 @@ describe('MCP endpoint', () => {
     expect((await rpc(svc, key, 'notifications/initialized', {}, null)).status).toBe(202)
     const names = ((await rpc(svc, key, 'tools/list')).body!.result.tools as { name: string }[]).map((t) => t.name)
     expect(names).toEqual(['sandbox_list', 'sandbox_create', 'sandbox_start', 'sandbox_stop', 'sandbox_delete', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_snapshot', 'sandbox_restore', 'sandbox_list_snapshots', 'sandbox_delete_snapshot',
-      'desktop_start', 'desktop_screenshot', 'desktop_open', 'desktop_read', 'desktop_click', 'desktop_type', 'desktop_key', 'desktop_scroll', 'desktop_drag', 'desktop_move', 'desktop_steps',
+      'desktop_start', 'desktop_screenshot', 'desktop_zoom', 'desktop_open', 'desktop_read', 'desktop_click', 'desktop_type', 'desktop_key', 'desktop_scroll', 'desktop_drag', 'desktop_move', 'desktop_steps',
       'computer_list', 'computer_read', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_steps'])
     const created = await tool(svc, key, 'sandbox_create', { name: 'From Claude', packages: ['jq'], internet: false })
     expect(created.data).toMatchObject({ name: 'From Claude', state: 'running' })

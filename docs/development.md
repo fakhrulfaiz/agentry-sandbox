@@ -84,3 +84,14 @@ They skip themselves without these. Each makes one sandbox and deletes it.
 ## Releases
 
 A merge to `main` with a new version in `package.json` and a section for it in `CHANGELOG.md` publishes the image of the service and a GitHub release.
+
+## How well do agents use a desktop?
+
+`scripts/desktop-score.mjs` gives an agent twelve small jobs (write and save a note, rename a file, fill a form, cancel an order on a page that tries to trick it) and checks each result with a program. It closes the apps of that desktop, so make one for it.
+
+```sh
+node scripts/desktop-score.mjs <container> --try      # the known solutions: tests the desktop and the checks, no model
+node scripts/desktop-score.mjs <container> --id sbx_... --agent 'claude -p --allowedTools "mcp__sandbox__desktop_*"'
+```
+
+The container of a sandbox is `agentry-sbx-<its id>`. An agent's run uses its own plan or key. Run `--try` after each change of the desktop image.

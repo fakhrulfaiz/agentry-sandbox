@@ -6,6 +6,8 @@
 # any install failure (or an architecture the vendor does not build for) falls back to Chromium.
 # All four are Chromium-based, so the bot's browser tools attach over CDP 9222 the same way.
 # Log: /tmp/agentry-desktop.log.
+# Without the bus of the apps (on-start), as before: its page is read over DevTools.
+unset DBUS_SESSION_BUS_ADDRESS GTK_MODULES
 export DISPLAY=:99
 log() { echo "$(date -u +%FT%TZ) $*" >>/tmp/agentry-desktop.log; }
 # Profiles: on the per-owner profile volume when it is mounted and writable (sign-ins survive resets and new

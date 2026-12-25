@@ -41,6 +41,8 @@ In development, add `AGENTRY_SANDBOX_ADMIN_OWNER=dev` to that `.env` to also see
 
 To take it back, press **Revoke** in its row. What uses it stops working at once.
 
+A server with several users needs the service key, not an access key: with an access key everyone on that server would be the one user it belongs to. Your own computer needs an access key, not the service key, which can act for every user. Agentry says which one it was given.
+
 #### A key that may do less
 
 A key may do everything its user may, unless you choose less when you make it, or with **Change** in its row:

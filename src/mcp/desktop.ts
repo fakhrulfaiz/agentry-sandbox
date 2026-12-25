@@ -33,7 +33,7 @@ async function inside(api: SandboxApi, id: string, script: string) {
   return r
 }
 
-interface Screen { width: number; height: number; image: { data: string; mimeType: string } }
+interface Screen { width: number; height: number; image: { data: string; mimeType: string }; said: string }
 
 /**
  * Runs one action of the image's server in the sandbox (a stopped one starts first) and gives the screen after it.
@@ -60,10 +60,12 @@ async function act(api: SandboxApi, id: string, name: string, args: Args = {}, b
   } catch {
     throw new Error(`The screen could not be used: ${r.stderr.trim().slice(-500) || `exit code ${String(r.code)}`}`)
   }
-  if (result.isError) throw new Error(result.content.find((c) => c.type === 'text')?.text ?? `${name} failed`)
+  const said = result.content.find((c) => c.type === 'text')?.text ?? ''
   const image = result.content.find((c) => c.type === 'image')
+  // A place that has changed is not used. The picture of now comes with it, to go on from.
+  if (result.isError && !image?.data) throw new Error(said || `${name} failed`)
   if (!image?.data) throw new Error('There is no picture of the screen.')
-  return { width: screen.width, height: screen.height, image: { data: image.data, mimeType: image.mimeType ?? 'image/jpeg' } }
+  return { width: screen.width, height: screen.height, image: { data: image.data, mimeType: image.mimeType ?? 'image/jpeg' }, said }
 }
 
 const RUN = Buffer.from(readFileSync(new URL('./desktop-run.mjs', import.meta.url))).toString('base64')
@@ -86,8 +88,8 @@ async function steps(api: SandboxApi, id: string, list: Args[], picture: boolean
   } catch {
     throw new Error(`The screen could not be used: ${stderr.trim().slice(-500) || `exit code ${String(code)}`}`)
   }
-  if (out.problem) throw new Error(out.problem)
-  const words = [out.note ?? (out.text ? undefined : 'Done.'), out.text].filter(Boolean).join('\n\n')
+  if (out.problem && !out.image) throw new Error(out.problem)
+  const words = [out.problem ?? out.note ?? (out.text ? undefined : 'Done.'), out.text].filter(Boolean).join('\n\n')
   return out.image ? new Shown(words, out.image) : words
 }
 function checked(list: unknown): Args[] {
@@ -103,18 +105,19 @@ function checked(list: unknown): Args[] {
 const px = (description: string) => ({ type: 'integer', minimum: 0, description })
 const DESK = { id: { type: 'string', description: 'The id of the desktop (sbx_...), from desktop_start or sandbox_list.' } }
 
-const PART = { type: 'string', maxLength: 40, description: 'A part of the page in the browser, from desktop_read, such as "57-3fa2". Better than a position.' }
-const NAME = { type: 'string', maxLength: 200, description: 'Or the words on it, such as "Save". It must be in the page of the browser, and the only one with these words.' }
+const PART = { type: 'string', maxLength: 40, description: 'A part of an app or of the page in the browser, from desktop_read, such as "w1000003-4f2a91bc" or "57-3fa2". Better than a position.' }
+const NAME = { type: 'string', maxLength: 200, description: 'Or the words on it, such as "Save". It must be in the window in front, and the only one with these words.' }
+const WIN = { type: 'string', maxLength: 20, description: 'For read: another window, by its id from desktop_read, such as "w1000003".' }
 const CLICK = { part: PART, name: NAME, x: px('x pixel'), y: px('y pixel'), button: { type: 'integer', enum: [1, 2, 3], description: '1 left (default), 2 middle, 3 right' }, double: { type: 'boolean' } }
 const TYPE = { text: { type: 'string', maxLength: 1000 }, part: PART, name: NAME, replace: { type: 'boolean', description: 'Clear the field first.' } }
 const PICTURE = { type: 'boolean', description: 'false: no picture, only words. Faster.' }
 
-/** A tool that is one action of the image's server under another name; for a part of the page, the script finds it first. */
+/** A tool that is one action of the image's server under another name; for a part, the script finds it first. */
 const action = (name: string, description: string, properties: Record<string, unknown>, required: string[]): Tool => ({
   name: `desktop_${name}`,
   description,
   inputSchema: schema({ ...DESK, ...properties }, ['id', ...required]),
-  run: async (api, { id, ...args }) => args.part !== undefined || args.name !== undefined || args.replace !== undefined ? steps(api, String(id), [{ ...args, do: name }], true) : new Shown({ done: name }, (await act(api, String(id), name, args)).image),
+  run: async (api, { id, ...args }) => args.part !== undefined || args.name !== undefined || args.replace !== undefined ? steps(api, String(id), [{ ...args, do: name }], true) : await act(api, String(id), name, args).then((r) => new Shown(r.said || 'Done.', r.image)),
 })
 
 /** `http` and `https` only: anything else could open files of the sandbox or be read as a flag of the browser. */
@@ -125,10 +128,18 @@ function webAddress(url: string): string {
   return parsed.href
 }
 
+/** Said with a new desktop while the person shares windows of their own computer: the two are easily mixed up. */
+async function ownComputers(api: SandboxApi): Promise<string | undefined> {
+  try {
+    const shared = (await api.computers()).filter((c) => c.windows.length > 0).map((c) => c.name)
+    return shared.length > 0 ? `This is a sandbox, not the person's own computer. They also share windows of their own (${shared.join(', ')}). If they meant that one, use computer_list and the computer_* tools instead.` : undefined
+  } catch { return undefined } // a key that may not see computers
+}
+
 export const DESKTOP_TOOLS: Tool[] = [
   {
     name: 'desktop_start',
-    description: 'Start a desktop: a sandbox with a screen, a browser, a terminal and files, which a person can watch live. It is not the person\'s own computer: when they say "my computer", "my laptop" or "my window", call computer_list instead. With id it starts that desktop again; without, it makes a new one, which counts against your limits. Returns a picture of the screen and screen_url. Open screen_url for the person once, in their own browser, so that they can watch and take control.',
+    description: 'Start a sandbox desktop: a separate Linux machine with its own screen, browser, terminal and files, which a person can watch live. It has none of the person\'s own files, apps or sign-ins. When they mean their own machine ("my computer", "my laptop", "my desktop", "my PC", "my window"), call computer_list instead. With id it starts that desktop again; without, it makes a new one, which counts against your limits. Returns a picture of the screen and screen_url. Open screen_url for the person once, in their own browser, so that they can watch and take control.',
     inputSchema: schema({
       id: { type: 'string', description: 'A desktop you already have (see sandbox_list). Omit to make a new one.' },
       name: { type: 'string', description: 'Short name for a new one, such as "Website check".' },
@@ -139,7 +150,8 @@ export const DESKTOP_TOOLS: Tool[] = [
       const s: WireSandbox = str(a.id)
         ? await api.start(str(a.id)!)
         : await api.create({ name: str(a.name) ?? 'Desktop', template: { image: DESKTOP_IMAGE, env: { DISPLAY: ':99' }, ...(sites.length > 0 ? { network: 'sites' as const, allowed_sites: sites } : {}) } })
-      const about = { id: s.id, name: s.name, state: s.state, screen_url: `${page}/#/screen/${s.id}` }
+      const note = await ownComputers(api)
+      const about = { id: s.id, name: s.name, state: s.state, screen_url: `${page}/#/screen/${s.id}`, ...(note ? { note } : {}) }
       try {
         const { image, ...size } = await act(api, s.id, 'screenshot')
         return new Shown({ ...about, ...size }, image)
@@ -150,7 +162,8 @@ export const DESKTOP_TOOLS: Tool[] = [
       }
     },
   },
-  action('screenshot', 'Look at the screen of a desktop. Positions for the other tools are pixels in this picture.', {}, []),
+  action('screenshot', 'Look at the screen of a sandbox desktop. Positions for the other tools are pixels in this picture.', {}, []),
+  action('zoom', 'Look closer at a part of the screen, such as small text. Positions for the other tools stay those of the whole screen.', { x: px('left edge'), y: px('top edge'), width: px('at least 40'), height: px('at least 25') }, ['x', 'y', 'width', 'height']),
   {
     name: 'desktop_open',
     description: 'Open a web address in the browser of a desktop, or an app. Give url or app. A page may still be loading in the picture you get; look again with desktop_screenshot.',
@@ -169,26 +182,26 @@ export const DESKTOP_TOOLS: Tool[] = [
   },
   {
     name: 'desktop_read',
-    description: 'Read the web page in the browser of a desktop: its words and its parts, each part you can use with a mark in brackets, such as [57-3fa2]. Give that mark as part to desktop_click or desktop_type, which then find the place themselves, also when it is further down. Faster than a picture, and it never misses. For other apps use desktop_screenshot.',
-    inputSchema: schema({ ...DESK, find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words.' } }, ['id']),
-    run: (api, a) => steps(api, String(a.id), [{ do: 'read', find: str(a.find) }], false),
+    description: 'Read the window in front on a sandbox desktop, an app or the page in the browser: its words and its parts, each part you can use with a mark in brackets, such as [w1000003-4f2a91bc] or [57-3fa2]. Give that mark as part to desktop_click or desktop_type, which then find the place themselves. Faster and surer than a picture. It also lists the other windows. An app that does not tell its parts needs desktop_screenshot and positions.',
+    inputSchema: schema({ ...DESK, window: WIN, find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words.' } }, ['id']),
+    run: (api, a) => steps(api, String(a.id), [{ do: 'read', window: str(a.window), find: str(a.find) }], false),
   },
-  action('click', 'Click on a desktop: a part of the page in the browser by its mark or by its words, or a position in the last picture.', CLICK, []),
-  action('type', 'Type text into a field of the page in the browser (part or name), or without them where the focus is. At most 1000 characters. Never type passwords: ask the person to take control and sign in.', TYPE, ['text']),
+  action('click', 'Click on a sandbox desktop: a part of an app or of the page in the browser, by its mark or by its words, or a position in the last picture. A position is refused when the screen has changed there since.', CLICK, []),
+  action('type', 'Type text into a field of an app or of the page in the browser (part or name), or without them where the focus is. At most 1000 characters. Never type passwords: ask the person to take control and sign in.', TYPE, ['text']),
   action('key', 'Press a key or a combination, with xdotool names, such as Return, Tab, ctrl+l or ctrl+shift+Tab.', { key: { type: 'string' } }, ['key']),
   action('scroll', 'Scroll at a position. dy above 0 scrolls down, below 0 up.', { x: px('x pixel'), y: px('y pixel'), dy: { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' } }, ['x', 'y', 'dy']),
   action('drag', 'Press at one position, move, and release at another.', { from_x: px('start x'), from_y: px('start y'), to_x: px('end x'), to_y: px('end y') }, ['from_x', 'from_y', 'to_x', 'to_y']),
   action('move', 'Move the pointer without clicking, to see what appears.', { x: px('x pixel'), y: px('y pixel') }, ['x', 'y']),
   {
     name: 'desktop_steps',
-    description: 'Do up to 10 things on a desktop with one call, one after the other: much faster than a call for each. Use it whenever you know the next things already, such as type into a field, Tab, type, Return. Each step takes the same values as the tool of its name. It ends early, and says so, when a step does not work. End with read to get the page as words.',
+    description: 'Do up to 10 things on a desktop with one call, one after the other: much faster than a call for each. Use it whenever you know the next things already, such as type into a field, Tab, type, Return. Each step takes the same values as the tool of its name. It ends early, and says so, when a step does not work. End with read to get the window as words.',
     inputSchema: schema({
       ...DESK,
       steps: {
         type: 'array', minItems: 1, maxItems: MOST_STEPS,
         items: schema({
           do: { type: 'string', enum: DO, description: 'read only as the last' }, ...CLICK, ...TYPE, key: { type: 'string' }, dy: { type: 'integer', minimum: -20, maximum: 20 },
-          from_x: px('For drag'), from_y: px('For drag'), to_x: px('For drag'), to_y: px('For drag'), ms: { type: 'integer', minimum: 1, maximum: 5000, description: 'For wait' }, find: { type: 'string', maxLength: 200 },
+          from_x: px('For drag'), from_y: px('For drag'), to_x: px('For drag'), to_y: px('For drag'), ms: { type: 'integer', minimum: 1, maximum: 5000, description: 'For wait' }, window: WIN, find: { type: 'string', maxLength: 200 },
         }, ['do']),
       },
       picture: PICTURE,

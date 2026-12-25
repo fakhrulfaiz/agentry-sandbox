@@ -37,7 +37,13 @@ function row(w) {
 
 function draw() {
   if (!state) return
-  at('connect').hidden = state.state !== 'off' && state.state !== 'removed'
+  document.title = state.brand
+  at('connect').hidden = state.own || (state.state !== 'off' && state.state !== 'removed')
+  at('leave').hidden = state.own
+  at('limited').hidden = !state.limited
+  at('keys').hidden = state.keys !== false
+  // What this system does not have is not shown.
+  for (const id of ['front', 'control']) at(id).closest('label').hidden = state[id] === undefined
   at('linked').hidden = !at('connect').hidden
   at('update').hidden = !state.update
   at('version').textContent = state.update ? `Version ${state.update} is ready` : ''
@@ -45,12 +51,12 @@ function draw() {
   at('restart').title = at('restart').disabled ? 'Stop sharing first' : ''
   if (state.state === 'removed') at('problem').textContent = state.note
   at('dot').className = state.state === 'connected' ? 'on' : ''
-  at('where').textContent = state.state === 'connected' ? `Connected to ${state.address}` : `Connecting to ${state.address}…`
+  at('where').textContent = state.state === 'connected' ? `Connected to ${state.address}` : state.address ? `Connecting to ${state.address}…` : 'Not connected'
   at('note').textContent = state.note
   at('stop').disabled = state.shared.length === 0
-  at('front').checked = state.front
+  at('front').checked = state.front === true
   at('paste').checked = state.paste
-  at('control').checked = state.control
+  at('control').checked = state.control === true
   const lines = JSON.stringify(state.did)
   if (lines !== logged) {
     logged = lines
@@ -89,6 +95,7 @@ at('connect').onsubmit = async (event) => {
 }
 at('restart').onclick = () => void link.update()
 at('leave').onclick = () => void link.leave()
+at('keys').onclick = () => void link.keys()
 at('stop').onclick = () => void link.stop()
 at('front').onchange = () => void link.front(at('front').checked)
 at('control').onchange = () => void link.control(at('control').checked)
