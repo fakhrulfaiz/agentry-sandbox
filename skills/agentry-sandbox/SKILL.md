@@ -66,7 +66,8 @@ This is their real computer, with their files and accounts. Nothing there can be
 2. Call `computer_read`: the parts of the window with their numbers, and a picture. Many parts? Use `find`.
 3. Click and type by `part`. Use `x` and `y` only for what has no number, such as a drawing or a dialog that does not tell its parts.
 4. `computer_type` adds to what a field has. To change it, use `replace` with the `part`.
-5. Look at the picture you get after each action, and read again when the window has changed a lot.
+5. Small text or a chart you cannot read? `computer_zoom` shows that part at full size. Keep using the positions of the picture before.
+6. Look at the picture you get after each action, and read again when the window has changed a lot.
 
 - **Do several things with one `computer_steps`** when you know them already, such as type, Tab, type, Return, with `read` as the last. It says where it ended when something did not work.
 - "The person has control"? Wait and ask them; read the window again after.

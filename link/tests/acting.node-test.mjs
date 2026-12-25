@@ -9,6 +9,7 @@ const PNG = Buffer.from('png').toString('base64')
 function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
   const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false, width: 2000, height: 1000 }]])
   const calls = []
+  const parts = []
   let broken = 0
   let owned = []
   const shares = createShares({ look: (h) => (windows.has(h) ? { open: true, ...windows.get(h) } : { open: false, pid: 0, exe: null, title: '', minimized: false }), dialogsOf: () => owned, onChange() {} })
@@ -26,11 +27,11 @@ function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
       stop: () => { broken++ },
     },
     target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async (ms) => { time += ms }, clock: () => time,
-    toPicture: () => ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }),
+    toPicture: (_png, _largest, part) => { parts.push(part); return ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }) },
     dialogs: () => { shares.refresh(); return shares.list().filter((w) => w.parent) },
     onAct: (_busy, what) => { if (what) did.push(what) },
   })
-  return { time: () => time, board, acting, shares, windows, calls, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
+  return { time: () => time, board, acting, shares, windows, calls, parts, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
 }
 const acts = (calls) => calls.filter(([name]) => name !== 'get_window_state')
 
@@ -50,6 +51,17 @@ test('only the known actions, and nothing the agent adds, reach the driver', asy
   await acting.act(id, { do: 'click', x: 100, y: 50, pid: 4, window_id: 22, scope: 'desktop', delivery_mode: 'foreground' })
   await acting.act(id, { do: 'click', part: 3 })
   assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, x: 200, y: 100 }], ['click', { pid: 1, window_id: 11, element_token: 's7:3' }]])
+})
+
+test('zoom cuts the part out of the whole picture, and positions stay those of the picture before', async () => {
+  const { acting, calls, parts, id } = setUp()
+  await assert.rejects(acting.act(id, { do: 'zoom', x: 0, y: 0, width: 100, height: 100 }), /Look at the window first/)
+  await acting.act(id, { do: 'read' })
+  for (const a of [{ x: 950, y: 0, width: 100, height: 50 }, { x: 0, y: 0, width: 5, height: 50 }, { x: 0, y: 0 }]) await assert.rejects(acting.act(id, { do: 'zoom', ...a }), Refused)
+  assert.ok((await acting.act(id, { do: 'zoom', x: 100, y: 50, width: 300, height: 100 })).picture)
+  assert.deepEqual(parts.at(-1), { x: 200, y: 100, width: 600, height: 200 })
+  await acting.act(id, { do: 'click', x: 900, y: 50 })
+  assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, x: 1800, y: 100 }]])
 })
 
 test('keys that leave the window are refused', () => {

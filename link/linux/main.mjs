@@ -177,7 +177,7 @@ async function run() {
   }
 
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
   }
   function stopAll(why) {
     acting.stop()

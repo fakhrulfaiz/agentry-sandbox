@@ -67,7 +67,7 @@ describe('MCP endpoint', () => {
     const names = ((await rpc(svc, key, 'tools/list')).body!.result.tools as { name: string }[]).map((t) => t.name)
     expect(names).toEqual(['sandbox_list', 'sandbox_create', 'sandbox_start', 'sandbox_stop', 'sandbox_delete', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_snapshot', 'sandbox_restore', 'sandbox_list_snapshots', 'sandbox_delete_snapshot',
       'desktop_start', 'desktop_screenshot', 'desktop_zoom', 'desktop_open', 'desktop_read', 'desktop_click', 'desktop_type', 'desktop_key', 'desktop_scroll', 'desktop_drag', 'desktop_move', 'desktop_steps',
-      'computer_list', 'computer_read', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_steps'])
+      'computer_list', 'computer_read', 'computer_zoom', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_steps'])
     const created = await tool(svc, key, 'sandbox_create', { name: 'From Claude', packages: ['jq'], internet: false })
     expect(created.data).toMatchObject({ name: 'From Claude', state: 'running' })
     expect((await tool(svc, key, 'sandbox_list')).data.sandboxes).toHaveLength(1)

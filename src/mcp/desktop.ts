@@ -189,7 +189,7 @@ export const DESKTOP_TOOLS: Tool[] = [
   action('click', 'Click on a sandbox desktop: a part of an app or of the page in the browser, by its mark or by its words, or a position in the last picture. A position is refused when the screen has changed there since.', CLICK, []),
   action('type', 'Type text into a field of an app or of the page in the browser (part or name), or without them where the focus is. At most 1000 characters. Never type passwords: ask the person to take control and sign in.', TYPE, ['text']),
   action('key', 'Press a key or a combination, with xdotool names, such as Return, Tab, ctrl+l or ctrl+shift+Tab.', { key: { type: 'string' } }, ['key']),
-  action('scroll', 'Scroll at a position. dy above 0 scrolls down, below 0 up.', { x: px('x pixel'), y: px('y pixel'), dy: { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' } }, ['x', 'y', 'dy']),
+  action('scroll', 'Scroll at a position. dy above 0 scrolls down, below 0 up. To get to a file in the file manager, do not scroll: type the start of its name, then Escape, and it is selected.', { x: px('x pixel'), y: px('y pixel'), dy: { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of the wheel, not 0' } }, ['x', 'y', 'dy']),
   action('drag', 'Press at one position, move, and release at another.', { from_x: px('start x'), from_y: px('start y'), to_x: px('end x'), to_y: px('end y') }, ['from_x', 'from_y', 'to_x', 'to_y']),
   action('move', 'Move the pointer without clicking, to see what appears.', { x: px('x pixel'), y: px('y pixel') }, ['x', 'y']),
   {

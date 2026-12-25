@@ -44,6 +44,12 @@ export const COMPUTER_TOOLS: Tool[] = [
     },
   },
   tool('read', "Read a window of the person's own computer: its parts as text, each with a number in brackets, and a picture. Do this first, and again when the window has changed a lot.", { find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words. For a window with very many parts.' } }),
+  {
+    name: 'computer_zoom',
+    description: "Look closer at a part of a window of the person's own computer, such as small text or a chart: a picture of it at full size. Give the place in the last picture. It is for reading only: positions for the other tools stay those of the picture before.",
+    inputSchema: schema({ ...WINDOW, x: px('left edge, in the last picture'), y: px('top edge'), width: { type: 'integer', minimum: 20 }, height: { type: 'integer', minimum: 20 } }, ['window', 'x', 'y', 'width', 'height']),
+    run: (api, args) => act(api, args, 'zoom'),
+  },
   tool('click', 'Click in a window of the person\'s own computer: a part by its number, or a position in the last picture. Gives a new picture; the numbers stay good until you read again.', CLICK),
   tool('type', 'Type text into a part of a shared window, or without part where the cursor is. It is added to what the field has; with replace, it takes the place of that. In a spreadsheet, give the number of a cell: its content is replaced and entered. Fill a whole table with one call: a tab between cells, a new line between rows, at most 120 cells. Never type passwords; the person does that.', TYPE, ['text']),
   tool('key', 'Press a key or a combination in a shared window, such as Return, Tab, Escape, ctrl+s or ctrl+shift+Tab. ctrl+v pastes only what you copied yourself, unless the person allows more.', KEY, ['key']),

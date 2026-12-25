@@ -58,6 +58,8 @@ test('a picture gets smaller, keeps its colours, and is JPEG', () => {
   const at = (x, y) => [...data.subarray((y * 100 + x) * 4, (y * 100 + x) * 4 + 3)]
   assert.ok(Math.abs(at(50, 5)[0] - 200) < 12 && at(50, 5)[1] < 50)
   assert.ok(at(50, 45).every((c) => c > 240), 'what is see-through becomes white')
+  const part = toPicture(PNG.sync.write(png), 100, { x: 380, y: 90, width: 20, height: 20 })
+  assert.deepEqual([part.width, part.height], [60, 60], 'a small part comes three times as large')
 })
 
 test('keys of the desktop are refused, and a window that opens is told without its title', async () => {

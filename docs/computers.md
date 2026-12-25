@@ -23,6 +23,7 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 |---|---|
 | `computer_list` | Your computers and the ticked windows |
 | `computer_read` | One window: its parts as text, and a picture |
+| `computer_zoom` | A part of the window at full size, for small text. Needs Agentry Link 0.2.2 (0.1.2 on Linux) |
 | `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
 | `computer_steps` | Up to 10 of these with one call, which is much faster. It ends early when one does not work or something opens |
 

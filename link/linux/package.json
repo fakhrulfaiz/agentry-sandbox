@@ -1,6 +1,6 @@
 {
   "name": "agentry-link-linux",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Lets agents use windows you choose on this Linux computer, through your Agentry Sandbox. Runs in a terminal.",
   "type": "module",

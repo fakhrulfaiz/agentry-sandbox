@@ -83,7 +83,7 @@ export function parseKey(text) {
  * @param {{
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
- *   toPicture(png: Buffer, largest: number): { data: string, width: number, height: number, from: { width: number, height: number } },
+ *   toPicture(png: Buffer, largest: number, part?: { x: number, y: number, width: number, height: number }): { data: string, width: number, height: number, from: { width: number, height: number } },
  *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
  * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
@@ -136,6 +136,18 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     const { from, ...shown } = toPicture(Buffer.from(png, 'base64'), LARGEST)
     seen.set(w.id, { ...seen.get(w.id), look: mark(png), shown: { width: shown.width, height: shown.height, scale: from.width / shown.width, window: `${w.width}x${w.height}` } })
     return shown
+  }
+  /** A part of the window at its full size, or larger when it is small. The positions stay those of the last picture. */
+  async function zoom(w, a) {
+    if (!pictures) throw new Refused('There are no pictures of this computer. Use computer_read.')
+    const from = position(w, a)
+    const { shown } = seen.get(w.id)
+    if (!whole(a.width, 20, shown.width - a.x) || !whole(a.height, 20, shown.height - a.y)) throw new Refused(`width and height must be 20 or more, and end inside the last picture, ${shown.width}x${shown.height}.`)
+    const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
+    const png = r.isError ? undefined : pngOf(r)
+    if (!png) throw new Refused('There is no picture of this window at the moment. Try again, or ask the person to look at it.')
+    const { from: _whole, ...picture } = toPicture(Buffer.from(png, 'base64'), LARGEST, { ...from, width: Math.round(a.width * shown.scale), height: Math.round(a.height * shown.scale) })
+    return { picture, note: 'This picture is for reading only. Positions for the other tools stay those of the picture before.' }
   }
   /** A position in the last picture, as a position in the window. */
   function position(w, a) {
@@ -364,6 +376,11 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         const answer = await read(w, a)
         unread.delete(id)
         did.push('read')
+        return { title: w.title, app: w.app, ...answer }
+      }
+      if (a.do === 'zoom') {
+        const answer = await zoom(w, a)
+        did.push('looked closer')
         return { title: w.title, app: w.app, ...answer }
       }
       if (a.do !== 'steps' && !Object.hasOwn(actions, a.do)) throw new Refused('Not a known action.')

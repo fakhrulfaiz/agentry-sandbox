@@ -235,6 +235,7 @@ describe('an agent in a shared window', () => {
     const act = () => ask(`/computers/${id}/windows/${WINDOW.id}/act`, 'POST', { do: 'read' })
     expect((await act()).body.error.message).toMatch(/too old/)
     await share(app)
+    expect((await ask(`/computers/${id}/windows/${WINDOW.id}/act`, 'POST', { do: 'zoom' })).body.error.message).toMatch(/too old to look closer/)
     const stopped = act()
     await asked(app.told)
     await ask(`/computers/${id}/stop`, 'POST')

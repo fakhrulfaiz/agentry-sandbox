@@ -72,7 +72,7 @@ const tools = [
       await sleep(100)
       await xdo(['mouseup', '1']); return true
     } },
-  { name: 'scroll', description: 'Scroll at a position. dy > 0 scrolls down, dy < 0 up (1-20 notches).', inputSchema: { type: 'object', properties: { x: num('x pixel'), y: num('y pixel'), dy: num('notches, negative is up') }, required: ['x', 'y', 'dy'] },
+  { name: 'scroll', description: 'Scroll at a position. dy > 0 scrolls down, dy < 0 up (1-20 notches). To get to a file in the file manager, do not scroll: type the start of its name, then Escape, and it is selected.', inputSchema: { type: 'object', properties: { x: num('x pixel'), y: num('y pixel'), dy: num('notches, negative is up') }, required: ['x', 'y', 'dy'] },
     run: async (a) => { if (!xy(a) || !int(a.dy, -20, 20) || a.dy === 0) return false; await xdo(['mousemove', ...pt(a), 'click', '--repeat', String(Math.abs(a.dy)), a.dy > 0 ? '5' : '4']); recordStep({ kind: 'scroll', text: a.dy > 0 ? 'Scrolled down' : 'Scrolled up', x: a.x, y: a.y }); return true } },
   { name: 'type', description: 'Type text into a field of an app (part or name), or without them where the focus is. Never use this for a password; use type_secret.', inputSchema: { type: 'object', properties: { text: { type: 'string' }, ...BY_NAME, replace: { type: 'boolean', description: 'Clear the field first.' } }, required: ['text'] },
     run: async (a) => { if (typeof a.text !== 'string' || a.text.length === 0 || a.text.length > 1000) return false; await xdo(['type', '--delay', '5', '--', a.text]); recordStep({ kind: 'type', text: `Typed ${a.text.length} characters` }); return true } },

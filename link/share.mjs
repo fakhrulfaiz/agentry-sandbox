@@ -79,11 +79,12 @@ export async function createSharing({
   const acting = createActing({
     driver,
     target: shares.target,
-    toPicture(png, largest) {
-      const image = nativeImage.createFromBuffer(png)
+    toPicture(png, largest, part) {
+      const whole = nativeImage.createFromBuffer(png)
+      const image = part ? whole.crop(part) : whole
       const from = image.getSize()
-      const shrink = Math.min(1, largest / Math.max(from.width, from.height, 1))
-      const small = shrink < 1 ? image.resize({ width: Math.max(1, Math.round(from.width * shrink)), quality: 'best' }) : image
+      const shrink = Math.min(part ? 3 : 1, largest / Math.max(from.width, from.height, 1))
+      const small = shrink !== 1 ? image.resize({ width: Math.max(1, Math.round(from.width * shrink)), quality: 'best' }) : image
       return { data: small.toJPEG(80).toString('base64'), ...small.getSize(), from }
     },
     pictures: side.pictures,
@@ -194,7 +195,7 @@ export async function createSharing({
 
   // ---- the service ----------------------------------------------------------
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, ...(hands ? { control: mayControl } : {}), windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: true, ...(hands ? { control: mayControl } : {}), windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
   }
   function heard(m) {
     if (m.type === 'hello') {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-25: **Agents look closer at a window of your own computer.** New tool `computer_zoom` gives a part of a shared window at full size; a large window is made smaller in the usual picture, so small text could not be read. A key that may only look can use it. It needs the new Agentry Link (0.2.2, on Linux 0.1.2).
+- 2026-12-25: Agents find a file in a long folder by typing the start of its name, instead of scrolling: the tools say so now.
 - 2026-12-25: Fix: text for a field of a web page could land in the field before. A list of earlier entries that the browser had open took the click, and the agent was told "Done". The field now gets the focus itself, or nothing is typed and the agent is told.
 - 2026-12-25: Fix: a click on a part of a web page was refused as out of date when the page had to scroll to it.
 - 2026-12-25: `scripts/desktop-score.mjs` has eight harder jobs (`--only hard`), such as long lists, windows that come up meanwhile and a form that sends you back, and `--times`.

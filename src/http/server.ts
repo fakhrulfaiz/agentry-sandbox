@@ -14,7 +14,7 @@ import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
 import { HostKeyChangedError, type Driver, type RunsIn } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type Place, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
-import { ACTIONS, CodeRefused, ComputerNotFound, createComputers, NotDone, TooManyComputers } from '../computers.ts'
+import { ACTIONS, CodeRefused, ComputerNotFound, createComputers, NotDone, ONLY_LOOKS, TooManyComputers } from '../computers.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
 import { normalizeSites } from '../../images/network/policy.ts'
 import { networkModeOf } from '../backends/network-mode.ts'
@@ -1090,7 +1090,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const body = () => (parsed ??= readJson(req))
         const what = acts ? (await body()).do : undefined
         if (acts) noted = { owner, by: byName, via: req.headers['x-agentry-inner'] === inner ? 'mcp' : cookie ? 'page' : 'api', did: DID[String(what)] ?? 'Asked for something unknown', on: computers.nameOf(owner, acts[1]!, acts[2]!) ?? 'A window that is not shared' }
-        const no = refusedBy(may, method, url.pathname, what === 'read')
+        const no = refusedBy(may, method, url.pathname, ONLY_LOOKS.has(what))
         if (no) throw new HttpError(403, 'forbidden', no)
         const result = await dispatch(method, url.pathname, { owner, service: authorized(req), ...(may ? { may } : {}), body, req, res }, url.searchParams)
         if (noted) activity.add(noted)

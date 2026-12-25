@@ -65,7 +65,7 @@ The service and image from before (`f7cc602`) against these, one desktop each.
 
 ## What is left
 
-- File manager: a view that shows more files and still tells where they are.
+- File manager, long folders: DONE 2026-12-25. The compact view shows all 81 files at once but does not tell where they are, and smaller rows give only 2 more. So the scroll tool says to type the start of the name instead. Sonnet 5.6 did the long-list job 3 of 3 times in 4 calls (6 before).
 
 - LibreOffice was not tried (it is not in the image). File dialogs of the browser stay by position.
 - Agentry's own agents get the new tools with the new image; their guidance (`DESKTOP_GUIDANCE` in the API) should name `read` and `part`.
