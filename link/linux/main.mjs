@@ -123,7 +123,9 @@ async function run() {
   Object.assign(process.env, { CUA_DRIVER_RS_ENABLE_WAYLAND: '1' })
   const home = join(CONFIG, 'agentry-link', 'driver')
   mkdirSync(home, { recursive: true })
-  const plainDriver = createDriver({ path: DRIVER, home, onEnd: () => acting.forget() })
+  // The driver's drawn cursor is a window over the whole screen on X11, and once took the person's mouse and keyboard on
+  // some computers (OpenMausBot issue 345). The lines in this terminal say what an agent does.
+  const plainDriver = createDriver({ path: DRIVER, home, args: ['--no-overlay'], onEnd: () => acting.forget() })
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
     driver: createAllowed({ driver: plainDriver, allowed }),

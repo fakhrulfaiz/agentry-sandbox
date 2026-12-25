@@ -6,11 +6,11 @@ const ANSWER_MS = 20_000
 
 export class DriverGone extends Error {}
 
-/** @param {{ path: string, home: string, onEnd(): void, spawn?: typeof start }} o `onEnd`: all it knew about windows is gone. */
-export function createDriver({ path, home, onEnd, spawn = start }) {
+/** @param {{ path: string, home: string, args?: string[], onEnd(): void, spawn?: typeof start }} o `onEnd`: all it knew about windows is gone. */
+export function createDriver({ path, home, args = [], onEnd, spawn = start }) {
   let now
   function open() {
-    const child = spawn(path, ['mcp'], {
+    const child = spawn(path, ['mcp', ...args], {
       stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
       env: { ...process.env, CUA_DRIVER_RS_HOME: home, CUA_DRIVER_RS_TELEMETRY_ENABLED: 'false', CUA_DRIVER_RS_UPDATE_CHECK: 'false' },
     })
