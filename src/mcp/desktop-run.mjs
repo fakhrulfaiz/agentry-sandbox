@@ -191,6 +191,16 @@ const FREE = `function () {
   const at = el.getRootNode().elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
   return !at || el.contains(at) || at.contains(el) || [...(el.labels ?? [])].some((l) => l.contains(at))
 }`
+/** Which field had the focus before the click, and whether the click on this one was lost: a list of earlier entries that
+ *  is open lies over it or only closes. A page that gives the focus to something else on purpose is left alone. */
+const FOCUS_BEFORE = 'function () { globalThis.agentryBefore = this.getRootNode().activeElement }'
+const CLICK_LOST = `function () {
+  const at = this.getRootNode().activeElement
+  return this.nodeType === 1 && this.matches('input, textarea, select, [contenteditable]') && at !== this && !this.contains(at) && at === globalThis.agentryBefore
+}`
+/** Asks one part of the page; undefined when it is of another frame. */
+const askPart = (p, backendNodeId, functionDeclaration) => p.ask('DOM.resolveNode', { backendNodeId, executionContextId: p.world }).then(({ object }) => p.ask('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration, returnByValue: true })).then((r) => r.result.value, () => undefined)
+
 /** The middle of a part, as a position on the screen. */
 async function place(a) {
   // Before the page is scrolled for it: the image's tools ask this only when they click.
@@ -210,10 +220,11 @@ async function place(a) {
   const { iw, ih, ow, oh, scale } = p.where
   const middle = quads.map((q) => ({ x: (q[0] + q[2] + q[4] + q[6]) / 4, y: (q[1] + q[3] + q[5] + q[7]) / 4 })).find((m) => m.x >= 0 && m.y >= 0 && m.x < iw && m.y < ih) ?? gone()
   // One of another frame has no say here, and is clicked without asking.
-  const free = await p.ask('DOM.resolveNode', { backendNodeId, executionContextId: p.world }).then(({ object }) => p.ask('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: FREE, returnByValue: true })).then((r) => r.result.value !== false, () => true)
+  const free = (await askPart(p, backendNodeId, FREE)) !== false
   if (!free) throw new Refused('Something lies over this part, such as a banner or a dialog. Look at the screen and close it first.')
   const side = Math.max(0, (ow - iw * scale) / 2)
-  return { x: Math.round(p.where.x + side + middle.x * scale), y: Math.round(p.where.y + oh - side - ih * scale + middle.y * scale) }
+  const at = { x: Math.round(p.where.x + side + middle.x * scale), y: Math.round(p.where.y + oh - side - ih * scale + middle.y * scale) }
+  return { at, ask: (what) => askPart(p, backendNodeId, what), focus: () => p.ask('DOM.focus', { backendNodeId }).catch(() => {}) }
 }
 
 // ---- the steps --------------------------------------------------------------
@@ -226,7 +237,17 @@ async function one({ do: what, part, name, replace, ms, ...a }) {
     if (part === undefined || /^w/.test(part)) {
       try { return await use('click', { ...more, ...(part === undefined ? { name } : { part }) }) } catch (e) { if (!e.elsewhere || part !== undefined) throw e }
     }
-    return use('click', { ...more, ...(await place(to)) })
+    const { at, ask, focus } = await place(to)
+    if (what === 'type') await ask(FOCUS_BEFORE)
+    // The part was found by itself, not from the last picture, and the page may have been scrolled to it: the image's
+    // tools compare with the picture of now, not with the one before.
+    await use('screenshot')
+    const did = await use('click', { ...more, ...at })
+    if (what === 'type' && (await ask(CLICK_LOST)) === true) {
+      await focus()
+      if ((await ask(CLICK_LOST)) === true) throw new Refused('This field does not take the focus, so nothing was typed. Look at the screen.')
+    }
+    return did
   }
   if (what === 'click') return press(a)
   if (what === 'type') {

@@ -46,9 +46,27 @@ A try in the real image settled it: windows and parts of GTK 2 and 3 apps, menus
 - **A field is known by its place, not by its label.** GTK gives a field's text as its label once it has one, so the mark would change while typing.
 - **The file manager opens as a list.** As icons, it tells the names of files but not where they are.
 
+## Measured (2026-12-25, Claude Code with Sonnet 5.6)
+
+The service and image from before (`f7cc602`) against these, one desktop each.
+
+| | Before | After |
+|---|---|---|
+| Twelve easy jobs, once | 12 of 12, 37 calls, 130 s | 12 of 12, 35 calls, 139 s |
+| Eight harder jobs, three times | 24 of 24, 207 calls, 825 s | 24 of 24, 147 calls, 651 s |
+| The harder ones without `replace-all` | 21 of 21, 122 calls, 487 s | 21 of 21, 124 calls, 559 s |
+
+- **No job failed before, so the score cannot say that agents succeed more often now.**
+- The gain is one job, and not because of names: without a session bus, apps of the old desktop could not keep a setting, and the box "Replace all" of the editor never stayed ticked. The new image has the bus for reading apps.
+- An old click was refused four times in `pop-up`, each time because another window had come up there.
+- The agent used a part or a name in 9 of 24 runs (4 before). It still prefers the picture.
+- `long-list` got slower (3 calls to 6): as a list, the file manager shows fewer files at once than as icons.
+- Two faults found and fixed: a click refused after the page scrolled to the part, and text in the wrong field when the browser's list of earlier entries was open.
+
 ## What is left
 
-- A run of the score with a real agent, before and after.
+- File manager: a view that shows more files and still tells where they are.
+
 - LibreOffice was not tried (it is not in the image). File dialogs of the browser stay by position.
 - Agentry's own agents get the new tools with the new image; their guidance (`DESKTOP_GUIDANCE` in the API) should name `read` and `part`.
 - Keeping real keys out of a sandbox (a proxy that puts them in): a project of its own.

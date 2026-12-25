@@ -11,21 +11,24 @@ import { WebSocketServer } from 'ws'
 let dir: string
 let web: http.Server
 let holder: string | null
-let page: { loader: string; names: string[]; focus: boolean; covered: boolean; asked: string[] }
+let page: { loader: string; names: string[]; focus: boolean; covered: boolean; asked: string[]; lost: number }
 const SCRIPT = new URL('../src/mcp/desktop-run.mjs', import.meta.url).pathname
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'run-'))
   holder = null
-  page = { loader: 'L1', names: ['Save', 'Remove', 'Remove'], focus: true, covered: false, asked: [] }
+  page = { loader: 'L1', names: ['Save', 'Remove', 'Remove'], focus: true, covered: false, asked: [], lost: 0 }
   // The image's tools: every call is noted in the picture it gives back.
   writeFileSync(join(dir, 'server.mjs'), `import { createInterface } from 'node:readline'
     const did = [], APP = process.env.APP === '1'
+    let looked = process.env.SCROLLED !== '1'
     createInterface({ input: process.stdin }).on('line', (l) => { const { id, params: { name, arguments: a } } = JSON.parse(l)
       if (a.key === 'bad') return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'Invalid arguments' }] } }))
       if (name === 'read') return console.log(JSON.stringify({ id, result: APP ? { content: [{ type: 'text', text: 'w1 app' }], _meta: { browser: false } } : { content: [{ type: 'text', text: 'The browser is in front.\\n\\nOther windows: w2 "a.txt"' }], _meta: { browser: true } } }))
       if (!APP && (a.name || a.part)) return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'The browser is in front.' }], _meta: { browser: true } } }))
       if (a.x === 999) return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'Not done: changed.' }, { type: 'image', data: '["now"]', mimeType: 'image/jpeg' }] } }))
+      if (name === 'screenshot') looked = true
+      if (name === 'click' && !looked) return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'Not done: the screen has changed at this place' }] } }))
       if (name !== 'screenshot') did.push([name, a, 'AGENTRY_JOB' in process.env])
       console.log(JSON.stringify({ id, result: { content: [{ type: 'image', data: JSON.stringify(did), mimeType: 'image/jpeg' }] } })) })`)
   web = http.createServer((req, res) => {
@@ -33,7 +36,7 @@ beforeEach(async () => {
     res.end(JSON.stringify(req.url === '/control' ? { holder } : [{ id: 'T', type: 'page', url: 'http://a.test/', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/T` }]))
   })
   new WebSocketServer({ server: web }).on('connection', (ws) => ws.on('message', (data) => {
-    const { id, method, params } = JSON.parse(String(data)) as { id: number; method: string; params: { backendNodeId: number } }
+    const { id, method, params } = JSON.parse(String(data)) as { id: number; method: string; params: { backendNodeId: number; functionDeclaration: string } }
     page.asked.push(method)
     const y = 40 * params.backendNodeId
     const answers: Record<string, () => unknown> = {
@@ -43,9 +46,10 @@ beforeEach(async () => {
       'Page.bringToFront': () => ({}),
       'Accessibility.getFullAXTree': () => ({ nodes: [{ nodeId: '0', role: { value: 'RootWebArea' }, childIds: page.names.map((_, i) => String(i + 1)) }, ...page.names.map((name, i) => ({ nodeId: String(i + 1), parentId: '0', backendDOMNodeId: i + 1, role: { value: 'button' }, name: { value: name } }))] }),
       'DOM.scrollIntoViewIfNeeded': () => ({}),
+      'DOM.focus': () => ({}),
       'DOM.getContentQuads': () => ({ quads: [[50, y, 150, y, 150, y + 20, 50, y + 20]] }),
       'DOM.resolveNode': () => ({ object: { objectId: 'O' } }),
-      'Runtime.callFunctionOn': () => ({ result: { value: !page.covered } }),
+      'Runtime.callFunctionOn': () => ({ result: { value: params.functionDeclaration.includes('return this.nodeType') ? page.lost-- > 0 : !page.covered } }),
     }
     ws.send(JSON.stringify({ id, result: answers[method]!() }))
   }))
@@ -68,6 +72,23 @@ it('clicks the middle of a part, by its name or its mark, where it is on the scr
   expect((await run([{ do: 'click', part: mark, button: 3 }])).did).toEqual([['click', { x: 210, y: 380, button: 3 }, false]])
   page.loader = 'L2'
   expect((await run([{ do: 'click', part: mark }])).problem).toContain('Another page')
+})
+
+it('looks again before it clicks a part, because the page may have been scrolled to it', async () => {
+  process.env.SCROLLED = '1'
+  try {
+    expect((await run([{ do: 'click', name: 'Save' }])).did).toHaveLength(1)
+    // A position counts for the picture the agent saw, so nothing new is looked at for it.
+    expect((await run([{ do: 'click', x: 5, y: 5 }])).problem).toContain('changed at this place')
+  } finally { delete process.env.SCROLLED }
+})
+
+it('types only when the field took the focus: when an open list took the click, the field gets it directly', async () => {
+  page.lost = 1
+  expect((await run([{ do: 'type', name: 'Save', text: 'x' }])).did.map((d) => (d as string[])[0])).toEqual(['click', 'type'])
+  expect(page.asked).toContain('DOM.focus')
+  page.lost = 2
+  expect((await run([{ do: 'type', name: 'Save', text: 'x' }])).problem).toContain('nothing was typed')
 })
 
 it('clicks nothing when the name is not clear, something lies over it, another window is in front, or the person has control', async () => {

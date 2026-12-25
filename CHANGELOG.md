@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 2026-12-25: Fix: text for a field of a web page could land in the field before. A list of earlier entries that the browser had open took the click, and the agent was told "Done". The field now gets the focus itself, or nothing is typed and the agent is told.
+- 2026-12-25: Fix: a click on a part of a web page was refused as out of date when the page had to scroll to it.
+- 2026-12-25: `scripts/desktop-score.mjs` has eight harder jobs (`--only hard`), such as long lists, windows that come up meanwhile and a form that sends you back, and `--times`.
 - 2026-12-25: Agentry Link: what shares windows is now `link/share.mjs`, which Agentry's desktop app uses too. The app has not changed for you. It can also connect to an address of Agentry itself, which passes the connection on, so the sandbox service can stay private.
 - 2026-12-25: **A key says whose it is.** `GET /v1/me` answers whether a key is a service key or one user's access key. A service key can make, list and revoke access keys for the user it names (`/v1/keys`), so that Agentry can give a person's own computer a key of theirs; before, only the admin key could. The admin page lists them too.
 - 2026-12-25: **Agentry can use windows of a person's own computer.** `/mcp` takes the service key together with `X-Agentry-Owner`, as `/v1` does. A code for a computer comes with the `address` to connect to, when `AGENTRY_SANDBOX_PUBLIC_URL` is set. `computer_*` tools say on which computer they acted.
