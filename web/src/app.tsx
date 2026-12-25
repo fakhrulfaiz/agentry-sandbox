@@ -21,8 +21,10 @@ import { Files } from "@/components/files"
 import { Field, Problem, Quiet } from "@/components/form"
 import { NetworkSites } from "@/components/network-log"
 import { NewSandboxForm } from "@/components/new-sandbox"
+import { OneScreen } from "@/components/one-screen"
 import { ago } from "@/components/parts"
 import { Screen } from "@/components/screen"
+import { RunsInLabel, WALLS } from "@/components/runs-in"
 import { State } from "@/components/state"
 import { ThemeButton } from "@/components/theme-button"
 import { Button } from "@/components/ui/button"
@@ -35,6 +37,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { PanelEdge, usePanelWidth } from "@/components/panel-edge"
 import {
   api,
   isDesktop,
@@ -82,7 +85,13 @@ function SignIn({ onDone }: { onDone: (who: Session) => void }) {
         <h1 className="text-lg font-semibold">Agentry Sandbox</h1>
         <Field
           label="Key"
-          note="An access key, or the admin key. When the service runs on its own, it is “admin_key” in keys.json."
+          note="Your admin key, or an access key."
+          how={[
+            "Started with pnpm standalone? In the same folder run: pnpm show-token",
+            "Started with Docker? In the folder docker run: sh token.sh",
+            "Copy the last line it prints, and paste it here.",
+            "Does somebody else run it? Ask them for an access key. They make one under Access keys.",
+          ]}
         >
           {(id) => (
             <Input
@@ -142,12 +151,19 @@ function Detail(props: {
           {done}
         </p>
         <div className="ml-auto flex gap-2">
-          <Button size="sm" variant="ghost" onClick={() => setLog(true)}>
-            <GlobeIcon /> Network log
+          <Button
+            title="Network log"
+            aria-label="Network log"
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setLog(true)}
+          >
+            <GlobeIcon />
           </Button>
           {!lost && s.state !== "provisioning" && s.state !== "deleting" && (
             <Button
-              size="sm"
+              aria-label={`Keep running: ${s.keep_running ? "on" : "off"}`}
+              size="icon-sm"
               variant="ghost"
               className={cn(
                 s.keep_running && "text-primary [&_svg]:fill-current"
@@ -167,15 +183,16 @@ function Detail(props: {
                   .finally(props.onChanged)
               }}
             >
-              <PinIcon /> Keep running: {s.keep_running ? "on" : "off"}
+              <PinIcon />
             </Button>
           )}
           {!lost && s.state === "running" && (
             <Button
-              size="sm"
+              aria-label="Snapshot"
+              size="icon-sm"
               variant="ghost"
               disabled={!!doing}
-              title="Saves a copy of its files"
+              title="Snapshot: saves a copy of its files"
               onClick={() => {
                 setProblem("")
                 setDone("")
@@ -185,7 +202,7 @@ function Detail(props: {
                 )
               }}
             >
-              <CameraIcon /> Snapshot
+              <CameraIcon />
             </Button>
           )}
           {lost ? null : s.state === "running" ? (
@@ -219,9 +236,15 @@ function Detail(props: {
             <Trash2Icon />
           </Button>
         </div>
-        {s.place === HERE && (
-          <p className="w-full text-sm text-warn">
-            Not isolated: its commands can do whatever you can.
+        {s.runs_in && (
+          <p
+            className={cn(
+              "flex w-full flex-wrap items-center gap-x-2 text-xs text-muted-foreground",
+              s.runs_in === "host" && "text-warn"
+            )}
+          >
+            <RunsInLabel of={s.runs_in} />
+            {WALLS[s.runs_in].fact}
           </p>
         )}
       </header>
@@ -326,7 +349,7 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
     window.addEventListener("hashchange", read)
     return () => window.removeEventListener("hashchange", read)
   }, [])
-  const has = who.owner !== null
+  const has = who.owner !== null && who.may?.sandboxes !== false
   // Somebody without sandboxes of their own starts at the first view.
   const view = views.find((v) => v.id === asked) ?? (has ? undefined : views[0])
 
@@ -382,10 +405,14 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
     void load()
   }
   const current = all?.find((s) => s.id === chosen) ?? all?.[0]
+  const panel = usePanelWidth()
 
   return (
     <div className="flex h-svh max-md:flex-col">
-      <aside className="flex w-64 shrink-0 flex-col gap-3 border-r bg-sidebar p-3 max-md:w-full max-md:border-r-0 max-md:border-b">
+      <aside
+        style={{ "--panel": `${panel.width}px` } as React.CSSProperties}
+        className="relative flex w-(--panel) shrink-0 flex-col gap-3 border-r bg-sidebar p-3 max-md:w-full max-md:border-r-0 max-md:border-b"
+      >
         <h1 className="px-1 text-base font-semibold">Agentry Sandbox</h1>
         {has && (
           <Button onClick={() => setMaking(true)}>
@@ -409,7 +436,10 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
                     className={row(on)}
                   >
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    <span className="grid min-w-0 flex-1">
+                      <span className="truncate">{s.name}</span>
+                      <RunsInLabel of={s.runs_in} plain />
+                    </span>
                     <State of={s} />
                   </button>
                 )
@@ -445,14 +475,20 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
         <div className="flex flex-wrap items-center gap-1 text-sm">
           <ThemeButton />
           <Button
-            size="sm"
+            aria-label="Sign out"
+            size="icon-sm"
             variant="ghost"
-            title={`Signed in as ${who.owner ?? who.role}`}
+            title={`Sign out (signed in as ${who.owner ?? who.role})`}
             onClick={() => void api.signOut().finally(onLeave)}
           >
-            <LogOutIcon /> Sign out
+            <LogOutIcon />
           </Button>
         </div>
+        <PanelEdge
+          width={panel.width}
+          onChange={panel.change}
+          className="-right-1 max-md:hidden"
+        />
       </aside>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-board">
         {problem && (
@@ -500,7 +536,13 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
         )}
       </main>
       <Dialog open={making} onOpenChange={setMaking}>
-        <NewSandboxForm onCreate={(body) => void create(body)} />
+        {/* Only while it is open: each new one starts with the usual choices. */}
+        {making && (
+          <NewSandboxForm
+            names={all?.map((s) => s.name) ?? []}
+            onCreate={(body) => void create(body)}
+          />
+        )}
       </Dialog>
       <Dialog
         open={!!removing}
@@ -550,8 +592,17 @@ const first = given
   ? api.signIn(given).catch(() => api.session())
   : api.session()
 
+/** The desktop the address names (`/#/screen/sbx_…`): then the page is only its screen. */
+const screenOf = () => /^#\/screen\/([\w-]+)$/.exec(location.hash)?.[1]
+
 export function App() {
   const [who, setWho] = useState<Session | null>()
+  const [screen, setScreen] = useState(screenOf)
+  useEffect(() => {
+    const read = () => setScreen(screenOf())
+    window.addEventListener("hashchange", read)
+    return () => window.removeEventListener("hashchange", read)
+  }, [])
   const leave = useCallback(() => setWho(null), [])
   useEffect(() => {
     first.then(setWho, leave)
@@ -561,5 +612,6 @@ export function App() {
   }, [leave])
   if (who === undefined) return null
   if (who === null) return <SignIn onDone={setWho} />
+  if (screen) return <OneScreen key={screen} id={screen} />
   return <Home who={who} onLeave={leave} />
 }

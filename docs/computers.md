@@ -1,0 +1,111 @@
+# Windows of your own computer
+
+Let Claude Code use windows of your own Windows laptop, and watch them on the page of Agentry Sandbox. A small app on the laptop, **Agentry Link**, connects them. You choose which windows; all others stay private.
+
+You can also take control of a window yourself, from the page.
+
+## Connect a computer
+
+1. Start Agentry Link on the laptop.
+2. On the page, open **Computers** and press **Connect a computer**. It shows an address and a code.
+3. Copy both into the app. The code works once, for 10 minutes.
+4. Tick a window in the app. It appears on the page; press it to watch.
+
+Use Chrome or Edge to watch. Windows may warn about an app that is not signed, or that few people have run yet: press **More info**, then **Run anyway**.
+
+## Let Claude use a window
+
+Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect it](using.md#from-an-agent-mcp)). Start a new chat after an update, so that it sees the new tools. Then say that you mean your own window, or it will take a desktop in a sandbox:
+
+> In the Excel window I shared from my laptop, put the total of column B in B12.
+
+| Tool | Does |
+|---|---|
+| `computer_list` | Your computers and the ticked windows |
+| `computer_read` | One window: its parts as text, and a picture |
+| `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
+| `computer_steps` | Up to 10 of these with one call, which is much faster. It ends early when one does not work or something opens |
+
+- **Any agent with an access key of yours can use a ticked window**, as you could, unless the key [may do less](keys.md#a-key-that-may-do-less). Untick it when the work is done.
+- **Excel** works by cell names, not by aiming. A table of 14 days takes about 12 seconds. The app reads the cells back and types again what Excel missed. Charts, pictures and dragging still need positions, so they are less exact.
+- Dialogs of a ticked window, such as "Save as", are included.
+- Some programs, such as Chrome, take typing only in front. The app then brings the window forward for a moment. Turn off **May bring a window to the front** if that disturbs you; those programs then refuse typing and keys.
+- An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
+- **What was done** in the app lists each action, without the typed text. **Activity** on the page also says with which key.
+- Programs that run as administrator cannot be used.
+
+## Control a window yourself
+
+1. In the app, turn on **May be controlled from the page**. It is off again after each start of the app.
+2. On the page, open the window and press **Take control**.
+3. The first time, the laptop asks if it may. Press **Allow** there if both show the same number. The browser is then allowed until **Stop sharing**, a restart of the app, or 12 hours.
+
+Your mouse and keyboard now work in that window, with the real mouse of the laptop, so nobody else can use it meanwhile. The window has an orange border and a bar with **Stop**. Agents wait, and must read the window again after.
+
+- Give it back with **Give back**, or hold Esc for 2 seconds. It also ends after 2 minutes without use, when the laptop is locked, or when the connection is lost.
+- Somebody who uses the laptop comes first: the page then waits 2 seconds.
+- A dialog, such as "Save as", is a window of its own. Its button appears at the top; press it to go on there.
+- The Windows key, Alt+Tab, Ctrl+Esc and Ctrl+Alt with another key are refused. The browser keeps some keys for itself, such as Ctrl+W.
+- The page must be open at an `https` address, or at `http://127.0.0.1` on the service's own computer.
+
+## Stop
+
+- **Stop sharing** in the app, in its tray menu or on the page unticks everything, and breaks off what an agent is doing. Ctrl+Alt+S does the same while a window is shared.
+- Closing the app's window does not stop it; it stays in the tray. **Quit** in the tray menu does.
+- **Remove** on the page, or **Disconnect** in the app, ends the connection. You need a new code to connect again.
+
+After a restart of the app nothing is ticked.
+
+## What to know
+
+- The app says **Being watched** or **An agent is using it** next to a window, and its tray icon changes.
+- A minimized window has no picture. Open it on the laptop.
+- When the laptop's screen is off, Windows draws only a few pictures a second, so the video is slow. When the laptop sleeps, it stops.
+- There is no sound. A dialog is a window of its own in the list, so it is not in the picture of its window.
+
+## A Linux computer
+
+Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 or newer (`gnome-shell --version`), and somebody signed in to it. The steps are for 45 to 49 (Fedora 43 has 49); for newer ones see [GNOME 50](#gnome-50-and-newer).
+
+1. Install it: `sudo dnf install ./agentry-link-<version>-1.x86_64.rpm` ([build it](development.md#agentry-link)).
+2. `agentry-link setup`, once. It adds a small GNOME extension that reads and pictures windows. Log out and in after.
+3. `agentry-link connect <address>`, and type the code from the page.
+4. `agentry-link`. Type the number of a window to share it, and again to stop.
+5. Type `k`, once. GNOME asks if keys and the mouse may be used: turn on **Allow Remote Interaction**, then press **Share** within 10 seconds.
+
+Without step 5 agents can still read a window, press its buttons and fill its fields.
+
+What is different from Windows:
+
+| | Windows | Linux |
+|---|---|---|
+| Live video, and control by hand from the page | Yes | Not yet |
+| A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
+| Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
+| Terminals | You are warned | Never offered |
+| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop`, which you can put on a keyboard shortcut in GNOME's settings |
+| Updates | By itself, when signed | Install the newer `.rpm` |
+
+`agentry-link remove` takes out the extension, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+
+### GNOME 50 and newer
+
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: skip steps 2 and 5. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+
+A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
+
+Tested in a container with Fedora 44 (GNOME 50.6), the calculator and the text editor.
+
+## Another computer than the one of the service
+
+The app accepts `https` addresses, and `http` only for its own computer (`http://127.0.0.1:3090`). With [Tailscale](https://tailscale.com) on both computers, `tailscale serve --bg 3090` on the service's computer gives an `https` address that only your own devices reach. Open the page at that address, so that the dialog shows it too. The connection goes out from the laptop, so no port is opened there.
+
+## Install and update
+
+There is no download yet. When there is, it is `Agentry-Link-Setup-<version>.exe` on the newest **Agentry Link** release of this repository. Until then, [build it](development.md#agentry-link).
+
+- The installer is for your user only and never asks for an administrator. Your connection and settings stay through updates, and after an uninstall.
+- A signed, installed app looks for a newer version when it starts and every 4 hours, and downloads it. It then says **Version … is ready**; nothing is installed until you press **Restart and update**, which works only while nothing is shared. After the restart nothing is ticked, as always.
+- An app that is not signed, or that runs from the folder `win-unpacked`, never updates itself. Install the newer one over it.
+
+What the service sees and keeps: [Security](security.md#your-own-computers).

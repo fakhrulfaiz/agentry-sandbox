@@ -12,6 +12,9 @@ name: agentry-sandbox
 
 services:
   postgres:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -30,6 +33,9 @@ services:
       retries: 20
 
   sandbox:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
     image: ghcr.io/fakhrulfaiz/agentry-sandbox-service:${AGENTRY_SANDBOX_TAG:-latest}
     restart: unless-stopped
     depends_on:

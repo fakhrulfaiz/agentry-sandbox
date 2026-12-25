@@ -40,6 +40,7 @@ paths:
                   creates_last_hour: { $ref: "#/components/schemas/LimitUsage" }
                   max_cpus: { type: number }
                   max_memory_mb: { type: integer }
+                  chat_helper: { enum: [ready, missing], description: "Whether Agentry's chats can run in a new sandbox here: `missing` when `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none`, or on a default place without containers." }
   /v1/backends:
     get:
       summary: Places (enabled ones, default first) and their availability
@@ -295,6 +296,200 @@ paths:
         "200": { $ref: "#/components/responses/Sandbox" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/activity:
+    get:
+      summary: What was done with your sandboxes and computers, and with which key, newest first
+      description: "Kept 30 days, at most 5,000 entries. It never holds text that was typed, the arguments of a command, or the title of a window."
+      parameters:
+        - { $ref: "#/components/parameters/Owner" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: before, in: query, description: The id of the last entry already seen., schema: { type: string } }
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        object: { const: activity }
+                        at: { type: integer }
+                        by: { type: string, description: The name of the key. }
+                        via: { type: string, enum: [page, mcp, api] }
+                        did: { type: string, description: "Such as `Ran git` or `Typed`." }
+                        "on": { type: string, description: "A sandbox's id, or a program and its computer." }
+                        problem: { type: string, description: Why it was refused or did not work. }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/computers:
+    get:
+      summary: List your computers, connected with the app Agentry Link, and the windows shared from each
+      parameters:
+        - { $ref: "#/components/parameters/Owner" }
+      responses:
+        "200":
+          description: The owner's computers. `windows` is empty while a computer is not connected.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: list }
+                  data: { type: array, items: { $ref: "#/components/schemas/Computer" } }
+  /v1/computers/codes:
+    post:
+      summary: Make a code that connects one computer. It works once, for 10 minutes; a new one replaces it
+      parameters:
+        - { $ref: "#/components/parameters/Owner" }
+      responses:
+        "201":
+          description: The code.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: computer.code }
+                  code: { type: string }
+                  expires_at: { type: integer }
+  /v1/computers/link:
+    post:
+      summary: Trade a code for the key of one computer (the app does this). Needs no key
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                name: { type: string, description: What the computer is called. }
+      responses:
+        "201":
+          description: The computer and its key, shown only here. The key opens `/v1/computers/socket` and nothing else.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: computer }
+                  id: { type: string }
+                  name: { type: string }
+                  key: { type: string }
+        "403": { description: The code is wrong, used or too old (`code_refused`). }
+        "429": { description: "Five wrong codes in a minute (`too_many_tries`), or 10 computers already (`quota_exceeded`)." }
+  /v1/computers/socket:
+    get:
+      summary: The WebSocket of a connected computer, with the key from `/v1/computers/link`
+      security: []
+      responses:
+        "101": { description: Connected. }
+        "401": { description: The key is not that of a computer. }
+  /v1/computers/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+    delete:
+      summary: Remove a computer. Its key stops working at once
+      responses:
+        "204": { description: Removed. }
+        "404": { description: Not found. }
+  /v1/computers/{id}/stop:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+    post:
+      summary: Stop sharing every window. Only the person at that computer can share them again
+      responses:
+        "204": { description: Stopped. }
+        "404": { description: Not found. }
+  /v1/computers/{id}/windows/{window}/live:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+      - { name: window, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A WebSocket with the live video of one shared window
+      description: "Messages in JSON: `{type: video, codec, width, height}` before the first picture and after each change, and `{type: state, state: waiting | minimized | closed}`. Binary messages are pictures for a WebCodecs `VideoDecoder`: 1 for a whole picture or 0 (one byte), the time in microseconds (float64, big-endian), the data."
+      responses:
+        "101": { description: Connected. }
+        "404": { description: No such computer, or the window is not shared. }
+  /v1/computers/{id}/windows/{window}/control:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+      - { name: window, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A WebSocket for control of a window by hand, for the page only
+      description: "Takes the session cookie of the page, not a key. Its messages are sealed between the browser and the app (`link/sealed.mjs`): the service passes them on and cannot read them. The person at that computer allows each browser once."
+      responses:
+        "101": { description: Connected. }
+        "403": { description: "Not from the page, or the key may not use windows." }
+        "404": { description: "No such computer, or the window is not shared." }
+        "409": { description: The app on that computer is too old. }
+  /v1/computers/{id}/windows/{window}/act:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+      - { name: window, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Do one thing, or several in a row, in a shared window, as an agent
+      description: "The app on that computer checks it again and decides. `read` gives what the window says, with a number for each part, and a picture. The others answer with a new picture. Positions are pixels in the last picture."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [do]
+              properties:
+                do: { type: string, enum: [read, click, type, key, scroll, steps] }
+                find: { type: string, description: "For `read`: only the parts with these words." }
+                part: { type: integer, description: "For `click` and `type`: the number of a part." }
+                x: { type: integer }
+                y: { type: integer }
+                button: { type: string, enum: [left, right] }
+                double: { type: boolean }
+                text: { type: string, maxLength: 2000 }
+                replace: { type: boolean, description: "For `type` with `part`: clear the field first." }
+                key: { type: string, description: "Such as `Return` or `ctrl+s`." }
+                dy: { type: integer, minimum: -20, maximum: 20 }
+                picture: { type: boolean, description: "`false`: answer without a picture, which is faster." }
+                steps:
+                  type: array
+                  description: "For `steps`: 1 to 10 of the others, one after the other, each with its `do` and values. `wait` with `ms` (at most 3000) also counts, and `read` as the last. They end at the first that does not work, or that opens a window; `note` says where."
+                  items: { type: object, required: [do], additionalProperties: true }
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  title: { type: string }
+                  app: { type: string }
+                  text: { type: string }
+                  note: { type: string }
+                  picture:
+                    type: object
+                    description: Not there when the window is gone.
+                    properties:
+                      data: { type: string, description: Base64. }
+                      mime_type: { type: string }
+                      width: { type: integer }
+                      height: { type: integer }
+        "404": { description: "No such computer, or the window is not shared." }
+        "409": { description: "`not_done`: the app refused or could not. The message says why." }
   /v1/snapshots:
     get:
       summary: List snapshots
@@ -570,10 +765,29 @@ paths:
               properties:
                 name: { type: string }
                 owner: { type: string }
+                may: { $ref: "#/components/schemas/KeyLimits" }
       responses:
         "201": { description: The key record with `key`., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
         "400": { $ref: "#/components/responses/Error" }
   /v1/admin/keys/{id}:
+    put:
+      summary: Admin. Change what an access key may do
+      description: Connections that are open with the key end, and are checked again when they come back.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [may]
+              properties:
+                may: { $ref: "#/components/schemas/KeyLimits" }
+      responses:
+        "200": { description: The key record. }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     delete:
       summary: Admin. Revoke an access key
       security: [{ bearer: [] }]
@@ -639,6 +853,31 @@ components:
                   code: { type: string }
                   message: { type: string }
   schemas:
+    KeyLimits:
+      type: [object, "null"]
+      description: "What a key may do; null or nothing is everything. Only a key without limits may connect or remove computers."
+      required: [sandboxes, computers]
+      properties:
+        sandboxes: { type: boolean, description: "Sandboxes, desktops, snapshots and templates." }
+        computers: { type: string, enum: ["no", look, use], description: "Windows of the person's own computers: nothing, watch and read, or use." }
+        apps: { type: array, items: { type: string }, description: "Only windows of these programs, such as EXCEL.EXE, and their dialogs." }
+    Computer:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: computer }
+        name: { type: string }
+        connected: { type: boolean }
+        created_at: { type: integer }
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, description: "Made by the app each time a window is shared." }
+              title: { type: string }
+              app: { type: string }
+              minimized: { type: boolean, description: There is no picture of it now. }
     LimitUsage:
       type: object
       properties:
@@ -684,6 +923,7 @@ components:
         state: { enum: [provisioning, running, stopped, failed, deleting] }
         template_id: { type: [string, "null"] }
         image: { type: string }
+        runs_in: { enum: [container, gvisor, vm, host, null], description: "What holds the sandbox: a container, one with gVisor, a virtual machine with a kernel of its own, or nothing (`host`, not isolated). Null when only the provider knows." }
         profile_key: { type: string, description: "Only when the sandbox was created with a profile key." }
         template: { $ref: "#/components/schemas/TemplateSpec" }
         error: { type: [string, "null"] }
@@ -778,6 +1018,7 @@ components:
             reset: { type: boolean }
             keepFilesOnReset: { type: boolean }
             isolated: { type: boolean }
+            runs_in: { enum: [container, gvisor, vm, host, null], description: What a sandbox runs in here when its template does not say. }
             network: { type: boolean }
             resources: { type: boolean }
             gpu: { type: boolean }

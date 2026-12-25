@@ -172,8 +172,9 @@ export async function createPlaceRegistry(deps: { store: Store; config: SandboxC
         await e.driver.close?.().catch(() => {})
       }
     }
-    // Exactly one default: the stored one (enabled), else the local place.
-    const chosen = [...next.values()].find((p) => p.isDefault && p.enabled) ?? next.get(LOCAL_PLACE_ID)!
+    // Exactly one default: the stored one (enabled), else the local place, else (that one is off) the first that is on.
+    const on = [...next.values()].filter((p) => p.enabled)
+    const chosen = on.find((p) => p.isDefault) ?? on.find((p) => p.id === LOCAL_PLACE_ID) ?? on[0] ?? next.get(LOCAL_PLACE_ID)!
     for (const p of next.values()) p.isDefault = p === chosen
     places = next
   }

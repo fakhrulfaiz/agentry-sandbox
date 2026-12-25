@@ -9,6 +9,7 @@
  * runtime is copied through envd whenever the sandbox does not carry the
  * current runtime ref.
  */
+import type { Layer } from '../backends/registry-files.ts'
 import { createEnvdClient } from '../envd/client.ts'
 import { runInEnvd, sq } from '../envd/run.ts'
 import { envdToken } from '../envd/token.ts'
@@ -104,7 +105,7 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
     const envVars = { ...driver.envdEnv?.(handle), ...spec.env }
     const base = { accessToken, defaultWorkdir: workspaceOf(spec), ...(Object.keys(envVars).length > 0 ? { envVars } : {}) }
     // The runtime comes from the place's own daemon (its architecture), else from the service's source.
-    const source = driver.dshRuntime ? await driver.dshRuntime() : opts.dshRuntime ? { arch: '', tar: opts.dshRuntime } : null
+    const source: DshSource | null = driver.dshRuntime ? await driver.dshRuntime() : opts.dshRuntime ? { arch: '', tar: opts.dshRuntime } : null
     const baseRef = opts.dshRef ?? 'dsh'
     const ref = source?.arch ? `${baseRef}@${source.arch}` : baseRef
     const first = handle.provisioned !== 'true'
@@ -123,7 +124,7 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
     const cacheKey = handle.cacheKey
     const cached = first && !workspaceKept && handle.cache === 'hit' && cacheKey !== undefined && (await runInEnvd(envd, 'root', `test -f ${sq(markerPath(cacheKey))}`, { cwd: '/' })).code === 0
     if (first) await provisionBase(must, spec, agent, driver.agentUser !== undefined, cached, report)
-    if (copyDsh) await installDsh(must, envd, id, ref, source!.tar, report)
+    if (copyDsh) await installDsh(must, envd, id, ref, source!, report)
     // A miss saves the base before template files and setup commands touch the machine. The commit is awaited: it
     // pauses the container, and anything those steps wrote would otherwise leak into the shared image.
     if (first && !cached && handle.cache === 'miss' && cacheKey !== undefined && driver.commitCache && driver.agentUser === undefined) {
@@ -149,7 +150,16 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
  * this ref, and the swap runs under a lock, extracting beside the target and renaming it in. The runtime it replaces
  * is renamed to dsh.prev, not deleted, so a process still running from it is not pulled out from under.
  */
-async function installDsh(must: Must, envd: ReturnType<typeof createEnvdClient>, id: string, ref: string, tar: () => Promise<Buffer>, report: (p: ProgressUpdate) => void): Promise<void> {
+type DshSource = NonNullable<Awaited<ReturnType<NonNullable<Driver['dshRuntime']>>>>
+
+/** Has the machine download a layer itself, which is faster than sending it from here. False when it cannot (no internet, no curl). */
+async function fetchLayer(envd: ReturnType<typeof createEnvdClient>, { url, token, sha256 }: Layer, to: string): Promise<boolean> {
+  const auth = token ? ` -H ${sq(`Authorization: Bearer ${token}`)}` : ''
+  const script = `curl -fsSL --connect-timeout 10 --max-time 300${auth} -o ${sq(to)} ${sq(url)} && echo ${sq(`${sha256}  ${to}`)} | sha256sum -c - >/dev/null 2>&1`
+  return runInEnvd(envd, 'root', script, { cwd: '/' }).then((r) => r.code === 0, () => false)
+}
+
+async function installDsh(must: Must, envd: ReturnType<typeof createEnvdClient>, id: string, ref: string, source: DshSource, report: (p: ProgressUpdate) => void): Promise<void> {
   const safe = id.replace(/[^A-Za-z0-9_-]/gu, '_')
   const tarPath = `/opt/agentry/.dsh-${safe}.tar`
   const tmp = `/opt/agentry/dsh.tmp-${safe}`
@@ -157,14 +167,15 @@ async function installDsh(must: Must, envd: ReturnType<typeof createEnvdClient>,
   const current = await runInEnvd(envd, 'root', `cat ${sq(DSH_REF_FILE)} 2>/dev/null`, { cwd: '/' })
   if (current.stdout.trim() === ref) return
   report({ stage: 'copying_runtime' })
-  await envd.writeFile(tarPath, new Uint8Array(await tar()), 'root')
+  const layer = await source.layer?.()
+  if (!layer || !(await fetchLayer(envd, layer, tarPath))) await envd.writeFile(tarPath, new Uint8Array(await source.tar()), 'root')
   const script = `set -e
 exec 9>/opt/agentry/.dsh.lock
 flock 9
 if [ "$(cat ${sq(DSH_REF_FILE)} 2>/dev/null)" = ${sq(ref)} ]; then rm -f ${sq(tarPath)}; exit 0; fi
 rm -rf ${sq(tmp)}
 mkdir -p ${sq(tmp)}
-tar -xf ${sq(tarPath)} -C ${sq(tmp)}
+tar ${layer ? '-xzf' : '-xf'} ${sq(tarPath)} -C ${sq(tmp)}${layer ? ` --strip-components=2 opt/agentry/dsh` : ''}
 printf '%s\\n' ${sq(ref)} > ${sq(`${tmp}/dsh/.agentry-ref`)}
 rm -rf /opt/agentry/dsh.prev
 if [ -e ${DSH_DIR} ]; then mv ${DSH_DIR} /opt/agentry/dsh.prev; fi

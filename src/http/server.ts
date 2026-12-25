@@ -11,19 +11,22 @@ import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { ArchiveError } from '../snapshots/archive.ts'
 import { openSecrets, sealSecrets } from '../crypto/secrets.ts'
-import { HostKeyChangedError, type Driver } from '../places/driver.ts'
+import { HostKeyChangedError, type Driver, type RunsIn } from '../places/driver.ts'
 import { LOCAL_PLACE_ID, type Place, type PlaceRegistry, type ProbeResult } from '../places/registry.ts'
 import type { SandboxConfig } from '../config.ts'
+import { ACTIONS, CodeRefused, ComputerNotFound, createComputers, NotDone, TooManyComputers } from '../computers.ts'
 import { DESKTOP_BROWSERS, GpuUnavailableError, LimitError, NotFoundError, PlaceDisabledError, PlaceUnavailableError, POOL_OWNER, PortPreviewUnsupportedError, QuotaExceededError, SnapshotNotReadyError, SnapshotsOffError, type DesktopBrowser, type SandboxService } from '../sandboxes.ts'
 import { normalizeSites } from '../../images/network/policy.ts'
 import { networkModeOf } from '../backends/network-mode.ts'
 import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateRecord, TemplateSpec } from '../store/types.ts'
+import { createActivity, DID, described, describedTool } from '../activity.ts'
 import { handleMcp } from '../mcp/handler.ts'
-import { createOwnerKeys, keyToWire } from './owner-keys.ts'
+import { createOwnerKeys, keyToWire, LOOKS, mayWindow, refused as refusedBy, type KeyLimits } from './owner-keys.ts'
 import { createPage } from './page.ts'
 import { createPictures } from './picture.ts'
 import { relay } from './relay.ts'
-import { createSessions, INERT, mayUse, sameOrigin, type Role } from './session.ts'
+import { createGuests, type CameWith } from './guests.ts'
+import { createSessions, INERT, mayUse, overHttps, sameOrigin, type Role } from './session.ts'
 import { proxyPort, rejectUpgrade, upgradePort } from './port-proxy.ts'
 
 class PlaceInUseError extends Error {
@@ -58,6 +61,16 @@ function templateToWire(t: TemplateSpec): Record<string, unknown> {
   if (t.gpus !== undefined) out.gpus = t.gpus
   if (t.resources !== undefined) out.resources = { ...(t.resources.cpus !== undefined ? { cpus: t.resources.cpus } : {}), ...(t.resources.memoryMb !== undefined ? { memory_mb: t.resources.memoryMb } : {}) }
   return out
+}
+
+/** What a new key may, as the page sends it; null and nothing are everything. */
+function limitsFromWire(v: unknown): KeyLimits | undefined {
+  if (v === undefined || v === null) return undefined
+  const { sandboxes, computers, apps } = v as Record<string, unknown>
+  if (typeof v !== 'object' || typeof sandboxes !== 'boolean') throw invalid('may.sandboxes must be true or false')
+  if (!LOOKS.some((x) => x === computers)) throw invalid(`may.computers must be one of ${LOOKS.join(', ')}`)
+  if (apps !== undefined && (!isStringArray(apps) || apps.length === 0 || apps.length > 50 || apps.some((a) => !/^[^\\/:*?"<>|\u0000-\u001f]{1,100}$/.test(a)))) throw invalid('may.apps must be a list of programs, such as EXCEL.EXE')
+  return { sandboxes, computers: computers as KeyLimits['computers'], ...(apps ? { apps } : {}) }
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
@@ -170,6 +183,14 @@ const progressToWire = (p: Progress) => ({
   updated_at: sec(p.updatedAt),
 })
 
+/** What the sandbox really runs in: what its template asks for, else what its place does by itself. */
+function runsIn(t: TemplateSpec, place: Place | undefined): RunsIn | null {
+  if (t.isolation === 'vm') return 'vm'
+  if (t.isolation === 'strong') return 'gvisor'
+  const usual = place?.driver.capabilities.runsIn ?? null
+  return t.isolation === 'standard' && usual === 'gvisor' ? 'container' : usual
+}
+
 const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | undefined) => ({
   id: r.id,
   object: 'sandbox',
@@ -181,6 +202,7 @@ const sandboxToWire = (r: SandboxRecord, defaultImage: string, place: Place | un
   template_id: r.templateId,
   image: r.template.image ?? defaultImage,
   workspace_path: r.template.workspacePath ?? '/workspace',
+  runs_in: runsIn(r.template, place),
   ...(r.template.profileKey ? { profile_key: r.template.profileKey } : {}),
   template: templateToWire(r.template),
   error: r.error,
@@ -242,6 +264,7 @@ const list = <T>(data: T[]) => ({ object: 'list', data })
 
 interface Ctx {
   owner: string
+  may?: KeyLimits
   body: () => Promise<Record<string, unknown>>
   req: http.IncomingMessage
   res: http.ServerResponse
@@ -258,6 +281,16 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/health' },
   { method: 'GET', openapi: '/v1/backends' },
   { method: 'GET', openapi: '/v1/limits' },
+  { method: 'GET', openapi: '/v1/activity' },
+  { method: 'GET', openapi: '/v1/computers' },
+  { method: 'POST', openapi: '/v1/computers/codes' },
+  { method: 'POST', openapi: '/v1/computers/link' },
+  { method: 'GET', openapi: '/v1/computers/socket' },
+  { method: 'DELETE', openapi: '/v1/computers/{id}' },
+  { method: 'POST', openapi: '/v1/computers/{id}/stop' },
+  { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/live' },
+  { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/control' },
+  { method: 'POST', openapi: '/v1/computers/{id}/windows/{window}/act' },
   { method: 'POST', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}' },
@@ -294,6 +327,7 @@ export const ROUTES: Route[] = [
   { method: 'DELETE', openapi: '/v1/admin/places/{id}' },
   { method: 'GET', openapi: '/v1/admin/keys' },
   { method: 'POST', openapi: '/v1/admin/keys' },
+  { method: 'PUT', openapi: '/v1/admin/keys/{id}' },
   { method: 'DELETE', openapi: '/v1/admin/keys/{id}' },
   { method: 'GET', openapi: '/v1/admin/snapshots' },
   { method: 'DELETE', openapi: '/v1/admin/snapshots/{id}' },
@@ -301,8 +335,8 @@ export const ROUTES: Route[] = [
 
 /** A place's capabilities as it can use them now: `strong` only when gVisor (`runsc`) is installed on its host, `vm` only when KVM is there. */
 function capabilitiesOf(driver: Driver, probed: ProbeResult): Record<string, unknown> {
-  const { networkModes, ...c } = driver.capabilities
-  return { ...c, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
+  const { networkModes, runsIn: usual, ...c } = driver.capabilities
+  return { ...c, runs_in: usual, network_modes: networkModes, isolation: c.isolation.filter((i) => !(i === 'strong' && probed.ok && probed.runsc === false) && !(i === 'vm' && !(probed.ok && probed.vm === true))) }
 }
 
 const MAX_BODY = 1024 * 1024
@@ -338,6 +372,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   const adminHashes = config.adminKeyHashes.map((k) => Buffer.from(k.slice('sha256:'.length), 'hex'))
   const ownerKeys = createOwnerKeys(store)
   const sessions = createSessions(config.secret)
+  const guests = createGuests()
+  const computers = createComputers(store)
+  const activity = createActivity(store)
+  /** Marks what a tool of `/mcp` asks of this service itself: the tool is in the activity already. */
+  const inner = randomBytes(16).toString('hex')
   const page = createPage()
   /** A sandbox as the API shows it. Its place is asked in the background when that was long ago, so no list waits for a computer that is off. */
   const wire = (r: SandboxRecord) => {
@@ -596,12 +635,22 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const b = await body()
         const keyName = name(b)
         if (typeof b.owner !== 'string' || !b.owner.trim() || b.owner.length > 200) throw invalid('owner is required (1-200 characters)')
-        const { record, key } = await ownerKeys.create(keyName, b.owner.trim())
+        const { record, key } = await ownerKeys.create(keyName, b.owner.trim(), limitsFromWire(b.may))
         // The only time the key is shown.
         return { status: 201, body: { ...keyToWire(record), key } }
       }
+      if (id && method === 'PUT') {
+        const { may } = await body()
+        if (may === undefined) throw invalid('may is required; null is everything')
+        const record = await ownerKeys.limit(id, limitsFromWire(may))
+        if (!record) throw new NotFoundError('key')
+        // What is open now was opened with what it could do before.
+        guests.endKey(id)
+        return { status: 200, body: keyToWire(record) }
+      }
       if (id && method === 'DELETE') {
         if (!(await ownerKeys.revoke(id))) throw new NotFoundError('key')
+        guests.endKey(id)
         return { status: 200, body: { id, object: 'owner_key.deleted', deleted: true } }
       }
     }
@@ -641,14 +690,14 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
 
   /** Who a session is: whose sandboxes it opens (nobody's for an admin without `adminOwner`), and what it may do besides. */
-  interface Person { owner: string | null; role: Role }
+  interface Person { owner: string | null; role: Role; may?: KeyLimits }
 
   /** The key a presented token is, as a session remembers it, with who that is. */
   async function identify(token: string): Promise<Person & { key: string } | undefined> {
     const digest = createHash('sha256').update(token).digest()
     if (adminHashes.some((h) => h.length === digest.length && timingSafeEqual(h, digest))) return { owner: config.adminOwner, key: keyId('admin', digest), role: 'admin' }
     const bound = await ownerKeys.find(token)
-    if (bound) return { owner: bound.owner, key: bound.id, role: 'user' }
+    if (bound) return { owner: bound.owner, key: bound.id, role: 'user', ...(bound.may ? { may: bound.may } : {}) }
     if (config.defaultOwner !== null && keyHashes.some((h) => timingSafeEqual(h, digest))) return { owner: config.defaultOwner, key: keyId('service', digest), role: 'user' }
     return undefined
   }
@@ -659,27 +708,33 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     const s = sessions.read(req)
     if (!s) return undefined
     const admin = s.key.startsWith('admin:')
+    const bound = (await ownerKeys.list()).find((k) => k.id === s.key && k.owner === s.owner)
     const good = admin || s.key.startsWith('service:')
       ? (admin ? config.adminOwner : config.defaultOwner) === s.owner && (admin ? adminHashes : keyHashes).some((h) => keyId(admin ? 'admin' : 'service', h) === s.key)
-      : (await ownerKeys.list()).some((k) => k.id === s.key && k.owner === s.owner)
-    return good ? { owner: s.owner, role: admin ? 'admin' : 'user' } : undefined
+      : bound !== undefined
+    return good ? { owner: s.owner, role: admin ? 'admin' : 'user', ...(bound?.may ? { may: bound.may } : {}) } : undefined
   }
 
   /** Whose request this is: a service key names its owner, an owner's key is its owner, and so is the page's cookie. */
-  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean }> {
+  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean; by: CameWith; may?: KeyLimits; name: string }> {
     if (authorized(req)) {
       const named = req.headers['x-agentry-owner'] ?? config.defaultOwner
       if (typeof named !== 'string' || !named.trim()) throw new HttpError(400, 'owner_required', 'X-Agentry-Owner is required')
       if (named.trim() === POOL_OWNER) throw new HttpError(400, 'owner_required', 'that owner name is reserved')
-      return { owner: named.trim(), cookie: false }
+      return { owner: named.trim(), cookie: false, by: {}, name: 'Service key' }
     }
     const token = bearerOf(req)
     // A key that was sent and is wrong is never replaced by the cookie.
-    const owner = token === undefined ? (await personOf(req))?.owner : await ownerKeys.ownerOf(token)
+    const bound = token === undefined ? undefined : await ownerKeys.find(token)
+    const person = token === undefined ? await personOf(req) : undefined
+    const owner = token === undefined ? person?.owner : bound?.owner
     if (owner === undefined || owner === null) throw new HttpError(401, 'unauthorized', 'a valid API key is required')
     const refused = token === undefined ? mayUse(req, path, upgrade) : undefined
     if (refused) throw new HttpError(403, 'forbidden', refused)
-    return { owner, cookie: token === undefined }
+    const s = token === undefined ? sessions.read(req) : undefined
+    const may = token === undefined ? person?.may : bound?.may
+    const name = bound?.name ?? (await ownerKeys.list()).find((k) => k.id === s?.key)?.name ?? (person?.role === 'admin' ? 'Admin key' : 'Service key')
+    return { owner, ...(may ? { may } : {}), name, cookie: token === undefined, by: s ? { key: s.key, session: s.id, until: s.until } : bound ? { key: bound.id } : {} }
   }
 
   const name = (body: Record<string, unknown>): string => {
@@ -691,7 +746,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     const seg = path.split('/').filter(Boolean)
     if (seg[0] !== 'v1') throw new HttpError(404, 'not_found', 'route not found')
     const [, a, id, action, ...rest] = seg
-    if (a === 'limits' && !id && method === 'GET') return { status: 200, body: { object: 'limits', ...(await service.ownerUsage(ctx.owner)) } }
+    if (a === 'limits' && !id && method === 'GET') {
+      // Agentry asks here whether chats can run: they need its helper copied into the sandbox.
+      const chats = config.dshRuntimeImage !== '' && places.list().find((p) => p.isDefault)?.kind !== 'this-computer'
+      return { status: 200, body: { object: 'limits', ...(await service.ownerUsage(ctx.owner)), chat_helper: chats ? 'ready' : 'missing' } }
+    }
     if (a === 'backends' && !id && method === 'GET') {
       const out = await Promise.all(places.list().filter((p) => p.enabled).map(async (p) => {
         const probed = await p.probe()
@@ -704,6 +763,35 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         }
       }))
       return { status: 200, body: list(out) }
+    }
+    if (a === 'activity' && !id && method === 'GET') {
+      const limit = Number(query.get('limit') ?? 100)
+      const before = query.get('before') ?? undefined
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw invalid('limit must be a whole number from 1 to 500')
+      if (before !== undefined && !/^act_[0-9a-z]{1,40}$/.test(before)) throw invalid('before must be the id of an entry')
+      const found = await activity.list(ctx.owner, { limit, ...(before ? { before } : {}) })
+      return { status: 200, body: list(found.map(({ owner: _o, at, ...e }) => ({ ...e, object: 'activity', at: sec(at) }))) }
+    }
+    if (a === 'computers') {
+      if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map((c) => ({ ...c, windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
+      if (id === 'codes' && !action && method === 'POST') {
+        const { code, expiresAt } = computers.newCode(ctx.owner)
+        return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt) } }
+      }
+      if (id && !action && method === 'DELETE') {
+        await computers.remove(ctx.owner, id)
+        return { status: 204 }
+      }
+      if (id && action === 'stop' && rest.length === 0 && method === 'POST') {
+        await computers.stop(ctx.owner, id)
+        return { status: 204 }
+      }
+      if (id && action === 'windows' && rest.length === 2 && rest[1] === 'act' && method === 'POST') {
+        const { do: what, ...given } = await ctx.body()
+        if (!ACTIONS.some((x) => x === what)) throw new HttpError(400, 'invalid_request', `do must be one of ${ACTIONS.join(', ')}`)
+        if (!mayWindow(ctx.may, computers.programOf(id, rest[0]!) ?? '')) throw new ComputerNotFound('window not found')
+        return { status: 200, body: { object: 'computer.window', id: rest[0], ...(await computers.act(ctx.owner, id, rest[0]!, { ...given, do: what })) } }
+      }
     }
     if (a === 'sandboxes') {
       if (!id) {
@@ -884,10 +972,16 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
   const fail = (res: http.ServerResponse, status: number, code: string, message: string) => send(res, status, { error: { code, message } })
 
+  const urlOf = (req: http.IncomingMessage): URL | undefined => {
+    // `//` is a valid request line, but no address.
+    try { return new URL(req.url ?? '/', 'http://localhost') } catch { return undefined }
+  }
   const server = http.createServer((req, res) => {
     void (async () => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
+      const url = urlOf(req)
+      if (!url) return fail(res, 400, 'invalid_request', 'not an address')
       const method = req.method ?? 'GET'
+      let noted: Parameters<typeof activity.add>[0] | undefined
       try {
         if (url.pathname === '/v1/health' && method === 'GET') return send(res, 200, { ok: true })
         if ((url.pathname === '/admin' || url.pathname === '/admin/') && method === 'GET') {
@@ -906,11 +1000,13 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
             const { key } = await readJson(req)
             const who = typeof key === 'string' ? await identify(key.trim()) : undefined
             if (!who) return fail(res, 401, 'unauthorized', 'That key does not work here. Use the admin key, or an access key.')
-            res.setHeader('set-cookie', sessions.open(who.owner, who.key))
+            guests.endSession(sessions.read(req)?.id)
+            res.setHeader('set-cookie', sessions.open(who.owner, who.key, overHttps(req)))
             return send(res, 200, { object: 'session', owner: who.owner, role: who.role })
           }
           if (method === 'DELETE') {
-            res.setHeader('set-cookie', sessions.end())
+            guests.endSession(sessions.read(req)?.id)
+            res.setHeader('set-cookie', sessions.end(overHttps(req)))
             return send(res, 204)
           }
         }
@@ -924,6 +1020,12 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           const result = await dispatchAdmin(method, url.pathname, () => (adminBody ??= readJson(req)), url.searchParams)
           return send(res, result.status, result.body)
         }
+        if (url.pathname === '/v1/computers/link' && method === 'POST') {
+          // The code says whose computer it becomes.
+          const { code, name: given } = await readJson(req)
+          const { record, key } = await computers.redeem(code, given)
+          return send(res, 201, { object: 'computer', id: record.id, name: record.name, key })
+        }
         const token = bearerOf(req)
         if (url.pathname === '/mcp') {
           // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
@@ -932,18 +1034,44 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
             return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }
           let mcpBody: Promise<Record<string, unknown>> | undefined
-          const { owner } = await ownerOf(req, url.pathname)
-          return await handleMcp(req, res, { key: token, owner }, () => (mcpBody ??= readJson(req)))
+          const { owner, may, name: by } = await ownerOf(req, url.pathname)
+          return await handleMcp(req, res, { key: token, owner, inner, ...(may ? { may } : {}) }, () => (mcpBody ??= readJson(req)), config.publicUrl, (tool, args, problem) => {
+            const what = describedTool(tool, args)
+            if (what) activity.add({ owner, by, via: 'mcp', ...what, ...(problem ? { problem } : {}) })
+          })
         }
-        const { owner, cookie } = await ownerOf(req, url.pathname)
-        // What a sandbox answers must stay inert in the page's address.
-        if (cookie && /^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(url.pathname)) makeInert(res)
+        const { owner, cookie, by, may, name: byName } = await ownerOf(req, url.pathname)
+        // As `dispatch` reads it: without empty parts, so that `/act/` is not another thing than `/act`.
+        const path = `/${url.pathname.split('/').filter(Boolean).join('/')}`
+        const acts = /^\/v1\/computers\/([^/]+)\/windows\/([^/]+)\/act$/.exec(path)
+        if (!acts && req.headers['x-agentry-inner'] === inner) noted = undefined
+        else {
+          const what = described(method, url.pathname)
+          if (what) noted = { owner, by: byName, via: cookie ? 'page' : 'api', ...what }
+        }
+        if (/^\/v1\/sandboxes\/[^/]+\/(?:ports|envd)\//.test(path)) {
+          // A picture stream or a command can go on for hours.
+          guests.add(res, by)
+          // What a sandbox answers must stay inert in the page's address.
+          if (cookie) makeInert(res)
+        }
         let parsed: Promise<Record<string, unknown>> | undefined
-        const result = await dispatch(method, url.pathname, { owner, body: () => (parsed ??= readJson(req)), req, res }, url.searchParams)
+        const body = () => (parsed ??= readJson(req))
+        const what = acts ? (await body()).do : undefined
+        if (acts) noted = { owner, by: byName, via: req.headers['x-agentry-inner'] === inner ? 'mcp' : cookie ? 'page' : 'api', did: DID[String(what)] ?? 'Asked for something unknown', on: computers.nameOf(owner, acts[1]!, acts[2]!) ?? 'A window that is not shared' }
+        const no = refusedBy(may, method, url.pathname, what === 'read')
+        if (no) throw new HttpError(403, 'forbidden', no)
+        const result = await dispatch(method, url.pathname, { owner, ...(may ? { may } : {}), body, req, res }, url.searchParams)
+        if (noted) activity.add(noted)
         if (result !== 'handled') send(res, result.status, result.body)
       } catch (e) {
+        // Only our own words: what a program or a provider says may hold anything.
+        if (noted) activity.add({ ...noted, problem: e instanceof HttpError || e instanceof NotDone || e instanceof LimitError || e instanceof QuotaExceededError ? e.message.slice(0, 200) : 'It did not work.' })
         if (e instanceof HttpError) return fail(res, e.status, e.code, e.message)
-        if (e instanceof NotFoundError) return fail(res, 404, 'not_found', e.message)
+        if (e instanceof NotFoundError || e instanceof ComputerNotFound) return fail(res, 404, 'not_found', e.message)
+        if (e instanceof CodeRefused) return fail(res, e.wait ? 429 : 403, e.wait ? 'too_many_tries' : 'code_refused', e.message)
+        if (e instanceof NotDone) return fail(res, 409, 'not_done', e.message)
+        if (e instanceof TooManyComputers) return fail(res, 429, 'quota_exceeded', e.message)
         if (e instanceof PlaceUnavailableError) return fail(res, 503, 'place_unavailable', e.message)
         if (e instanceof HostKeyChangedError) return fail(res, 409, 'place_host_key_changed', e.message)
         if (e instanceof PlaceInUseError) return fail(res, 409, 'place_in_use', e.message)
@@ -962,15 +1090,49 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
     })()
   })
 
-  // WebSocket upgrades on the port proxy: the same authentication and owner checks as the HTTP route.
+  // WebSockets: a computer of a person, one of its windows, and the port proxy, with the same checks as the HTTP routes.
   server.on('upgrade', (req, socket, head) => {
+    // It may be gone before anybody has taken it over.
+    socket.on('error', () => {})
     void (async () => {
-      const url = new URL(req.url ?? '/', 'http://localhost')
+      const url = urlOf(req)
+      if (!url) return rejectUpgrade(socket, 400, 'invalid_request', 'not an address')
+      if (url.pathname === '/v1/computers/socket') {
+        const known = await computers.accept(bearerOf(req), req, socket, head).catch(() => undefined)
+        if (known === false) rejectUpgrade(socket, 401, 'unauthorized', 'this computer is not connected any more; use a new code')
+        else if (known === undefined) rejectUpgrade(socket, 503, 'unavailable', 'try again')
+        return
+      }
+      const view = /^\/v1\/computers\/(cmp_[0-9a-f]+)\/windows\/(win_[a-z0-9]+)\/(live|control)$/.exec(url.pathname)
+      if (view) {
+        try {
+          const { owner, by, may, cookie, name } = await ownerOf(req, url.pathname, true)
+          const hands = view[3] === 'control'
+          // The person at that computer has the last word. An agent that signs in with its key can ask, and no more.
+          if (hands && !cookie) return rejectUpgrade(socket, 403, 'forbidden', 'control by hand is for the page only')
+          const no = refusedBy(may, 'GET', url.pathname, !hands)
+          if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
+          if (!mayWindow(may, computers.programOf(view[1]!, view[2]!) ?? '')) throw new ComputerNotFound('window not found')
+          guests.add(socket, by)
+          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, req, socket, head))
+          const on = computers.nameOf(owner, view[1]!, view[2]!)
+          await computers.control(owner, view[1]!, view[2]!, req, socket, head)
+          activity.add({ owner, by: name, via: 'page', did: 'Asked for control by hand', ...(on ? { on } : {}) })
+        } catch (e) {
+          if (e instanceof NotDone) return rejectUpgrade(socket, 409, 'not_done', e.message)
+          if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)
+          rejectUpgrade(socket, 404, 'not_found', e instanceof Error ? e.message : String(e))
+        }
+        return
+      }
       const m = /^\/v1\/sandboxes\/([^/]+)\/ports\/(\d+)(?:\/|$)/.exec(url.pathname)
       const port = Number(m?.[2])
-      if (!m || port < 1 || port > 65535) return rejectUpgrade(socket, 404, 'not_found', 'only /v1/sandboxes/{id}/ports/{port}/ accepts upgrades')
+      if (!m || port < 1 || port > 65535) return rejectUpgrade(socket, 404, 'not_found', 'nothing here accepts upgrades')
       try {
-        const { owner } = await ownerOf(req, url.pathname, true)
+        const { owner, by, may } = await ownerOf(req, url.pathname, true)
+        const no = refusedBy(may, 'GET', url.pathname)
+        if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
+        guests.add(socket, by)
         await upgradePort(service, owner, decodeURIComponent(m[1]!), port, req, socket, head)
       } catch (e) {
         if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)
@@ -981,5 +1143,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       }
     })()
   })
+  // `close` waits for every connection, and these do not end by themselves.
+  const close = server.close.bind(server)
+  server.close = (done) => {
+    computers.close()
+    return close(done)
+  }
   return server
 }

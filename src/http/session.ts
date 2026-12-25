@@ -21,19 +21,22 @@ export type Role = 'user' | 'admin'
 
 /** `key` names the key it was made with, never the key itself, so that revoking it ends the session. */
 export interface Session { owner: string | null; key: string; until: number }
+/** `id` tells two sessions of the same key apart. */
+export interface OpenSession extends Session { id: string }
 
 export const INERT = { 'content-security-policy': "default-src 'none'; sandbox", 'x-content-type-options': 'nosniff' }
 
 export function createSessions(secret: string, now: () => number = Date.now) {
   const sign = (body: string) => createHmac('sha256', secret).update(`page-session:${body}`).digest('base64url')
-  const cookie = (value: string, seconds: number) => `${NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${String(seconds)}`
+  const cookie = (value: string, seconds: number, secure: boolean) => `${NAME}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${String(seconds)}${secure ? '; Secure' : ''}`
   return {
-    open(owner: string | null, key: string): string {
+    /** `secure`: the browser then never sends it over plain http. */
+    open(owner: string | null, key: string, secure: boolean): string {
       const body = Buffer.from(JSON.stringify({ owner, key, until: now() + DAYS * 86_400_000 } satisfies Session)).toString('base64url')
-      return cookie(`${body}.${sign(body)}`, DAYS * 86_400)
+      return cookie(`${body}.${sign(body)}`, DAYS * 86_400, secure)
     },
-    end: () => cookie('', 0),
-    read(req: http.IncomingMessage): Session | undefined {
+    end: (secure: boolean) => cookie('', 0, secure),
+    read(req: http.IncomingMessage): OpenSession | undefined {
       const value = (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${NAME}=`))?.slice(NAME.length + 1)
       const [body, mac] = value?.split('.') ?? []
       if (!body || !mac) return undefined
@@ -41,7 +44,7 @@ export function createSessions(secret: string, now: () => number = Date.now) {
       const b = Buffer.from(sign(body))
       if (a.length !== b.length || !timingSafeEqual(a, b)) return undefined
       const s = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Session
-      return s.until > now() ? s : undefined
+      return s.until > now() ? { ...s, id: mac } : undefined
     },
   }
 }
@@ -54,6 +57,9 @@ export function sameOrigin(req: http.IncomingMessage): boolean {
     return false
   }
 }
+
+/** Whether the page is open at an https address. Its Origin says so, also behind a proxy that says nothing. */
+export const overHttps = (req: http.IncomingMessage): boolean => req.headers.origin?.startsWith('https://') === true
 
 /** Why a request with only the cookie is refused, or undefined when it may go on. */
 export function mayUse(req: http.IncomingMessage, path: string, upgrade = false): string | undefined {

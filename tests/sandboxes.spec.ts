@@ -413,3 +413,61 @@ describe('create progress', () => {
     expect((await store.sandboxes.listAll()).length).toBe(0)
   })
 })
+
+describe('deleting stopped sandboxes', () => {
+  const DAY = 86_400_000
+  const after10Days = { ...config, deleteStoppedDays: 10 }
+
+  it('is off unless asked for', async () => {
+    const { service, advance } = await setup()
+    const s = await service.create('alice', { name: 'old' })
+    await service.stop('alice', s.id)
+    advance(1000 * DAY)
+    expect(await service.sweepStopped()).toEqual([])
+    expect((await service.get('alice', s.id)).state).toBe('stopped')
+  })
+
+  it('deletes only what is stopped and known to be unused for that long, and keeps snapshots', async () => {
+    const { store, backend, service, advance } = await setupWith(after10Days)
+    const make = async (name: string, stopped = true) => {
+      const s = await service.create(name, { name })
+      if (stopped) await service.stop(name, s.id)
+      return s.id
+    }
+    const old = await make('old')
+    const running = await make('running', false)
+    const kept = await make('kept')
+    await store.sandboxes.update(kept, 'kept', { keepRunning: true })
+    const open = await make('open')
+    service.beginUse(open)
+    const unknown = await make('unknown')
+    await store.sandboxes.update(unknown, 'unknown', { lastUsedAt: null })
+    const making = await make('making')
+    await store.sandboxes.update(making, 'making', { state: 'provisioning' })
+    const failed = await make('failed')
+    await store.sandboxes.update(failed, 'failed', { state: 'failed' })
+    await store.snapshots.insert({ id: 'snp_1', owner: 'old', sandboxId: old, place: 'service', level: 'workspace', name: 'n', state: 'ready', handle: {}, handleSecrets: null, sizeBytes: 1, error: null, createdAt: 1, expiresAt: null })
+    advance(11 * DAY)
+    const recent = await make('recent')
+    backend.calls.length = 0
+
+    expect((await service.sweepStopped()).map((s) => s.id)).toEqual([old])
+
+    expect(backend.calls.filter((c) => c.startsWith('destroy'))).toEqual([`destroy ${old} keep=false`])
+    expect((await store.sandboxes.listAll()).map((r) => r.id).sort()).toEqual([running, kept, open, unknown, making, failed, recent].sort())
+    expect(await store.snapshots.get('snp_1', 'old')).toBeDefined()
+  })
+
+  it('counts from when a person stopped it, or from the last sign of an open connection', async () => {
+    const { service, advance } = await setupWith(after10Days)
+    const stopped = await service.create('alice', { name: 'stopped by hand' })
+    const open = await service.create('bob', { name: 'connected' })
+    const end = service.beginUse(open.id)
+    advance(30 * DAY)
+    await service.stop('alice', stopped.id)
+    await service.sweepIdle()
+    expect((await service.get('bob', open.id)).lastUsedAt).toBe((await service.get('alice', stopped.id)).lastUsedAt)
+    expect(await service.sweepStopped()).toEqual([])
+    end()
+  })
+})

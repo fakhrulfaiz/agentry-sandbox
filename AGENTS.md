@@ -12,7 +12,7 @@ Design: `~/code/agentry-web/docs/superpowers/specs/2026-11-25-agentry-sandbox-de
 
 ## Rules
 
-- Current state (0.5.0): the `images/dsh-runtime` helper image is `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` and must be published before an Agentry API that pins that DSH version is deployed (the API refuses a helper of another version; old sandboxes must be recreated). `images/network` (`proxy.ts`, `policy.ts`) is the per-Docker-host allow-list proxy a template uses for "only listed sites"; `AGENTRY_SANDBOX_EGRESS` (default `on`) is the separate network guard. A stopped sandbox starts again on the next envd call, so Stop holds only once no session is open.
+- Current state (0.6.0): the `images/dsh-runtime` helper image is `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` and must be published before an Agentry API that pins that DSH version is deployed (the API refuses a helper of another version; old sandboxes must be recreated). `images/network` (`proxy.ts`, `policy.ts`) is the per-Docker-host allow-list proxy a template uses for "only listed sites"; `AGENTRY_SANDBOX_EGRESS` (default `on`) is the separate network guard. A stopped sandbox starts again on the next envd call, so Stop holds only once no session is open.
 - Never add `Co-Authored-By` or any AI attribution to commits or PRs. Commit as `fakhrulfaiz <fakhrulfaiz2003@gmail.com>`.
 - Full virtual machines (`isolation: vm`): `src/places/drivers/docker-vm.ts` and `images/vm`. `docker exec` reaches the container around the machine, not the machine: go through envd. The machine keeps 10.0.2.0/24 for itself.
 - Keep `images/dsh-runtime`'s `DSH_VERSION` equal to the Agentry API's DSH pin (`dsh.pin`), and the default image tag in `src/config.ts` with it.
@@ -25,6 +25,9 @@ Design: `~/code/agentry-web/docs/superpowers/specs/2026-11-25-agentry-sandbox-de
 
 - Two stores, one contract (`tests/store-contract.ts`): Postgres for Agentry and servers, SQLite for standalone. A new kind of record goes into both, and into the memory store.
 - `src/envd/local-server.ts` speaks envd's protocol for the `this-computer` place, which has no isolation and must stay off unless it is turned on. It listens on 127.0.0.1 only, wants its token from the first request, and never passes the service's own variables to a command.
+
+- `link/` is Agentry Link, the Windows app that streams ticked windows (`docs/computers.md`; service side `src/computers.ts`, words on the wire in `docs/superpowers/plans/2026-12-24-agentry-link-stage1.md`). `link/acting.mjs` does what an agent asks, through the CUA driver (`link/scripts/driver.mjs` pins it); the tools are in `src/mcp/computer.ts`. Only the app ticks windows, and it checks each request itself; nothing is ticked after a start, and the service never stores video or titles. Test it with your own window, and do not log the titles of others. While the laptop's screen is off, Windows draws about 4 pictures a second; measure speed only with the screen on. It is released on its own (`link-release.yml`, tag `link-v<version>`, never marked "latest"); self-update (`link/update.mjs`) is on only in a signed, installed copy.
+- `link/linux/` is Agentry Link for Linux (terminal, GNOME 45 to 49 only: the driver's GNOME helper refuses 50). It shares the rules with `link/`, so a change to `acting.mjs` or `shares.mjs` is for both: run both tests. Nothing opened by a window is shared by itself there, because GNOME does not say which window opened it. To try it without a Linux desktop: `gnome-shell --headless --wayland --virtual-monitor 1280x800` in a Fedora container without `/run/systemd/seats`.
 
 ## Commands
 

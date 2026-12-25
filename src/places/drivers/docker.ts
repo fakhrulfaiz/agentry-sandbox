@@ -475,7 +475,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
 
   return {
     kind: options.kind ?? 'docker',
-    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong', 'vm'], resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] },
+    capabilities: { snapshots: ['workspace', 'disk'] satisfies SnapshotLevel[], persistent: true, reset: true, keepFilesOnReset: true, isolated: true, runsIn: config.runtime === 'runsc' ? 'gvisor' : 'container', network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong', 'vm'], resources: true, gpu: true, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] },
 
     envdEnv: (handle) => (handle.proxy ? proxyEnv(handle.proxy) : {}),
 

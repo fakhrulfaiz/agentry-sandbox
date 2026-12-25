@@ -110,6 +110,14 @@ describe('the session of the page', () => {
     } finally { await own.close(); await shared.close() }
   })
 
+  it('is marked Secure on an https address only', async () => {
+    // A proxy in front takes the https; the page's Origin still says so.
+    for (const [origin, secure] of [[s.url.replace('http:', 'https:'), true], [s.url, false]] as const) {
+      expect(/; Secure/.test((await signIn(KEY, origin)).headers.get('set-cookie')!)).toBe(secure)
+      expect(/; Secure/.test((await fetch(`${s.url}/v1/session`, { method: 'DELETE', headers: { origin } })).headers.get('set-cookie')!)).toBe(secure)
+    }
+  })
+
   it('ends when its key is revoked', async () => {
     const admin = 'admin-key'
     const own = await startServer({}, { config: { ...config, adminKeyHashes: [`sha256:${createHash('sha256').update(admin).digest('hex')}`] } })

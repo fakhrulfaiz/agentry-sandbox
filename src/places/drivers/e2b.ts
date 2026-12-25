@@ -15,6 +15,7 @@
  * Config `{ template, api_url, sandbox_host, timeout_s }`, secrets `{ api_key }`.
  */
 import { networkModeOf } from '../../backends/network-mode.ts'
+import { hostedDshRuntime } from '../../backends/registry-files.ts'
 import { createEnvdClient } from '../../envd/client.ts'
 import { connectThroughEnvd } from '../../envd/port.ts'
 import type { TemplateSpec } from '../../store/types.ts'
@@ -30,6 +31,8 @@ export interface E2bPlace {
 }
 
 export interface E2bDeps {
+  /** The image with the helper that Agentry's chats need; none when absent. */
+  dshRuntimeImage?: string
   fetch?: typeof fetch
   /** Wait before the one retry of a pause that answered 503 (default 2000). */
   retryDelayMs?: number
@@ -196,6 +199,7 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       reset: true,
       keepFilesOnReset: false,
       isolated: true,
+      runsIn: 'vm',
       network: true,
       // E2B has its own network settings: no proxy list, and no gVisor choice.
       networkModes: ['open', 'off'],
@@ -207,6 +211,7 @@ export function createE2bDriver(place: E2bPlace, deps: E2bDeps = {}): Driver {
       templateFields: ['packages', 'setupCommands', 'env', 'network', 'files'],
     },
     fieldHints: { image: "E2B uses templates; set the place's template" },
+    dshRuntime: () => hostedDshRuntime(deps.dshRuntimeImage ?? ''),
 
     async probe() {
       try {

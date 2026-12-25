@@ -6,7 +6,7 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
-import type { NetworkLogEntry, PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
+import type { ActivityEntry, NetworkLogEntry, PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
 
 const SCHEMA = `
 create table if not exists records (
@@ -27,6 +27,9 @@ create table if not exists network_log (
 );
 create index if not exists network_log_sandbox_idx on network_log (sandbox_id, at desc);
 create index if not exists network_log_at_idx on network_log (at);
+create table if not exists activity (id text primary key, owner text not null, at integer not null, body text not null);
+create index if not exists activity_owner_idx on activity (owner, id desc);
+create index if not exists activity_at_idx on activity (at);
 create table if not exists settings (key text primary key, value text not null);
 `
 
@@ -101,6 +104,10 @@ export function createSqliteStore(path: string): Store {
   const logPruneOld = db.prepare('delete from network_log where at < ?')
   const logPruneMany = db.prepare('delete from network_log where key in (select key from (select key, row_number() over (partition by sandbox_id order by at desc) as n from network_log) where n > ?)')
   const logDelete = db.prepare('delete from network_log where sandbox_id = ?')
+  const actInsert = db.prepare('insert into activity (id, owner, at, body) values (?, ?, ?, ?)')
+  const actList = db.prepare('select body from activity where owner = ? and id < ? order by id desc limit ?')
+  const actPruneOld = db.prepare('delete from activity where at < ?')
+  const actPruneMany = db.prepare('delete from activity where id in (select id from (select id, row_number() over (partition by owner, json_extract(body, \'$.by\') order by id desc) as n from activity) where n > ?)')
   const settingGet = db.prepare('select value from settings where key = ?')
   const settingSet = db.prepare('insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value')
   const settingDelete = db.prepare('delete from settings where key = ?')
@@ -145,6 +152,14 @@ export function createSqliteStore(path: string): Store {
         logPruneMany.run(perSandbox)
       },
       async deleteFor(sandboxId) { logDelete.run(sandboxId) },
+    },
+    activity: {
+      async add(e) { actInsert.run(e.id, e.owner, e.at, JSON.stringify(e)) },
+      async list(owner, { limit, before }) { return actList.all(owner, before ?? '~', limit).map((r) => parse<ActivityEntry>(r)!) },
+      async prune(before, perKey) {
+        actPruneOld.run(before)
+        actPruneMany.run(perKey)
+      },
     },
     places: {
       async list() { return places.all() },

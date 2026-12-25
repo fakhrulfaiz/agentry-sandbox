@@ -7,7 +7,7 @@
 import Docker from 'dockerode'
 import { mkdir } from 'node:fs/promises'
 import pg from 'pg'
-import { createDockerDriver } from './places/drivers/docker.ts'
+import { createDockerDriver, dockerClient } from './places/drivers/docker.ts'
 import { dockerSshFactory } from './places/drivers/docker-ssh.ts'
 import { dockerSbxFactory } from './places/drivers/docker-sbx.ts'
 import { daytonaFactory } from './places/drivers/daytona.ts'
@@ -17,7 +17,7 @@ import { podmanFactory } from './places/drivers/podman.ts'
 import { proxmoxFactory } from './places/drivers/proxmox.ts'
 import { sshMachineFactory } from './places/drivers/ssh-machine.ts'
 import { createThisComputerDriver } from './places/drivers/this-computer.ts'
-import { createPlaceRegistry } from './places/registry.ts'
+import { createPlaceRegistry, LOCAL_PLACE_ID } from './places/registry.ts'
 import { createNetworkGuard } from './backends/network-guard.ts'
 import { createEnsureImage } from './places/images.ts'
 import { ConfigError, loadConfig } from './config.ts'
@@ -52,10 +52,15 @@ async function main(): Promise<void> {
       await store.places.insert({ id: THIS_COMPUTER, name: 'This computer (not isolated)', kind: THIS_COMPUTER, config: {}, secrets: null, enabled: true, isDefault: false, maxRunning: null, gpus: null, createdAt: t, updatedAt: t })
     }
   }
-  const docker = new Docker()
+  if (config.hostedOnly && (await store.places.get(LOCAL_PLACE_ID))?.enabled !== false) {
+    const t = Date.now()
+    await store.places.delete(LOCAL_PLACE_ID)
+    await store.places.insert({ id: LOCAL_PLACE_ID, name: 'Local Docker', kind: 'docker', config: {}, secrets: null, enabled: false, isDefault: false, maxRunning: null, gpus: null, createdAt: t, updatedAt: t })
+  }
+  const docker = config.hostedOnly ? dockerClient(config) : new Docker()
   const guard = createNetworkGuard(docker, config, createEnsureImage(docker))
   const local = createDockerDriver(config, guard, docker, docker, { ensure: createEnsureImage(docker) })
-  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory(), daytona: daytonaFactory(config), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), kubernetes: kubernetesFactory(config), podman: podmanFactory(config), proxmox: proxmoxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }), ...(thisComputerDir !== null ? { [THIS_COMPUTER]: () => createThisComputerDriver({ root: thisComputerDir, secret: config.secret }) } : {}) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
+  const places = await createPlaceRegistry({ store, config, local, drivers: { e2b: e2bFactory({ dshRuntimeImage: config.dshRuntimeImage }), daytona: daytonaFactory(config), 'docker-ssh': dockerSshFactory(config), 'docker-sbx': dockerSbxFactory(config), kubernetes: kubernetesFactory(config), podman: podmanFactory(config), proxmox: proxmoxFactory(config), 'ssh-machine': sshMachineFactory(config, { local: docker }), ...(thisComputerDir !== null ? { [THIS_COMPUTER]: () => createThisComputerDriver({ root: thisComputerDir, secret: config.secret }) } : {}) }, probeTtlMs: 30_000, probeTimeoutMs: 5_000 })
   const service = createSandboxService({ store, places, config })
   await service.loadSettings()
   await service.recoverSnapshots()
@@ -97,6 +102,12 @@ async function main(): Promise<void> {
         if (gone.length > 0) log('removed expired snapshots', gone)
       })
       .catch((e: unknown) => log('snapshot sweep failed', String(e)))
+    void service
+      .sweepStopped()
+      .then((gone) => {
+        for (const s of gone) log(`deleted stopped sandbox ${s.id}, last used ${new Date(s.lastUsedAt).toISOString()}`)
+      })
+      .catch((e: unknown) => log('stopped sandbox cleanup failed', String(e)))
   }, 60_000)
 
   // What "only these sites" sandboxes reached: read from the egress proxies into the store.

@@ -5,10 +5,12 @@ The published image is `ghcr.io/fakhrulfaiz/agentry-sandbox-service` (the servic
 using `compose.yaml`:
 
 ```
-cp agentry-sandbox.env.example .env     # set POSTGRES_PASSWORD, AGENTRY_SANDBOX_KEY, AGENTRY_SANDBOX_SECRET
+sh token.sh                             # makes .env with all keys, and prints the token to sign in with
 docker compose up -d
 curl http://127.0.0.1:3090/v1/health    # {"ok":true}
 ```
+
+Open <http://127.0.0.1:3090> and paste the token. `sh token.sh` prints it again.
 
 Then give the Agentry API `AGENTRY_SANDBOX_URL` (`http://host.docker.internal:3090` from the API's
 container) and the same `AGENTRY_SANDBOX_KEY`. The Agentry API and Agentry Web composes can also start it
@@ -27,9 +29,22 @@ The service creates, starts, stops and deletes containers, so the container moun
 - to avoid mounting the socket at all, run the service on a machine you dedicate to it, or point it at
   a remote Docker host (a "Docker over SSH" place on the admin page) or at E2B.
 
-It uses the host network (Linux), so it can reach each sandbox's envd port on `127.0.0.1` and install the
-egress firewall rules in the host's namespace. Docker Desktop (macOS, Windows) does not support this:
-run the service from source there (`pnpm dev`).
+`compose.yaml` uses the host network (Linux), so it can reach each sandbox's envd port on `127.0.0.1` and install the
+egress firewall rules in the host's namespace. On Docker Desktop use `standalone.yaml`.
+
+## On its own, or on Docker Desktop
+
+`standalone.yaml` runs the service for one person, without Postgres or a `.env`. Tried on Docker Desktop for Windows; macOS has not been tried.
+
+```
+docker compose -f standalone.yaml up -d
+docker compose -f standalone.yaml logs sandbox                                  # open the address it prints
+docker compose -f standalone.yaml exec sandbox tsx src/show-token.ts --agent    # the key for Claude Code
+```
+
+It needs service image 0.6.0 or newer. Keys, records and snapshots are in the volume `agentry-sandbox-standalone_data`; `down -v` deletes them.
+
+To use it from the Agentry desktop app, connect `http://127.0.0.1:3090` with the key of the last command. Sandboxes of the app belong to the owner `local`, those of Claude Code to `owner`, so neither lists the other's. The admin page lists all. The first start downloads the helper that Agentry's chats need in a sandbox (180 MB); `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none` leaves it out.
 
 ## Settings
 

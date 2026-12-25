@@ -6,24 +6,16 @@
  */
 import type http from 'node:http'
 import { posix } from 'node:path'
-import { createSandboxApi, runInEnvd, SandboxApiError, type SandboxApi, type WireSandbox, type WireSnapshot, type WireTemplate } from '../client/index.ts'
+import { createSandboxApi, runInEnvd, SandboxApiError, type WireSandbox, type WireSnapshot, type WireTemplate } from '../client/index.ts'
+import type { KeyLimits } from '../http/owner-keys.ts'
+import { COMPUTER_TOOLS } from './computer.ts'
+import { DESKTOP_TOOLS, pageUrl } from './desktop.ts'
+import { ID, schema, Shown, str, strs, type Args, type Tool } from './tool.ts'
 
 const PROTOCOL = '2025-03-26'
 const OUT_MAX = 20_000
 const FILE_MAX = 256 * 1024
 
-type Args = Record<string, unknown>
-interface Tool {
-  name: string
-  description: string
-  inputSchema: Record<string, unknown>
-  run(api: SandboxApi, args: Args): Promise<unknown>
-}
-
-const str = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined)
-const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()) : [])
-const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, ...(required.length > 0 ? { required } : {}), additionalProperties: false })
-const ID = { id: { type: 'string', description: 'The sandbox id (sbx_...), from sandbox_list or sandbox_create.' } }
 const tail = (text: string, max: number) => (text.length > max ? `[output cut: last ${String(max)} characters]\n${text.slice(-max)}` : text)
 const summary = (s: WireSandbox) => ({ id: s.id, name: s.name, state: s.state, image: s.image, place: s.place, workspace: s.workspace_path, ...(s.error ? { error: s.error } : {}) })
 const inWorkspace = (s: WireSandbox, path: string) => (path.startsWith('/') ? path : posix.join(s.workspace_path, path))
@@ -113,17 +105,23 @@ export const TOOLS: Tool[] = [
   },
   { name: 'sandbox_list_snapshots', description: 'List your snapshots (optionally of one sandbox) with their state and size. A snapshot outlives its sandbox.', inputSchema: schema({ id: { type: 'string', description: "Only this sandbox's snapshots." } }), run: async (api, a) => ({ snapshots: (await api.listSnapshots(str(a.id) ? { sandbox: str(a.id)! } : {})).map(snapSummary) }) },
   { name: 'sandbox_delete_snapshot', description: 'Delete a snapshot and its saved data. This cannot be undone.', inputSchema: schema({ snapshot: { type: 'string' } }, ['snapshot']), run: async (api, a) => { await api.deleteSnapshot(String(a.snapshot)); return { snapshot: String(a.snapshot), deleted: true } } },
+  ...DESKTOP_TOOLS,
+  ...COMPUTER_TOOLS,
 ]
 
 const snapSummary = (s: WireSnapshot) => ({ id: s.id, sandbox: s.sandbox_id, name: s.name, level: s.level, state: s.state, size_bytes: s.size_bytes, ...(s.error ? { error: s.error } : {}), created_at: s.created_at })
 const SNAPSHOT_WAIT_MS = 10 * 60_000
+
+/** A tool the key can do nothing with is not even listed. */
+const mayTool = (may: KeyLimits | undefined, tool: string) => !may || (tool.startsWith('computer_') ? may.computers === 'use' || (may.computers === 'look' && (tool === 'computer_list' || tool === 'computer_read')) : may.sandboxes)
 
 const reply = (res: http.ServerResponse, status: number, body?: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(body === undefined ? undefined : JSON.stringify(body))
 }
 const rpcError = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
-const text = (value: unknown, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], ...(isError ? { isError: true } : {}) })
+const text = (value: unknown) => ({ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) })
+const content = (answer: unknown) => (answer instanceof Shown ? [text(answer.value), { type: 'image', ...answer.image }] : [text(answer)])
 
 /** The loopback base URL this request arrived on (never taken from the Host header). */
 function selfUrl(req: http.IncomingMessage): string {
@@ -131,26 +129,30 @@ function selfUrl(req: http.IncomingMessage): string {
   return `http://${address.includes(':') ? `[${address}]` : address}:${String(req.socket.localPort ?? 80)}`
 }
 
-/** Handles one `/mcp` request; `who` is the caller's key and whose sandboxes it opens (already verified by the caller of this function). */
-export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, who: { key: string; owner: string }, readBody: () => Promise<Record<string, unknown>>): Promise<void> {
+/** Handles one `/mcp` request; `who` is the caller's key and whose sandboxes it opens (already verified by the caller of this function); `publicUrl` is where people open the page. */
+export async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, who: { key: string; owner: string; inner: string; may?: KeyLimits }, readBody: () => Promise<Record<string, unknown>>, publicUrl: string | null, note: (tool: string, args: Args, problem?: string) => void): Promise<void> {
   if (req.method !== 'POST') return reply(res, 405, rpcError(null, -32000, 'use POST'))
   const message = (await readBody()) as { jsonrpc?: string; id?: unknown; method?: string; params?: Args }
   const { id, method, params = {} } = message
   if (id === undefined) return reply(res, 202) // a notification (notifications/initialized, ...)
   if (method === 'initialize') {
-    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Isolated Linux sandboxes. Create one, run commands in it with sandbox_exec, and delete it when done.' } })
+    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Isolated Linux sandboxes. Create one, run commands in it with sandbox_exec, and delete it when done. For a screen that a person can watch, use desktop_start. When the person says "my computer", "my laptop", "my screen" or "my window", they mean their own computer: call computer_list and use the computer_* tools, not a desktop, also when they call this service "agentry sandbox" in the same sentence. Without such words use a sandbox or a desktop.' } })
   }
   if (method === 'ping') return reply(res, 200, { jsonrpc: '2.0', id, result: {} })
-  if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })
+  if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.filter((t) => mayTool(who.may, t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })
   if (method === 'tools/call') {
-    const tool = TOOLS.find((t) => t.name === params.name)
+    const tool = TOOLS.find((t) => t.name === params.name && mayTool(who.may, t.name))
     if (!tool) return reply(res, 200, rpcError(id, -32602, `unknown tool "${String(params.name)}"`))
-    const api = createSandboxApi({ url: selfUrl(req), ...who, timeoutMs: 660_000 })
+    const api = createSandboxApi({ url: selfUrl(req), key: who.key, owner: who.owner, timeoutMs: 660_000, headers: { 'x-agentry-inner': who.inner } })
+    const args = (params.arguments ?? {}) as Args
     try {
-      return reply(res, 200, { jsonrpc: '2.0', id, result: text(await tool.run(api, (params.arguments ?? {}) as Args)) })
+      const answer = content(await tool.run(api, args, { page: pageUrl(publicUrl, req.headers.host, selfUrl(req)) }))
+      note(tool.name, args)
+      return reply(res, 200, { jsonrpc: '2.0', id, result: { content: answer } })
     } catch (error) {
       const message = error instanceof SandboxApiError || error instanceof Error ? error.message : String(error)
-      return reply(res, 200, { jsonrpc: '2.0', id, result: text({ error: message }, true) })
+      note(tool.name, args, 'It did not work.')
+      return reply(res, 200, { jsonrpc: '2.0', id, result: { content: content({ error: message }), isError: true } })
     }
   }
   return reply(res, 200, rpcError(id, -32601, `method not found: ${String(method)}`))

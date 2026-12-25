@@ -1,7 +1,7 @@
 import {
   ExpandIcon,
-  MousePointerClickIcon,
   HandIcon,
+  MousePointerClickIcon,
   RotateCwIcon,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -10,7 +10,7 @@ import { cn } from "cn"
 import { Problem } from "@/components/form"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { api, screenSocket } from "@/lib/api"
+import { api, pictureUrl, screenSocket } from "@/lib/api"
 
 /** The desktop ends control after 2 minutes without input; it is renewed only while the person acts. */
 const RENEW_MS = 30_000
@@ -58,9 +58,7 @@ export function Screen({ id, name }: { id: string; name: string }) {
         rfb.current = null
         setLive(false)
         // A desktop takes some seconds to start its screen.
-        if (tries < TRIES)
-          timer = setTimeout(() => void connect(tries + 1), 1000)
-        else setLost(true)
+        retry(tries + 1)
       }
       // The server speaks first. noVNC takes over then, so that a desktop that is still starting is no error for it.
       socket.onclose = again
@@ -82,6 +80,19 @@ export function Screen({ id, name }: { id: string; name: string }) {
         }
         socket.onmessage?.(first)
       }
+    }
+    // Connecting starts a stopped desktop, so an open window would undo every stop. Its picture never does.
+    const retry = (tries: number) => {
+      if (tries > TRIES) return setLost(true)
+      timer = setTimeout(async () => {
+        const up = await fetch(pictureUrl(id)).then(
+          (res) => res.status === 200,
+          () => false
+        )
+        if (over) return
+        if (up) void connect(tries)
+        else retry(tries + 1)
+      }, 1000)
     }
     void connect(0)
     return () => {
@@ -140,12 +151,14 @@ export function Screen({ id, name }: { id: string; name: string }) {
           </Button>
         )}
         <Button
-          size="sm"
+          title="Full screen"
+          aria-label="Full screen"
+          size="icon-sm"
           variant="ghost"
           disabled={!live}
           onClick={() => void frame.current?.requestFullscreen()}
         >
-          <ExpandIcon /> Full screen
+          <ExpandIcon />
         </Button>
         <p className="text-sm text-muted-foreground" role="status">
           {control

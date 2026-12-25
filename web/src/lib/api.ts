@@ -8,6 +8,9 @@ import { Process } from "../../../src/envd/gen/process/process_pb"
 export type State =
   "provisioning" | "running" | "stopped" | "failed" | "deleting"
 
+/** What holds a sandbox. Null: only the provider knows. */
+export type RunsIn = "container" | "gvisor" | "vm" | "host"
+
 export interface Sandbox {
   id: string
   name: string
@@ -15,6 +18,7 @@ export interface Sandbox {
   state: State
   image: string
   workspace_path: string
+  runs_in: RunsIn | null
   error: string | null
   keep_running: boolean
   /** Frozen while nobody uses it. Using it wakes it. */
@@ -33,9 +37,28 @@ export const STATES: Record<State, string> = {
 }
 
 /** Who is signed in. `owner` is null for an admin who has no sandboxes of their own. */
+/** What a key may do. Without it, everything its user may. */
+export interface KeyLimits {
+  sandboxes: boolean
+  computers: "no" | "look" | "use"
+  /** Only windows of these programs. */
+  apps?: string[]
+}
+
 export interface Session {
   owner: string | null
   role: "user" | "admin"
+  may?: KeyLimits
+}
+
+export interface ActivityEntry {
+  id: string
+  at: number
+  by: string
+  via: "page" | "mcp" | "api"
+  did: string
+  on?: string
+  problem?: string
 }
 
 export interface Snapshot {
@@ -84,9 +107,28 @@ export interface Place {
   reason?: string
   capabilities: {
     isolated: boolean
+    runs_in: RunsIn | null
     network_modes: string[]
     isolation: Isolation[]
   }
+}
+
+/** A window its person shares, by the app Agentry Link on their computer. */
+export interface SharedWindow {
+  id: string
+  title: string
+  app: string
+  minimized: boolean
+  /** This is a dialog of that window. */
+  parent?: string
+}
+export interface Computer {
+  id: string
+  name: string
+  connected: boolean
+  windows: SharedWindow[]
+  /** May be controlled by hand from here. Not there for an old app. */
+  control?: boolean
 }
 
 export interface NewSandbox {
@@ -154,6 +196,7 @@ export const api = {
   signOut: () => call<void>("DELETE", "/session"),
   places: async () => (await call<{ data: Place[] }>("GET", "/backends")).data,
   list: async () => (await call<{ data: Sandbox[] }>("GET", "/sandboxes")).data,
+  get: (id: string) => call<Sandbox>("GET", at(id)),
   create: (body: NewSandbox) => call<Sandbox>("POST", "/sandboxes", body),
   start: (id: string) => call<Sandbox>("POST", `${at(id)}/start`),
   stop: (id: string) => call<Sandbox>("POST", `${at(id)}/stop`),
@@ -172,6 +215,15 @@ export const api = {
   removeSnapshot: (id: string) =>
     call("DELETE", `/snapshots/${encodeURIComponent(id)}`),
   usage: () => call<Usage>("GET", "/limits"),
+  activity: async (limit: number) =>
+    (await call<{ data: ActivityEntry[] }>("GET", `/activity?limit=${limit}`))
+      .data,
+  computers: async () =>
+    (await call<{ data: Computer[] }>("GET", "/computers")).data,
+  computerCode: () =>
+    call<{ code: string; expires_at: number }>("POST", "/computers/codes"),
+  stopComputer: (id: string) => call<void>("POST", `/computers/${id}/stop`),
+  removeComputer: (id: string) => call<void>("DELETE", `/computers/${id}`),
   control: (id: string, action: "take" | "release") =>
     call<{ holder: "person" | null }>("POST", `${at(id)}/ports/6081/control`, {
       action,
@@ -180,8 +232,14 @@ export const api = {
     call<{ holder: "person" | null }>("GET", `${at(id)}/ports/6081/control`),
 }
 
+const socketBase = () =>
+  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`
 export const screenSocket = (id: string) =>
-  `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1${at(id)}/ports/6080/`
+  `${socketBase()}${at(id)}/ports/6080/`
+export const windowSocket = (computer: string, window: string) =>
+  `${socketBase()}/computers/${computer}/windows/${window}/live`
+export const controlSocket = (computer: string, window: string) =>
+  `${socketBase()}/computers/${computer}/windows/${window}/control`
 /** The screen now. Looking neither wakes a desktop nor keeps it awake. */
 export const pictureUrl = (id: string) => `/v1${at(id)}/screen?at=${Date.now()}`
 export const snapshotUrl = (id: string) =>

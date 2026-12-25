@@ -30,12 +30,16 @@ export interface Limits {
 
 export interface SandboxConfig {
   port: number
+  /** Where people open the page, for links given to agents (no slash at the end); null: the address the agent used. */
+  publicUrl: string | null
   /** `postgres://...`, or `sqlite:<file>` for one person on one computer. */
   databaseUrl: string
   /** Whose sandboxes a request with an API key but no `X-Agentry-Owner` is about; null: the header is required. */
   /** Whose sandboxes the page shows to somebody signed in with an admin key; null: nobody's, they only manage the service. */
   adminOwner: string | null
   defaultOwner: string | null
+  /** For places of others only (E2B, Daytona): no Docker of this computer is looked for or offered. */
+  hostedOnly: boolean
   /** Folder of the sandboxes that run on this computer without a container; null: that place is not offered. */
   thisComputerDir: string | null
   /** Accepted API keys as `sha256:<64 hex>`; the plaintext key is never stored. */
@@ -70,6 +74,8 @@ export interface SandboxConfig {
   templateCacheMax: number
   limits: Limits
   snapshots: SnapshotConfig
+  /** A sandbox that is stopped and was not used for this many days is deleted, with its files; 0 never. Snapshots stay. */
+  deleteStoppedDays: number
 }
 
 /** Snapshot storage and limits. Without `dir` the generic workspace snapshots are off (HTTP 400 `snapshots_off`). */
@@ -102,6 +108,13 @@ function integer(env: Env, name: string, fallback: number, min = 1): number {
   const n = Number(raw)
   if (!Number.isInteger(n) || n < min) throw new ConfigError(`${name} must be an integer ≥ ${String(min)}`)
   return n
+}
+
+function webUrl(env: Env, name: string): string | null {
+  const raw = env[name]?.trim()
+  if (!raw) return null
+  if (!/^https?:\/\//.test(raw) || !URL.canParse(raw)) throw new ConfigError(`${name} must be a whole http or https address`)
+  return raw.replace(/\/+$/, '')
 }
 
 function oneOf<T extends string>(env: Env, name: string, allowed: readonly T[], fallback: T): T {
@@ -163,10 +176,14 @@ export function loadConfig(env: Env): SandboxConfig {
   if (adminKeyHashes.some((k) => apiKeyHashes.includes(k))) throw new ConfigError('AGENTRY_SANDBOX_ADMIN_KEYS must differ from AGENTRY_SANDBOX_API_KEYS')
   const secret = required(env, 'AGENTRY_SANDBOX_SECRET')
   if (Buffer.byteLength(secret) < 32) throw new ConfigError('AGENTRY_SANDBOX_SECRET must be at least 32 bytes')
-  const host = env.DOCKER_HOST?.trim()
+  const hostedOnly = oneOf(env, 'AGENTRY_SANDBOX_HOSTED_ONLY', ['on', 'off'] as const, 'off') === 'on'
+  // Nothing answers there, so no Docker of this computer is ever used.
+  const host = hostedOnly ? 'tcp://127.0.0.1:1' : env.DOCKER_HOST?.trim()
   return {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
+    publicUrl: webUrl(env, 'AGENTRY_SANDBOX_PUBLIC_URL'),
     databaseUrl,
+    hostedOnly,
     defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     adminOwner: env.AGENTRY_SANDBOX_ADMIN_OWNER?.trim() || env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     thisComputerDir: oneOf(env, 'AGENTRY_SANDBOX_THIS_COMPUTER', ['on', 'off'], 'off') === 'on' ? join(env.AGENTRY_SANDBOX_DATA_DIR?.trim() || join(homedir(), '.agentry-sandbox'), 'this-computer') : null,
@@ -210,5 +227,6 @@ export function loadConfig(env: Env): SandboxConfig {
       days: integer(env, 'AGENTRY_SANDBOX_SNAPSHOT_DAYS', 30, 0),
       maxPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_SNAPSHOTS_PER_OWNER', 10, 0),
     },
+    deleteStoppedDays: integer(env, 'AGENTRY_SANDBOX_DELETE_STOPPED_DAYS', 0, 0),
   }
 }

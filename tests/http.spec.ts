@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createFakeDriver } from '../src/places/drivers/fake.ts'
 import { startServer, type TestServer } from './support/server.ts'
+import { startTestService } from '../src/testing.ts'
 
 let s: TestServer
 beforeEach(async () => {
@@ -59,6 +60,15 @@ describe('HTTP API', () => {
     expect(s.backend.calls).toContain(`destroy ${id} keep=false`)
     expect((await s.call(`/v1/sandboxes/${id}`, { method: 'DELETE' })).status).toBe(204)
     expect((await s.call(`/v1/sandboxes/${id}`)).status).toBe(404)
+  })
+
+  it('says what a sandbox runs in', async () => {
+    s.backend.setRunsc(true)
+    for (const [asked, runsIn] of [[undefined, 'container'], ['standard', 'container'], ['strong', 'gvisor']]) {
+      const made = await json(await s.call('/v1/sandboxes', { method: 'POST', body: JSON.stringify({ name: 'b', template: asked ? { isolation: asked } : {} }) }))
+      expect(made.runs_in).toBe(runsIn)
+      await s.call(`/v1/sandboxes/${made.id as string}`, { method: 'DELETE' })
+    }
   })
 
   it('templates CRUD, and sandboxes made from a template', async () => {
@@ -128,6 +138,16 @@ describe('HTTP API', () => {
 })
 
 describe('limits over HTTP', () => {
+  it('says whether Agentry chats can run in a new sandbox', async () => {
+    expect(await json(await s.call('/v1/limits'))).toMatchObject({ object: 'limits', chat_helper: 'ready' })
+    const off = await startTestService({ AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: 'none' })
+    try {
+      expect(await json(await fetch(`${off.url}/v1/limits`, { headers: { authorization: `Bearer ${off.key}`, 'x-agentry-owner': 'a' } }))).toMatchObject({ chat_helper: 'missing' })
+    } finally {
+      await off.close()
+    }
+  })
+
   it('answers 429 quota_exceeded with the reason, and 400 for an oversized template', async () => {
     s.service.setLimitsForTest?.({ maxPerOwner: 1 })
     expect((await s.call('/v1/sandboxes', { method: 'POST', body: JSON.stringify({ name: 'a' }) })).status).toBe(201)

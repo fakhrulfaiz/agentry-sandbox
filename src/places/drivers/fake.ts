@@ -62,7 +62,7 @@ export function createFakeDriver(): FakeDriver {
   const calls: string[] = []
   const snapshots = new Map<string, { sandboxId: string; level: SnapshotLevel; secret?: string }>()
   let snapshotFailure: string | undefined
-  const capabilities: Driver['capabilities'] = { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong'], resources: false, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] }
+  const capabilities: Driver['capabilities'] = { persistent: true, reset: true, keepFilesOnReset: true, isolated: true, runsIn: 'container', network: true, networkModes: ['open', 'sites', 'off'], isolation: ['standard', 'strong'], resources: false, gpu: false, envdBuiltIn: false, runsAsRoot: true, templateFields: ['image', 'packages', 'setupCommands', 'env', 'network', 'allowedSites', 'isolation', 'files', 'resources'] }
   const gpuIds = new Map<string, string[]>()
   const idOf = (h: Handle) => h.id ?? ''
   const paused = new Set<string>()

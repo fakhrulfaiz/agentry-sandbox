@@ -11,7 +11,7 @@ The key you sign in with decides what you see:
 | Your own sandboxes, their snapshots and network logs, your usage | yes | yes |
 | Overview, everybody's sandboxes and snapshots, places, access keys, limits | no | yes |
 
-The printed address uses the admin key, so it opens everything. The service checks the role as well, not only the page.
+The printed address uses the admin key, so it opens everything. [Keys and tokens](keys.md) tells where to find or make each. The service checks the role as well, not only the page.
 
 When the service runs for Agentry, sign in with an access key, or with an admin key to manage it. An admin key opens nobody's sandboxes there: name your own user in `AGENTRY_SANDBOX_ADMIN_OWNER` to also see your own. A key of the Agentry API does not work here.
 
@@ -24,7 +24,7 @@ When the service runs for Agentry, sign in with an access key, or with an admin 
 | Stopped | Nobody used it for 30 minutes, or you stopped it. Its files stay. It starts again when you use it |
 | Can't be reached | Its computer does not answer. Nothing is lost; press **Try again** |
 
-**Keep running** on a sandbox turns off sleeping and stopping for it. **Reset** builds it anew from its template. The times and all limits are [settings](settings.md).
+**Keep running** on a sandbox turns off sleeping and stopping for it. **Reset** builds it anew from its template. A stopped sandbox is kept until you delete it, unless the service is set to [delete long unused ones](settings.md#sandboxes). The times and all limits are [settings](settings.md).
 
 ## Templates
 
@@ -43,9 +43,11 @@ The workspace is `/workspace`, and the agent is the user `agent`, who may use `s
 
 ## A full virtual machine
 
-Choose **Separated by: Full virtual machine**, or `"isolation": "vm"` in a template. The sandbox then has a Linux kernel of its own instead of sharing the host's, and is used like any other: the same images, terminals, files, desktop, network rules, sleeping and stopping. Docker can be installed and run in it.
+Choose **Full VM** under **What it runs in**, or `"isolation": "vm"` in a template. The sandbox then has a Linux kernel of its own instead of sharing the host's, and is used like any other: the same images, terminals, files, desktop, network rules, sleeping and stopping. Docker can be installed and run in it.
 
-It needs a [Docker place](places.md) on an x86-64 machine with KVM: most computers and servers, WSL2 on Windows 11, but few machines rented from a cloud. The choice is missing where it cannot work.
+[How it works](how-it-works.md#inside-a-full-virtual-machine) explains it, with KVM and QEMU.
+
+It needs a [Docker place](places.md) on an x86-64 machine with KVM: most computers and servers, WSL2 on Windows 11, but few machines rented from a cloud. Where it cannot work, it cannot be chosen. The page and `runs_in` in the API say what each sandbox runs in.
 
 | | Container | Full virtual machine |
 |---|---|---|
@@ -61,7 +63,7 @@ These numbers are from one laptop with WSL2. The system and `/workspace` may eac
 
 ```sh
 URL=http://127.0.0.1:3090
-KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 
 curl -X POST $URL/v1/sandboxes -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{ "name": "first", "template": { "packages": ["ripgrep"], "network": "sites", "allowed_sites": ["github.com"] } }'
@@ -80,7 +82,7 @@ Any MCP client, such as Claude Code or Cursor, can use sandboxes:
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 ```
 
-The tools are `sandbox_list`, `sandbox_create`, `sandbox_start`, `sandbox_stop`, `sandbox_delete`, `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`. An access key acts only for its owner, and limits and network rules apply as for everybody. There are no interactive terminals over MCP. In a shared service, make a key for each person under **Access keys**; it is shown once.
+The tools are `sandbox_list`, `sandbox_create`, `sandbox_start`, `sandbox_stop`, `sandbox_delete`, `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, `sandbox_snapshot`, `sandbox_restore`, `sandbox_list_snapshots` and `sandbox_delete_snapshot`, and for [desktops](desktops.md#from-an-agent-of-your-own) `desktop_start`, `desktop_screenshot`, `desktop_open`, `desktop_read`, `desktop_click`, `desktop_type`, `desktop_key`, `desktop_scroll`, `desktop_drag`, `desktop_move` and `desktop_steps`. For windows of [your own computer](computers.md#let-claude-use-a-window) there are `computer_list`, `computer_read`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll` and `computer_steps`. An access key acts only for its owner, can be [limited](keys.md#a-key-that-may-do-less), and limits and network rules apply as for everybody. There are no interactive terminals over MCP. In a shared service, make a key for each person under **Access keys**; it is shown once.
 
 ## Without a container
 

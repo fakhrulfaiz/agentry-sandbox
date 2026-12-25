@@ -11,12 +11,7 @@ type KeyPair = ReturnType<typeof utils.generateKeyPairSync>
 export function generateSshKeyPair(sshUtils: typeof utils): KeyPair {
   for (;;) {
     const pair = sshUtils.generateKeyPairSync('ed25519')
-    try {
-      sshUtils.parseKey(pair.private)
-      sshUtils.parseKey(pair.public)
-      return pair
-    } catch {
-      // Try again with a fresh key.
-    }
+    // It gives the error back; it does not throw it.
+    if (![pair.private, pair.public].some((k) => sshUtils.parseKey(k) instanceof Error)) return pair
   }
 }

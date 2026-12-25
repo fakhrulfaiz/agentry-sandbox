@@ -1,0 +1,6 @@
+const { contextBridge, ipcRenderer } = require('electron')
+const ask = (channel) => (...args) => ipcRenderer.invoke(channel, ...args)
+contextBridge.exposeInMainWorld('link', {
+  onState: (run) => ipcRenderer.on('state', (_event, state) => run(state)),
+  view: ask('view'), windows: ask('windows'), connect: ask('connect'), leave: ask('leave'), tick: ask('tick'), untick: ask('untick'), stop: ask('stop'), front: ask('front'), paste: ask('paste'), control: ask('control'), update: ask('update'),
+})

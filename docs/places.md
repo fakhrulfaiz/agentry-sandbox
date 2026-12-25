@@ -1,6 +1,6 @@
 # Places
 
-A **place** is where sandboxes run. An admin adds them on the page under **Places**, **Add a place**: fill in the form, press **Test the connection**, save. Keys are typed there, stored encrypted, and never shown again. A new sandbox goes to the default place unless it asks for another.
+A **place** is where sandboxes run. An admin adds them on the page under **Places**, **Add a place**: fill in the form, press **Test the connection**, save. Keys are typed there, stored encrypted, and never shown again. [Keys and tokens](keys.md) tells where to click to get each one. A new sandbox goes to the default place unless it asks for another.
 
 | Place | Each sandbox is | You need | Tested on |
 |---|---|---|---|
@@ -105,7 +105,7 @@ A place of kind "Proxmox" makes a virtual machine of its own for each sandbox, c
    qm resize 9000 scsi0 20G && qm template 9000
    ```
 2. **Firewall:** turn it on under **Datacenter**, **Firewall**, **Options**. First add a rule that lets you in, or you lock yourself out. No sandbox is made without it: it keeps sandboxes away from your network.
-3. **Token:** make a user and an API token for this only, with the privileges `VM.Audit VM.Clone VM.Allocate VM.PowerMgmt VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.GuestAgent.Audit VM.GuestAgent.FileRead` on a pool that holds the template, `Datastore.AllocateSpace` on the storage, `SDN.Use` on the bridge, and `Sys.Audit` on `/` (to see that the firewall is on).
+3. **Token:** make a user and an API token for this only ([the commands](keys.md#proxmox)), with the privileges `VM.Audit VM.Clone VM.Allocate VM.PowerMgmt VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Options VM.Config.Cloudinit VM.GuestAgent.Audit VM.GuestAgent.FileRead` on a pool that holds the template, `Datastore.AllocateSpace` on the storage, `SDN.Use` on the bridge, and `Sys.Audit` on `/` (to see that the firewall is on).
 4. **Places**, **Add a place**, **Proxmox**. Test it, compare the certificate's fingerprint with the one Proxmox shows for the node, and save.
 
 The service must reach the machines' addresses on port 22; they get them by DHCP. Each has an SSH key of its own, and the service reads its host key through the guest agent, so it never trusts an unknown machine. Stop shuts the machine down and keeps its disk. Network modes `open` and `off`. No GPUs. Containers of Proxmox (LXC) are not used: its API cannot run programs in them. `config`: `url`, `node`, `template`, optional `storage`, `pool`; secret `token`.
@@ -115,10 +115,38 @@ The service must reach the machines' addresses on port 22; they get them by DHCP
 A place of kind "Docker Sandboxes" runs each sandbox in one of Docker's small virtual machines, through [Docker's Sandboxes API](https://docs.docker.com/sandboxes-api/authentication/), which Docker calls experimental. **Tested against a stand-in only, not yet with a real account:** run `AGENTRY_SANDBOX_TEST_DOCKER_USER=... AGENTRY_SANDBOX_TEST_DOCKER_TOKEN=... pnpm vitest run tests/docker-sbx.live.spec.ts` once with yours.
 
 - **Sign in on the page:** your Docker user name and an [access token](https://app.docker.com/settings/personal-access-tokens). Nobody has to run `docker login`.
-- **In Docker's cloud** (`mode: cloud`): nothing to install. The token must be allowed Cloud Sandboxes. Docker bills it to that account.
-- **On this machine** (`mode: local`): install [`sbx`](https://docs.docker.com/sandboxes-cli/install/) 0.56 or newer. On Linux the user of the service needs `/dev/kvm` (group `kvm`). Turn its API on once: `sbx settings set platform.allowExperimentalFeatures true`, `sbx settings set feature.runtime-backend true`, `sbx daemon restart`.
+- **In Docker's cloud** (`mode: cloud`): nothing to install. The account needs an active cloud sandbox subscription, and the token must be allowed Cloud Sandboxes. Docker bills it to that account.
+- **On this machine** (`mode: local`): install `sbx` first, [as below](#install-sbx-on-this-machine).
 - Stop keeps files, not running programs. No GPUs.
 - `config`: `mode`, optional `docker_username`, `kit`, `timeout_minutes` (cloud); secret `docker_pat`.
+
+Every sandbox there is a virtual machine already, so there is no **Full VM** to choose. On a computer with KVM, [our own](using.md#a-full-virtual-machine) gives the same kind of wall without an account. Docker's cloud is for sandboxes that should not use your memory.
+
+### Install sbx on this machine
+
+"Docker Sandboxes (sbx) is not installed on this computer" means that **Where** is this machine and the program is missing. Choose Docker's cloud instead, or install it. On Ubuntu 24.04 or newer:
+
+1. Install it, and let your user use KVM. The first line only adds Docker's package source.
+
+   ```sh
+   curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh
+   sudo apt install docker-sbx
+   sudo usermod -aG kvm $USER
+   newgrp kvm
+   ```
+2. In the same terminal, sign in and turn on its API. `sbx version` must say 0.56 or newer.
+
+   ```sh
+   sbx version
+   sbx login
+   sbx settings set platform.allowExperimentalFeatures true
+   sbx settings set feature.runtime-backend true
+   sbx daemon restart
+   ```
+3. Stop Agentry Sandbox and start it again from that terminal: one that already runs does not have the new group.
+4. In the form, press **Test the connection**. User name and token may stay empty, since `sbx` is signed in.
+
+For Windows, macOS and other Linux, see [Docker's page](https://docs.docker.com/sandboxes-cli/install/). It does not mention WSL2, and we have not tried it there.
 
 ## E2B
 

@@ -1,0 +1,65 @@
+# Agentry Sandbox on its own, for one person: no Postgres, no settings file. Also for Docker Desktop on Windows and macOS.
+#
+#   docker compose -f standalone.yaml up -d
+#   docker compose -f standalone.yaml logs sandbox     # the line "open http://127.0.0.1:3090/#key=..." signs you in
+#   docker compose -f standalone.yaml exec sandbox tsx src/show-token.ts --agent     # the key for Claude Code
+#
+# `sandbox` is on the network of the Docker host, where it reaches the sandboxes and sets their network rules. On
+# Docker Desktop that host is a virtual machine, so `door` brings its port to this computer. Only this computer can
+# open it: change 127.0.0.1 under `door` to let others in (they still need a key).
+name: agentry-sandbox-standalone
+
+services:
+  sandbox:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
+    image: ghcr.io/fakhrulfaiz/agentry-sandbox-service:${AGENTRY_SANDBOX_TAG:-latest}
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: ["/usr/bin/tini", "--", "tsx", "src/standalone.ts"]
+    environment:
+      AGENTRY_SANDBOX_DATA_DIR: /data
+      # Its port on the Docker host; you use the one of `door`.
+      AGENTRY_SANDBOX_PORT: 13090
+      AGENTRY_SANDBOX_PUBLIC_URL: http://127.0.0.1:${AGENTRY_SANDBOX_PORT:-3090}
+      AGENTRY_SANDBOX_ENVD_REACH: ip
+      AGENTRY_SANDBOX_DEFAULT_OWNER: owner
+      # Delete stopped sandboxes, with their files, after this many days without use (0: never).
+      AGENTRY_SANDBOX_DELETE_STOPPED_DAYS: ${AGENTRY_SANDBOX_DELETE_STOPPED_DAYS:-0}
+      # The helper that Agentry's chats need inside a sandbox. `none` skips its download (180 MB) when only other agents use it.
+      AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: ${AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE:-ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4}
+      # Here "this computer" would be this container, which holds the Docker socket.
+      AGENTRY_SANDBOX_THIS_COMPUTER: "off"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/data
+
+  door:
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
+    image: ghcr.io/fakhrulfaiz/agentry-sandbox-service:${AGENTRY_SANDBOX_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AGENTRY_SANDBOX_PORT:-3090}:8080"
+    environment:
+      TO_PORT: 13090
+    healthcheck:
+      disable: true
+    # Passes every connection on to the Docker host, which is the gateway of this container's network.
+    entrypoint:
+      - node
+      - -e
+      - |
+        const net = require('node:net')
+        const row = require('node:fs').readFileSync('/proc/net/route', 'utf8').split('\n').map((l) => l.split('\t')).find((r) => r[1] === '00000000')
+        const host = Buffer.from(row[2], 'hex').reverse().join('.')
+        net.createServer((a) => {
+          const b = net.connect(Number(process.env.TO_PORT), host)
+          a.pipe(b).pipe(a)
+          for (const [x, y] of [[a, b], [b, a]]) { x.on('error', () => y.destroy()); x.on('close', () => y.destroy()) }
+        }).listen(8080)
+
+volumes:
+  data:

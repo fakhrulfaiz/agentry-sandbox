@@ -25,6 +25,7 @@ Losing or changing `AGENTRY_SANDBOX_SECRET` locks the service out of its running
 | Variable | Default | |
 |---|---|---|
 | `AGENTRY_SANDBOX_HOST` / `_PORT` | `127.0.0.1` / `3090` | |
+| `AGENTRY_SANDBOX_PUBLIC_URL` | the address the agent used | where people open the page, such as `https://sandbox.example.com`; used for the links that agents get |
 | `AGENTRY_SANDBOX_ENVD_REACH` | `loopback` | `loopback` (Docker Desktop) or `ip` (native Docker on the same host) |
 | `AGENTRY_SANDBOX_DATA_DIR` | `~/.agentry-sandbox` | where `pnpm standalone` keeps everything, and where sandboxes without a container have their folders |
 | `AGENTRY_SANDBOX_THIS_COMPUTER` | `off` | `on` offers sandboxes without a container ([not isolated](using.md#without-a-container)) |
@@ -34,13 +35,15 @@ Losing or changing `AGENTRY_SANDBOX_SECRET` locks the service out of its running
 | Variable | Default | |
 |---|---|---|
 | `AGENTRY_SANDBOX_IDLE_MINUTES` | `30` | idle sandboxes are stopped (not deleted) |
+| `AGENTRY_SANDBOX_DELETE_STOPPED_DAYS` | `0` | a stopped sandbox that was not used for this many days is deleted, with its files; its snapshots are not (they still end with [their own days](snapshots.md)); `0` never. Stopping one yourself counts as a use. One with **Keep running** on, or with an open connection, stays |
 | `AGENTRY_SANDBOX_PAUSE_MINUTES` | `5` | a running sandbox idle this long is frozen in place (`docker pause`, memory kept; Docker places); any use thaws it; `0` turns it off |
 | `AGENTRY_SANDBOX_CPUS` / `_MEMORY_MB` / `_PIDS` | `2` / `4096` / `4096` | per-sandbox limits |
 | `AGENTRY_SANDBOX_WARM_POOL` | empty | `image=count`, comma separated: ready-made sandboxes kept for the default place so a matching create claims one instead of building (empty: off) |
 | `AGENTRY_SANDBOX_RUNTIME` | `runc` | `runsc` makes gVisor the default for all sandboxes |
 | `AGENTRY_SANDBOX_EGRESS` | `on` | the firewall rules of [the network](security.md#the-network) |
 | `AGENTRY_SANDBOX_DEFAULT_IMAGE` / `_ENVD_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-sandbox:1` / `ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13` | |
-| `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` | [the helper](how-it-works.md#the-deepseek-harness-helper) for Agentry; `none` leaves it out, as `pnpm standalone` does |
+| `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4` | [the helper](how-it-works.md#the-deepseek-harness-helper) for Agentry; `none` leaves it out, as `pnpm standalone` does. `docker/standalone.yaml` has it on |
+| `AGENTRY_SANDBOX_HOSTED_ONLY` | `off` | `on`: only for [E2B](places.md#e2b) and [Daytona](places.md#daytona); no Docker is used |
 | `AGENTRY_SANDBOX_VM_IMAGE` | `ghcr.io/fakhrulfaiz/agentry-vm:1` | runs [full virtual machines](using.md#a-full-virtual-machine) |
 | `AGENTRY_SANDBOX_VM_DISK_GB` | `20` | the most that the system and the workspace of such a machine may each take; only what is written takes space |
 | `AGENTRY_SANDBOX_START_TIMEOUT_MS` | `60000` | how long a sandbox may take to answer after its start |

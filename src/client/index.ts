@@ -46,6 +46,8 @@ export interface WireSandbox {
   template_id: string | null
   image: string
   workspace_path: string
+  /** What holds it: `vm` has a kernel of its own, `host` is not isolated at all. Null when only the provider knows. */
+  runs_in: 'container' | 'gvisor' | 'vm' | 'host' | null
   /** Set when the sandbox was created with a profile key. */
   profile_key?: string
   template: WireTemplate
@@ -75,10 +77,12 @@ export interface WireCapabilities {
   reset: boolean
   keepFilesOnReset: boolean
   isolated: boolean
+  /** What a sandbox runs in here when its template does not say. */
+  runs_in?: 'container' | 'gvisor' | 'vm' | 'host' | null
   network: boolean
   /** The network modes a template may use here, and the isolation levels (`strong` is listed only where gVisor is installed). */
   network_modes?: ('open' | 'sites' | 'off')[]
-  isolation?: ('standard' | 'strong')[]
+  isolation?: ('standard' | 'strong' | 'vm')[]
   resources: boolean
   gpu: boolean
   envdBuiltIn: boolean
@@ -138,7 +142,12 @@ export interface WireLimits {
   creates_last_hour: { used: number; max: number }
   max_cpus: number
   max_memory_mb: number
+  /** Whether Agentry chats can run in a new sandbox: `missing` when their helper is switched off (absent from an older service). */
+  chat_helper?: 'ready' | 'missing'
 }
+
+export interface WireComputer { id: string; name: string; connected: boolean; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string }[]; created_at: number }
+export interface WireActed { id: string; title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
 
 export interface SandboxApi {
   /** The owner's limits and what they use now. */
@@ -166,14 +175,18 @@ export interface SandboxApi {
   networkLog(id: string, opts?: { limit?: number; since?: number; group?: 'host' }): Promise<WireNetworkLog>
   /** Records the desktop's own choice: `browser` (`chromium`, `chrome`, `edge` or `brave`) and/or the extra `firefox` app; it applies at the next start, and only what the admin allows. */
   desktopBrowser(id: string, choice: { browser?: 'chromium' | 'chrome' | 'edge' | 'brave'; firefox?: boolean }): Promise<WireSandbox>
+  /** The person's own computers, and the windows they share from each. */
+  computers(): Promise<WireComputer[]>
+  /** One action in one shared window of a computer. */
+  act(computer: string, window: string, action: { do: 'read' | 'click' | 'type' | 'key' | 'scroll' | 'steps' } & Record<string, unknown>): Promise<WireActed>
   /** envd for one sandbox, through the relay; calls choose their user with `userHeaders(user)`. */
   envd(id: string): EnvdClient
 }
 
-export function createSandboxApi(opts: { url: string; key: string; owner: string; fetch?: typeof fetch; timeoutMs?: number }): SandboxApi {
+export function createSandboxApi(opts: { url: string; key: string; owner: string; fetch?: typeof fetch; timeoutMs?: number; headers?: Record<string, string> }): SandboxApi {
   const base = opts.url.replace(/\/+$/, '')
   const doFetch = opts.fetch ?? fetch
-  const auth = { Authorization: `Bearer ${opts.key}`, 'X-Agentry-Owner': opts.owner }
+  const auth = { ...opts.headers, Authorization: `Bearer ${opts.key}`, 'X-Agentry-Owner': opts.owner }
   const seg = encodeURIComponent
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -222,6 +235,8 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     restore: (id, snapId) => call('POST', `/v1/sandboxes/${seg(id)}/restore`, { snapshot: snapId }),
     networkLog: (id, o = {}) => call('GET', `/v1/sandboxes/${seg(id)}/network-log${o.limit !== undefined || o.since !== undefined || o.group ? `?${new URLSearchParams({ ...(o.limit !== undefined ? { limit: String(o.limit) } : {}), ...(o.since !== undefined ? { since: String(o.since) } : {}), ...(o.group ? { group: o.group } : {}) }).toString()}` : ''}`),
     desktopBrowser: (id, choice) => call('PUT', `/v1/sandboxes/${seg(id)}/desktop-browser`, choice),
+    computers: async () => (await call<{ data: WireComputer[] }>('GET', '/v1/computers')).data,
+    act: (computer, window, action) => call('POST', `/v1/computers/${seg(computer)}/windows/${seg(window)}/act`, action),
     envd: (id) => createEnvdClient({ baseUrl: `${base}/v1/sandboxes/${seg(id)}/envd`, accessToken: '', headers: auth, userVia: 'header', fetch: doFetch }),
   }
 }

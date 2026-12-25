@@ -1,3 +1,4 @@
+import { Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import { Field, Problem } from "@/components/form"
@@ -14,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -52,29 +54,42 @@ function Restore(props: { snapshot: Snapshot; onDone: () => void }) {
       <DialogHeader>
         <DialogTitle>Restore {props.snapshot.name}</DialogTitle>
         <DialogDescription>
-          The files that are in the sandbox now are replaced by those of the
-          snapshot. This cannot be undone.
+          Saved {day(props.snapshot.created_at)}
+          {props.snapshot.size_bytes !== null &&
+            `, ${size(props.snapshot.size_bytes)}`}
+          .
         </DialogDescription>
       </DialogHeader>
-      {found && !into && <p className="text-sm">You have no sandbox yet.</p>}
-      {into && (
-        <Field label="Into">
-          {(id) => (
-            <NativeSelect
-              id={id}
-              value={into.id}
-              onChange={(e) => setChosen(e.target.value)}
-            >
-              {found?.map((s) => (
-                <NativeSelectOption key={s.id} value={s.id}>
-                  {s.name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-      )}
-      <Problem>{failed || problem}</Problem>
+      <DialogBody>
+        {found && !into && (
+          <p>You have no sandbox to restore it into. Make one first.</p>
+        )}
+        {into && (
+          <>
+            <Field label="Restore into">
+              {(id) => (
+                <NativeSelect
+                  id={id}
+                  className="w-full"
+                  value={into.id}
+                  onChange={(e) => setChosen(e.target.value)}
+                >
+                  {found?.map((s) => (
+                    <NativeSelectOption key={s.id} value={s.id}>
+                      {s.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+            <p className="rounded-lg bg-warn-wash p-3 text-warn">
+              The files in {into.name} are replaced by those of the snapshot.
+              This cannot be undone.
+            </p>
+          </>
+        )}
+        <Problem>{failed || problem}</Problem>
+      </DialogBody>
       <DialogFooter>
         <Button variant="outline" onClick={props.onDone}>
           Cancel
@@ -164,7 +179,9 @@ export function Snapshots({ all = false }: { all?: boolean }) {
                   </a>
                 )}
                 <Button
-                  size="sm"
+                  title="Delete"
+                  aria-label="Delete"
+                  size="icon-sm"
                   variant="ghost"
                   className="text-destructive"
                   onClick={() =>
@@ -179,7 +196,7 @@ export function Snapshots({ all = false }: { all?: boolean }) {
                     })
                   }
                 >
-                  Delete
+                  <Trash2Icon />
                 </Button>
               </Actions>
             </tr>

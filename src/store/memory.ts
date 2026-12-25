@@ -1,5 +1,5 @@
 /** In-memory Store for tests; same contract as the Postgres store. */
-import type { NetworkLogEntry, PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
+import type { ActivityEntry, NetworkLogEntry, PlaceRecord, SandboxRecord, SnapshotRecord, Store, TemplateRecord } from './types.ts'
 
 const copy = <T>(v: T): T => structuredClone(v)
 
@@ -9,6 +9,7 @@ export function createMemoryStore(): Store {
   const places = new Map<string, PlaceRecord>()
   const snapshots = new Map<string, SnapshotRecord>()
   const settings = new Map<string, unknown>()
+  let activity: ActivityEntry[] = []
   const netlog = new Map<string, NetworkLogEntry & { owner: string }>()
   const owned = <T extends { owner: string }>(m: Map<string, T>, id: string, owner: string) => {
     const r = m.get(id)
@@ -64,6 +65,20 @@ export function createMemoryStore(): Store {
       },
       async delete(id, owner) {
         return owned(templates, id, owner) ? templates.delete(id) : false
+      },
+    },
+    activity: {
+      async add(e) { activity.push(copy(e)) },
+      async list(owner, { limit, before }) {
+        return activity.filter((e) => e.owner === owner && (before === undefined || e.id < before)).sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, limit).map(copy)
+      },
+      async prune(before, perKey) {
+        const kept = new Map<string, number>()
+        activity = [...activity].sort((a, b) => (a.id < b.id ? 1 : -1)).filter((e) => {
+          const whose = JSON.stringify([e.owner, e.by])
+          kept.set(whose, (kept.get(whose) ?? 0) + 1)
+          return e.at >= before && kept.get(whose)! <= perKey
+        })
       },
     },
     networkLog: {

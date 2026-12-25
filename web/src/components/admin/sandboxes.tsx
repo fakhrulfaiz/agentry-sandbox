@@ -1,3 +1,4 @@
+import { GlobeIcon, PlayIcon, SquareIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import {
@@ -17,6 +18,7 @@ import { Dialog } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { admin, type OwnedSandbox } from "@/lib/admin"
+import { RunsInLabel } from "@/components/runs-in"
 import { stateOf } from "@/components/state"
 import { said, STATES } from "@/lib/api"
 
@@ -86,7 +88,7 @@ export function AllSandboxes() {
       </div>
       {found && (
         <Table
-          heads={["Name", "User", "State", "Image", "Last used", ""]}
+          heads={["Name", "User", "State", "Runs in", "Image", "Last used", ""]}
           empty={found.length ? "None fits the filter." : "No sandboxes yet."}
         >
           {shown.map((s) => (
@@ -104,6 +106,9 @@ export function AllSandboxes() {
               >
                 {stateOf(s)}
               </Mark>
+              <td>
+                <RunsInLabel of={s.runs_in} />
+              </td>
               <td
                 title={s.image}
                 className="max-w-40 font-mono text-xs break-words"
@@ -119,7 +124,9 @@ export function AllSandboxes() {
               <Actions>
                 {(s.state === "stopped" || s.state === "running") && (
                   <Button
-                    size="sm"
+                    title={s.state === "running" ? "Stop" : "Start"}
+                    aria-label={s.state === "running" ? "Stop" : "Start"}
+                    size="icon-sm"
                     variant="outline"
                     onClick={() =>
                       void act(() =>
@@ -130,19 +137,27 @@ export function AllSandboxes() {
                       )
                     }
                   >
-                    {s.state === "running" ? "Stop" : "Start"}
+                    {s.state === "running" ? <SquareIcon /> : <PlayIcon />}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" onClick={() => setLog(s)}>
-                  Network log
+                <Button
+                  title="Network log"
+                  aria-label="Network log"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setLog(s)}
+                >
+                  <GlobeIcon />
                 </Button>
                 <Button
-                  size="sm"
+                  title="Delete"
+                  aria-label="Delete"
+                  size="icon-sm"
                   variant="ghost"
                   className="text-destructive"
                   onClick={() => remove(s)}
                 >
-                  Delete
+                  <Trash2Icon />
                 </Button>
               </Actions>
             </tr>

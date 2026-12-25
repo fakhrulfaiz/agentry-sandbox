@@ -26,18 +26,29 @@ It prints an address with your key in it. Open that, and press **New sandbox**. 
 
 Your keys and data are in `~/.agentry-sandbox`. Nothing else is installed on your computer. To stop the service press Ctrl+C; sandboxes in Docker go on without it.
 
+## Sign in
+
+The address that `pnpm standalone` prints signs you in, and the browser remembers it for 7 days. When the page asks for a key, print your token and paste it:
+
+```sh
+pnpm show-token              # with pnpm standalone
+sh docker/token.sh           # with Docker
+```
+
+Both make the token when there is none yet. [Keys and tokens](docs/keys.md) has the rest: development, a key for somebody else, and the tokens of other services.
+
 ## Give it to your agent
 
 ```sh
-KEY=$(node -p "require(process.env.HOME + '/.agentry-sandbox/keys.json').key")
+KEY=$(pnpm --silent show-token --agent)   # in the folder of Agentry Sandbox
 claude mcp add --transport http sandbox http://127.0.0.1:3090/mcp --header "Authorization: Bearer $KEY"
 ```
 
-Then ask, for example, "make a sandbox, clone this repository there and run its tests". Other MCP clients need the same address and header. For HTTP, see [Using it](docs/using.md#from-a-program).
+Then ask, for example, "make a sandbox, clone this repository there and run its tests". It can also [use a desktop while you watch](docs/desktops.md#from-an-agent-of-your-own). Other MCP clients need the same address and header. For HTTP, see [Using it](docs/using.md#from-a-program).
 
 ## How safe is it?
 
-A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, choose **Full virtual machine** when you make the sandbox, which gives it a kernel of its own (needs KVM), or use gVisor. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
+A normal sandbox is a hardened container. That is good for your own agents on your own computer. For code you do not trust, or for other people, choose **Full VM** when you make the sandbox, which gives it a kernel of its own (needs KVM), or use gVisor. **This computer** in the list of places has no wall at all. [Security](docs/security.md) says what holds and what does not.
 
 ## Documentation
 
@@ -46,7 +57,9 @@ A normal sandbox is a hardened container. That is good for your own agents on yo
 | [Tutorial](docs/tutorial.md) | Start here: your first sandboxes, step by step |
 | [Using it](docs/using.md) | The page, templates, HTTP, MCP |
 | [Places](docs/places.md) | Where sandboxes run, and how to set up each kind |
+| [Keys and tokens](docs/keys.md) | Where to click to get each one: ours, Docker, E2B, Daytona, AWS, Proxmox |
 | [Desktops](docs/desktops.md) | Screens, control, browsers, recording |
+| [Your own computer](docs/computers.md) | Windows of your Windows laptop, live on the page and for Claude Code |
 | [Snapshots](docs/snapshots.md) | Saving and restoring |
 | [Security](docs/security.md) | The wall, the network, keys, running it for others |
 | [Settings](docs/settings.md) | Every variable and limit |

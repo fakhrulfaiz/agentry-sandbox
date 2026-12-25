@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:" />
+    <title>Agentry Link</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body>
+    <div id="update" hidden>
+      <p id="version" role="status"></p>
+      <button id="restart">Restart and update</button>
+    </div>
+    <form id="connect" hidden>
+      <h1>Connect this computer</h1>
+      <p>On the page of Agentry Sandbox, open <b>Computers</b> and press <b>Connect a computer</b>. Copy both here.</p>
+      <label>Address <input id="address" required autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:3090" /></label>
+      <label>Code <input id="code" required autocomplete="off" spellcheck="false" maxlength="12" /></label>
+      <p class="problem" id="problem" role="alert"></p>
+      <button class="main">Connect</button>
+    </form>
+    <main id="linked" hidden>
+      <header>
+        <span id="dot" aria-hidden="true"></span>
+        <p id="where" role="status"></p>
+        <button id="leave" class="quiet">Disconnect</button>
+      </header>
+      <div class="bar">
+        <h1>Windows an agent may use</h1>
+        <button id="stop" title="Ctrl+Alt+S">Stop sharing</button>
+      </div>
+      <p id="note" role="status"></p>
+      <ul id="list" aria-label="Windows"></ul>
+      <p class="small">A minimized window is not in the list. Open it first.</p>
+      <label class="switch"><input id="front" type="checkbox" /> <span>May bring a window to the front<small>Some programs, such as Chrome, take typing and keys only there.</small></span></label>
+      <label class="switch"><input id="paste" type="checkbox" /> <span>May paste what you copied<small>An agent could then read it, also a password.</small></span></label>
+      <label class="switch"><input id="control" type="checkbox" /> <span>May be controlled from the page<small>With the real mouse and keyboard. You are asked first. Off again after a restart.</small></span></label>
+      <details id="log"><summary>What was done</summary><ol id="did"></ol></details>
+    </main>
+    <script src="ui.js"></script>
+  </body>
+</html>

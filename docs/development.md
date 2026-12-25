@@ -19,6 +19,26 @@ pnpm dev               # uses the service at SANDBOX_URL (default: port 3090)
 pnpm lint && pnpm build
 ```
 
+## Agentry Link
+
+The Windows app of [your own computer](computers.md) is in `link/`, with its own `package.json`. It is Electron, and builds from WSL too:
+
+```sh
+cd link && npm ci --ignore-scripts --os=win32 --cpu=x64
+npm test
+npm run build            # makes dist/win-unpacked, a folder that runs as it is
+npm run build:installer  # makes dist/Agentry-Link-Setup-<version>.exe; on Windows, or elsewhere with Wine
+```
+
+For Linux, in `link/linux` (Node 24 and Docker):
+
+```sh
+npm ci --ignore-scripts && npm test
+npm run build            # makes dist/agentry-link-<version>-1.x86_64.rpm
+```
+
+Signing and releases: [link/README.md](../link/README.md#signing-and-releases).
+
 ## The code
 
 | | |
@@ -30,7 +50,9 @@ pnpm lint && pnpm build
 | `src/store/` | Postgres, SQLite and memory, with one set of tests |
 | `src/envd/` | Talking to envd, and the small server for sandboxes without a container |
 | `images/` | The images: standard, browser, desktop, envd, network, virtual machines, DeepSeek Harness's helper |
+| `src/computers.ts` | Connected computers: codes, keys, and passing their video on |
 | `web/` | The page |
+| `link/` | Agentry Link, the Windows app; `link/linux/` is the one for Linux |
 
 ## Images
 

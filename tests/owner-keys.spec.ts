@@ -62,7 +62,9 @@ describe('MCP endpoint', () => {
     expect((await rpc(svc, key, 'initialize', { protocolVersion: '2025-03-26' })).body!.result).toMatchObject({ serverInfo: { name: 'agentry-sandbox' }, capabilities: { tools: {} } })
     expect((await rpc(svc, key, 'notifications/initialized', {}, null)).status).toBe(202)
     const names = ((await rpc(svc, key, 'tools/list')).body!.result.tools as { name: string }[]).map((t) => t.name)
-    expect(names).toEqual(['sandbox_list', 'sandbox_create', 'sandbox_start', 'sandbox_stop', 'sandbox_delete', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_snapshot', 'sandbox_restore', 'sandbox_list_snapshots', 'sandbox_delete_snapshot'])
+    expect(names).toEqual(['sandbox_list', 'sandbox_create', 'sandbox_start', 'sandbox_stop', 'sandbox_delete', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_snapshot', 'sandbox_restore', 'sandbox_list_snapshots', 'sandbox_delete_snapshot',
+      'desktop_start', 'desktop_screenshot', 'desktop_open', 'desktop_read', 'desktop_click', 'desktop_type', 'desktop_key', 'desktop_scroll', 'desktop_drag', 'desktop_move', 'desktop_steps',
+      'computer_list', 'computer_read', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_steps'])
     const created = await tool(svc, key, 'sandbox_create', { name: 'From Claude', packages: ['jq'], internet: false })
     expect(created.data).toMatchObject({ name: 'From Claude', state: 'running' })
     expect((await tool(svc, key, 'sandbox_list')).data.sandboxes).toHaveLength(1)
@@ -73,6 +75,7 @@ describe('MCP endpoint', () => {
     const missing = await tool(svc, other.key, 'sandbox_stop', { id: created.data.id })
     expect(missing.isError).toBe(true)
     expect(missing.data['error']).toMatch(/not found|sandbox/i)
+    for (const name of ['desktop_start', 'desktop_screenshot']) expect((await tool(svc, other.key, name, { id: created.data.id })).isError).toBe(true)
     expect((await tool(svc, key, 'sandbox_delete', { id: created.data.id })).data).toMatchObject({ deleted: true })
     expect((await rpc(svc, key, 'tools/call', { name: 'nope' })).body!.error!.message).toContain('unknown tool')
   })
