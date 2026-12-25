@@ -358,6 +358,7 @@ paths:
                   object: { const: computer.code }
                   code: { type: string }
                   expires_at: { type: integer }
+                  address: { type: [string, "null"], description: Where the app connects to (`AGENTRY_SANDBOX_PUBLIC_URL`). Null when it is not set. }
   /v1/computers/link:
     post:
       summary: Trade a code for the key of one computer (the app does this). Needs no key

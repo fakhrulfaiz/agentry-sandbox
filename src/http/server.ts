@@ -776,7 +776,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map((c) => ({ ...c, windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
       if (id === 'codes' && !action && method === 'POST') {
         const { code, expiresAt } = computers.newCode(ctx.owner)
-        return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt) } }
+        return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt), address: config.publicUrl } }
       }
       if (id && !action && method === 'DELETE') {
         await computers.remove(ctx.owner, id)
@@ -1028,8 +1028,8 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         }
         const token = bearerOf(req)
         if (url.pathname === '/mcp') {
-          // The MCP endpoint takes owner-bound keys only (or the API key of a service with a default owner): the key fixes whose sandboxes the tools touch.
-          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(config.defaultOwner !== null && authorized(req)))) {
+          // The MCP endpoint needs to know whose sandboxes and computers the tools touch: from an owner-bound key, or from the API key with X-Agentry-Owner (or a default owner).
+          if (token === undefined || ((await ownerKeys.ownerOf(token)) === undefined && !(authorized(req) && (config.defaultOwner !== null || req.headers['x-agentry-owner'] !== undefined)))) {
             res.setHeader('www-authenticate', 'Bearer')
             return fail(res, 401, 'unauthorized', 'a valid access key is required (create one under Access keys on the page)')
           }

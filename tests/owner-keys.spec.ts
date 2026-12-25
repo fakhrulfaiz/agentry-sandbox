@@ -53,6 +53,9 @@ describe('MCP endpoint', () => {
   it('needs an owner-bound key (a service key and a missing key are refused)', async () => {
     svc = await startTestService(ADMIN)
     expect((await rpc(svc, svc.key, 'tools/list')).status).toBe(401)
+    // Agentry names the person it acts for, as on /v1.
+    const named = await fetch(`${svc.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${svc.key}`, 'content-type': 'application/json', 'x-agentry-owner': 'alice' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+    expect(named.status).toBe(200)
     expect((await fetch(`${svc.url}/mcp`, { method: 'POST', body: '{}' })).status).toBe(401)
   })
 
