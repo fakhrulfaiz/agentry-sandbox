@@ -1,7 +1,7 @@
 {
   "name": "agentry-link",
   "productName": "Agentry Link",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Shows windows you choose on this computer to your Agentry Sandbox",
   "author": "fakhrulfaiz",
