@@ -13,6 +13,7 @@
 import type { SandboxConfig } from '../../config.ts'
 import { loadEnvdBinary } from '../../backends/envd-binary.ts'
 import { networkModeOf } from '../../backends/network-mode.ts'
+import { fileOfImage, hostedDshRuntime } from '../../backends/registry-files.ts'
 import { createEnvdClient } from '../../envd/client.ts'
 import { connectThroughEnvd } from '../../envd/port.ts'
 import { sq } from '../../envd/run.ts'
@@ -71,7 +72,8 @@ export function createDaytonaDriver(config: SandboxConfig, place: DaytonaPlace, 
   const pollMs = deps.pollMs ?? 1_000
   const envdBinary = deps.envdBinary ?? (() => {
     const docker = dockerClient(config, undefined)
-    return loadEnvdBinary(docker, config.envdImage, createEnsureImage(docker), 'linux/amd64')
+    // Without Docker here it comes from the registry.
+    return loadEnvdBinary(docker, config.envdImage, createEnsureImage(docker), 'linux/amd64').catch(() => fileOfImage(config.envdImage, 'envd'))
   })
   /** Sandboxes last seen started, by Daytona id, until when: every relayed request asks. */
   const startedUntil = new Map<string, number>()
@@ -218,6 +220,7 @@ export function createDaytonaDriver(config: SandboxConfig, place: DaytonaPlace, 
 
   return {
     kind: 'daytona',
+    dshRuntime: () => hostedDshRuntime(config.dshRuntimeImage),
     capabilities: {
       persistent: true,
       reset: true,

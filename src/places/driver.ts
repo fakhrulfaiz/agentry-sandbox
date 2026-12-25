@@ -3,6 +3,7 @@
  * makes the machine and gets envd reachable; the shared bootstrap
  * (`bootstrap.ts`) then provisions it the same way for every kind.
  */
+import type { Layer } from '../backends/registry-files.ts'
 import type { Duplex } from 'node:stream'
 import type { ProxyLogLine } from '../backends/egress-proxy.ts'
 import type { GpuInfo, Isolation, NetworkMode, ProgressUpdate, SnapshotLevel, TemplateSpec } from '../store/types.ts'
@@ -88,8 +89,11 @@ export interface Driver {
   probe(): Promise<Availability & { gpus?: GpuInfo[] }>
   /** Looks for GPUs (may run a container and pull an image), remembers and returns them. Run when a place is added, not per request. */
   discoverGpus?(): Promise<GpuInfo[]>
-  /** The DSH runtime for this place's own machine architecture; null when disabled. Read through the place's own daemon. */
-  dshRuntime?(): Promise<{ arch: string; tar: () => Promise<Buffer> } | null>
+  /**
+   * The DSH runtime for this place's own machine architecture; null when disabled. Read through the place's own daemon, as a
+   * tar rooted at `dsh/`. With `layer`, `tar` is that layer of the runtime image as the registry has it (packed, rooted at `/`).
+   */
+  dshRuntime?(): Promise<{ arch: string; tar: () => Promise<Buffer>; layer?: () => Promise<Layer> } | null>
   /** What an image ships, when the driver can tell (`undefined` for an unknown or unlabelled image). Never throws. */
   describeImage?(image: string): Promise<ImageInfo | undefined>
   /** Machine made AND envd reachable; not provisioned. Cleans up after itself when it fails. */
