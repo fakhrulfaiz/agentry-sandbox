@@ -65,7 +65,7 @@ After a restart of the app nothing is ticked.
 
 ## A Linux computer
 
-Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 to 49 (`gnome-shell --version`; Fedora 43 has 49), and somebody signed in to it.
+Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 or newer (`gnome-shell --version`), and somebody signed in to it. The steps are for 45 to 49 (Fedora 43 has 49); for newer ones see [GNOME 50](#gnome-50-and-newer).
 
 1. Install it: `sudo dnf install ./agentry-link-<version>-1.x86_64.rpm` ([build it](development.md#agentry-link)).
 2. `agentry-link setup`, once. It adds a small GNOME extension that reads and pictures windows. Log out and in after.
@@ -87,6 +87,14 @@ What is different from Windows:
 | Updates | By itself, when signed | Install the newer `.rpm` |
 
 `agentry-link remove` takes out the extension, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+
+### GNOME 50 and newer
+
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: skip steps 2 and 5. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+
+A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
+
+Tested in a container with Fedora 44 (GNOME 50.6), the calculator and the text editor.
 
 ## Another computer than the one of the service
 

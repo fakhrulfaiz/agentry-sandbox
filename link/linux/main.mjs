@@ -17,6 +17,7 @@ import { createKeep } from '../keep.mjs'
 import { createShares } from '../shares.mjs'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
+import { createLimitedDesktop, createPartsOnly, windowsOf } from './limited.mjs'
 import { toPicture } from './picture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -28,7 +29,7 @@ const ALLOWED = join(CONFIG, 'cua-driver', 'libei-persistent.token')
 const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
 const UUID = 'winrects@cua'
 const LOOK_MS = 1_000
-/** The newest GNOME the driver's helper runs in. In 50 it ended whole sessions, so it refuses to start there. */
+/** The newest GNOME the driver's helper runs in. In 50 it ended whole sessions, so it is not used there. */
 const NEWEST_GNOME = 49
 /** Keys GNOME takes for itself with Alt: menus, the box that runs a command, moving and closing up windows. */
 const ALT_KEYS = new Set(['space', 'f1', 'f2', 'f6', 'f7', 'f8', 'f9', 'f10'])
@@ -38,7 +39,16 @@ const say = (...lines) => console.log(lines.join('\n'))
 const stop = (text) => { console.error(text); process.exit(1) }
 /** The file holds the key as it is, so it is for this user only, like a key of SSH. */
 const keep = createKeep({ dir: join(CONFIG, 'agentry-link'), safeStorage: { encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() } })
-const desktop = createDesktop()
+let desktop = createDesktop()
+/** GNOME is too new for the helper: agents read and press parts, and nothing else (limited.mjs). */
+let limited = false
+const HOME = join(CONFIG, 'agentry-link', 'driver')
+const newDriver = (onEnd) => {
+  mkdirSync(HOME, { recursive: true })
+  // The driver's drawn cursor is a window over the whole screen on X11, and once took the person's mouse and keyboard on
+  // some computers (OpenMausBot issue 345). The lines in this terminal say what an agent does.
+  return createDriver({ path: DRIVER, home: HOME, args: ['--no-overlay'], onEnd })
+}
 
 function running() {
   try {
@@ -48,7 +58,7 @@ function running() {
 }
 
 /** Ends with words for the person when this desktop cannot be used. */
-async function ready() {
+async function ready({ settingUp = false } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 22) stop('Agentry Link needs Node 22 or newer.')
   if (process.platform !== 'linux') stop('This is Agentry Link for Linux.')
   if (!existsSync(DRIVER)) stop('The CUA driver is missing. Install Agentry Link again.')
@@ -57,8 +67,13 @@ async function ready() {
   let gnome
   try { gnome = Number(/(\d+)/.exec(execFileSync('gnome-shell', ['--version'], { encoding: 'utf8' }))?.[1]) } catch { /* not GNOME */ }
   if (!gnome) stop('Agentry Link for Linux needs the GNOME desktop.')
-  if (gnome > NEWEST_GNOME) stop(`This computer has GNOME ${gnome}. Agentry Link works up to GNOME ${NEWEST_GNOME}: the part that reads windows is not safe on newer ones yet.`)
-  stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+  if (gnome > NEWEST_GNOME) {
+    limited = true
+    desktop = createLimitedDesktop({ list: windowsOf(newDriver(() => {})) })
+    return say(`This computer has GNOME ${gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
+      'A program is in the list only while it has one window open.')
+  }
+  if (!settingUp) stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
 }
 
 /** Takes the helper out of one of the two lists of GNOME. */
@@ -70,6 +85,8 @@ function dropFrom(key) {
 }
 
 async function setup() {
+  await ready({ settingUp: true })
+  if (limited) return
   if (await desktop.helper()) return say('The helper runs already. Type: agentry-link')
   say('This adds the GNOME extension "WinRects" (winrects@cua) of the CUA driver for you. It tells the names and places of your windows,',
     'and takes the picture of one. Any program you run can ask it, so remove it when you stop using Agentry Link: agentry-link remove')
@@ -108,6 +125,7 @@ async function connect(address, code) {
 }
 
 async function run() {
+  Object.assign(process.env, { CUA_DRIVER_RS_ENABLE_WAYLAND: '1' })
   await ready()
   const connected = keep.read()
   if (!connected) stop('Not connected yet. On the page of Agentry Sandbox, open Computers and press Connect a computer. Then type: agentry-link connect')
@@ -121,18 +139,14 @@ async function run() {
   let shown = []
   let connection
   const shares = createShares({ look: desktop.look, onChange: () => sayWindows() })
-  Object.assign(process.env, { CUA_DRIVER_RS_ENABLE_WAYLAND: '1' })
-  const home = join(CONFIG, 'agentry-link', 'driver')
-  mkdirSync(home, { recursive: true })
-  // The driver's drawn cursor is a window over the whole screen on X11, and once took the person's mouse and keyboard on
-  // some computers (OpenMausBot issue 345). The lines in this terminal say what an agent does.
-  const plainDriver = createDriver({ path: DRIVER, home, args: ['--no-overlay'], onEnd: () => acting.forget() })
+  const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
-    driver: createAllowed({ driver: plainDriver, allowed }),
+    driver: limited ? createPartsOnly({ driver: createAllowed({ driver: plainDriver, allowed }) }) : createAllowed({ driver: plainDriver, allowed }),
     target: shares.target,
     toPicture,
-    mayFront: () => true,
+    pictures: !limited,
+    mayFront: () => !limited,
     inFront: createQuiet({ idle: idleFor }).run,
     mayPaste: () => keep.settings().paste,
     // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
@@ -212,7 +226,7 @@ async function run() {
     const shared = new Set(shares.list().map((w) => w.handle))
     shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
     say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No windows are open.']), '',
-      `number: share it, or stop sharing it   s: stop sharing all   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`,
+      `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
       `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`)
     lines.prompt()
   }
@@ -235,7 +249,7 @@ async function run() {
     const typed = line.trim().toLowerCase()
     if (typed === 'q') return end()
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
-    if (typed === 'k') return allowKeys()
+    if (typed === 'k' && !limited) return allowKeys()
     if (typed === 'p') {
       keep.set({ paste: !keep.settings().paste })
       return note(keep.settings().paste ? 'Agents may paste what you copied. It could be a password.' : 'Agents cannot paste.')
@@ -247,7 +261,7 @@ async function run() {
       const s = shares.list().find((x) => x.handle === w.handle)
       if (s) shares.untick(s.id)
       else if (!shares.tick(w.handle, '')) return note('That window is closed now.')
-      if (!s && !allowed()) say('Shared. Agents can read it, press its buttons and fill its fields. Type k to allow keys and the mouse too.')
+      if (!s && !limited && !allowed()) say('Shared. Agents can read it, press its buttons and fill its fields. Type k to allow keys and the mouse too.')
     }
     list()
   })

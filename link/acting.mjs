@@ -87,8 +87,10 @@ export function parseKey(text) {
  *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
  * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
+ * `pictures`: whether this system can take them.
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+  const noPicture = (a) => !pictures || a.picture === false
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
   let last = Promise.resolve()
@@ -172,7 +174,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
 
   async function read(w, a) {
     const find = typeof a.find === 'string' && a.find.trim() ? { query: a.find.trim().slice(0, 200) } : {}
-    const look = () => driver.call('get_window_state', { ...w.at, ...(a.picture === false ? { include_screenshot: false } : { max_image_dimension: 0 }), max_elements: PARTS, timeout_ms: READ_MS, ...find })
+    const look = () => driver.call('get_window_state', { ...w.at, ...(noPicture(a) ? { include_screenshot: false } : { max_image_dimension: 0 }), max_elements: PARTS, timeout_ms: READ_MS, ...find })
     const silent = () => SILENT.test(r.structuredContent?.tree_markdown ?? r.content?.find((c) => c.type === 'text')?.text ?? '')
     let r = await look()
     if (!r.isError && !seen.has(w.id) && !silent()) {
@@ -186,8 +188,8 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     let text = tidy(tree)
     const cut = text.length > MAX_READ
     if (cut) text = text.slice(0, text.lastIndexOf('\n', MAX_READ))
-    text = silent() ? '(This window does not tell its parts. Use positions in the picture.)' : `${text}${cut || s.truncated ? '\n(There are more parts. Use find.)' : ''}`
-    return a.picture === false ? { text } : { text, picture: picture(w, r) }
+    text = silent() ? `(This window does not tell its parts.${pictures ? ' Use positions in the picture.' : ' There are no pictures of this computer either.'})` : `${text}${cut || s.truncated ? '\n(There are more parts. Use find.)' : ''}`
+    return noPicture(a) ? { text } : { text, picture: picture(w, r) }
   }
   /** A click opens a cell for editing, and Escape closes it again: it stays selected. */
   async function select(w, where) {
@@ -381,7 +383,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       if (!now) return without('Done. The window is closed now, or not shared any more.')
       if (now.minimized) return without('Done. The window is minimized now.')
       if (again && opened.length === 0) return { title: now.title, app: now.app, ...(note ? { note } : {}), ...(await read({ ...find(id), id }, again)) }
-      if (a.picture === false) return without('Done.')
+      if (noPicture(a)) return without(pictures ? 'Done.' : 'Done. There are no pictures of this computer: use computer_read to see what changed.')
       if (r.isError) return without('Done, but there is no new picture. Call computer_read.')
       return { title: now.title, app: now.app, ...(note ? { note } : {}), picture: picture({ ...now, id }, r) }
     } finally {

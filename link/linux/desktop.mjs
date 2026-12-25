@@ -17,9 +17,9 @@ export function unquote(printed) {
   const names = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', a: '\x07' }
   return text.replace(/\\(?:u([0-9a-f]{4})|U([0-9a-f]{8})|([\s\S]))/g, (_, u, U, c) => (c === undefined ? String.fromCodePoint(parseInt(u ?? U, 16)) : names[c] ?? c))
 }
-const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()
+export const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()
 
-function programOf(pid) {
+export function programOf(pid) {
   try { return basename(readlinkSync(`/proc/${pid}/exe`)).replace(/ \(deleted\)$/, '') } catch { /* a sandboxed app */ }
   try { return readFileSync(`/proc/${pid}/comm`, 'utf8').trim() } catch { return null }
 }
