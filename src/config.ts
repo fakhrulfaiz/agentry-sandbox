@@ -38,6 +38,8 @@ export interface SandboxConfig {
   /** Whose sandboxes the page shows to somebody signed in with an admin key; null: nobody's, they only manage the service. */
   adminOwner: string | null
   defaultOwner: string | null
+  /** For places of others only (E2B, Daytona): no Docker of this computer is looked for or offered. */
+  hostedOnly: boolean
   /** Folder of the sandboxes that run on this computer without a container; null: that place is not offered. */
   thisComputerDir: string | null
   /** Accepted API keys as `sha256:<64 hex>`; the plaintext key is never stored. */
@@ -174,11 +176,14 @@ export function loadConfig(env: Env): SandboxConfig {
   if (adminKeyHashes.some((k) => apiKeyHashes.includes(k))) throw new ConfigError('AGENTRY_SANDBOX_ADMIN_KEYS must differ from AGENTRY_SANDBOX_API_KEYS')
   const secret = required(env, 'AGENTRY_SANDBOX_SECRET')
   if (Buffer.byteLength(secret) < 32) throw new ConfigError('AGENTRY_SANDBOX_SECRET must be at least 32 bytes')
-  const host = env.DOCKER_HOST?.trim()
+  const hostedOnly = oneOf(env, 'AGENTRY_SANDBOX_HOSTED_ONLY', ['on', 'off'] as const, 'off') === 'on'
+  // Nothing answers there, so no Docker of this computer is ever used.
+  const host = hostedOnly ? 'tcp://127.0.0.1:1' : env.DOCKER_HOST?.trim()
   return {
     port: integer(env, 'AGENTRY_SANDBOX_PORT', 3090),
     publicUrl: webUrl(env, 'AGENTRY_SANDBOX_PUBLIC_URL'),
     databaseUrl,
+    hostedOnly,
     defaultOwner: env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     adminOwner: env.AGENTRY_SANDBOX_ADMIN_OWNER?.trim() || env.AGENTRY_SANDBOX_DEFAULT_OWNER?.trim() || null,
     thisComputerDir: oneOf(env, 'AGENTRY_SANDBOX_THIS_COMPUTER', ['on', 'off'], 'off') === 'on' ? join(env.AGENTRY_SANDBOX_DATA_DIR?.trim() || join(homedir(), '.agentry-sandbox'), 'this-computer') : null,
