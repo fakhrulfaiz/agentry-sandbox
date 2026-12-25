@@ -53,6 +53,8 @@ function draw() {
   at('dot').className = state.state === 'connected' ? 'on' : ''
   at('where').textContent = state.state === 'connected' ? `Connected to ${state.address}` : state.address ? `Connecting to ${state.address}…` : 'Not connected'
   at('note').textContent = state.note
+  at('paused').hidden = !state.paused
+  at('escape').hidden = !state.escape || state.paused || state.shared.length === 0
   at('stop').disabled = state.shared.length === 0
   at('front').checked = state.front === true
   at('paste').checked = state.paste
@@ -97,6 +99,7 @@ at('restart').onclick = () => void link.update()
 at('leave').onclick = () => void link.leave()
 at('keys').onclick = () => void link.keys()
 at('stop').onclick = () => void link.stop()
+at('resume').onclick = () => void link.resume()
 at('front').onchange = () => void link.front(at('front').checked)
 at('control').onchange = () => void link.control(at('control').checked)
 at('paste').onchange = () => void link.paste(at('paste').checked)

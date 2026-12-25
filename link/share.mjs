@@ -3,9 +3,11 @@
 // (acting.mjs, driver.mjs), what a person may do from the page (control.mjs, hands.mjs, sealed.mjs), the connection
 // (connection.mjs), the capture (capture/) and the window with the list (ui/). What differs by system is in windows-side.mjs
 // and linux/side.mjs.
+import { appendFile } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createActing, Refused } from './acting.mjs'
+import { onEscapeTwice } from './escape.mjs'
 import { createConnection } from './connection.mjs'
 import { createControl } from './control.mjs'
 import { createDriver } from './driver.mjs'
@@ -18,6 +20,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const STOP_KEYS = 'Control+Alt+S'
 const LOOK_MS = 1_000
 const MOST_LOGGED = 200
+/** A file for how long the parts of each action took, one line of JSON for each (`scripts/link-times.mjs`). Only times. */
+const TIMES = process.env.AGENTRY_LINK_TIMES
 /** Where a person cannot control a window from the page. */
 const NO_CONTROL = { heard() {}, gone() {}, stop() {}, clear() {}, pause() {} }
 
@@ -32,7 +36,7 @@ export class CannotShare extends Error {}
  *   ownConnection?: boolean,
  *   connect?(address: string, code: string): Promise<string | undefined>,
  *   onLeave?(): void, onRemoved?(): void,
- *   onChange?(now: { shared: number, watched: boolean, busy: boolean, controlled: boolean, state: string, note: string }): void,
+ *   onChange?(now: { shared: number, watched: boolean, busy: boolean, controlled: boolean, paused: boolean, state: string, note: string }): void,
  *   update?(): string | undefined, install?(): void,
  *   side?: object,
  * }} o `ownConnection`: the program connects by itself, so the window has no address and code. `side`: for tests.
@@ -60,6 +64,10 @@ export async function createSharing({
   let over = false
   /** The window an agent is using right now. */
   let busyWith
+  /** The person pressed Escape twice. The windows stay ticked, but no agent uses them. */
+  let paused = false
+  /** Ends listening for that. */
+  let deaf
   /** What agents did, newest first. Kept only while the app runs, and never the text they typed. */
   let did = []
 
@@ -104,7 +112,14 @@ export async function createSharing({
       if (what) did = [{ at: Date.now(), ...what }, ...did].slice(0, MOST_LOGGED)
       tell()
     },
+    ...(TIMES ? { onTook: (took) => appendFile(TIMES, `${JSON.stringify({ at: Date.now(), ...took })}\n`, () => {}) } : {}),
   })
+  function pause(on) {
+    if (on === paused || (on && shares.list().length === 0)) return
+    paused = on
+    acting.pause(on, shares.list().map((w) => w.id))
+    tell()
+  }
   async function act({ ask, window, action }) {
     const to = connection
     let answer
@@ -265,6 +280,12 @@ export async function createSharing({
     const on = shares.list().length > 0
     if (on && !globalShortcut.isRegistered(STOP_KEYS)) globalShortcut.register(STOP_KEYS, stop)
     if (!on) globalShortcut.unregister(STOP_KEYS)
+    if (on && side.escape) deaf ??= onEscapeTwice({ electron, run: () => pause(true) })
+    if (!on) {
+      deaf?.()
+      deaf = undefined
+      pause(false)
+    }
     tell()
   }
   function stop() {
@@ -336,13 +357,14 @@ export async function createSharing({
     void ui.loadFile(join(HERE, 'ui', 'index.html'))
   }
   const view = () => ({
+    paused, escape: side.escape === true,
     state, note: note || problem, brand, own: ownConnection, update: update(), address: connected?.label ?? connected?.origin, watched: watching.ids(), busyWith, did, controlled: controlled?.window, ...keep.settings(),
     ...(hands ? { control: mayControl } : {}), front: side.mayFront === undefined ? keep.settings().front : undefined, keys: side.keys?.(), limited: side.limited === true,
     shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
   })
   function tell() {
     if (ui && !ui.isDestroyed()) ui.webContents.send('state', view())
-    onChange({ shared: shares.list().length, watched: watching.ids().length > 0, busy: Boolean(busyWith), controlled: Boolean(controlled), state, note: note || problem })
+    onChange({ shared: shares.list().length, watched: watching.ids().length > 0, busy: Boolean(busyWith), controlled: Boolean(controlled), paused, state, note: note || problem })
   }
   /** Every window that can be shown now, but never this app's own. */
   async function windows() {
@@ -370,6 +392,7 @@ export async function createSharing({
   })
   answers('untick', (id) => shares.untick(id))
   answers('stop', stop)
+  answers('resume', () => pause(false))
   answers('update', () => install())
   answers('keys', async () => { note = (await side.allowKeys?.()) ?? ''; tell() })
   answers('front', (on) => { keep.set({ front: on === true }); tell() })
@@ -383,12 +406,13 @@ export async function createSharing({
 
 
   return {
-    show, stop, open, leave, view, tell,
+    show, stop, pause, open, leave, view, tell,
     /** Ends everything; nothing is shared any more. */
     close() {
       over = true
       clearInterval(looking)
       clearInterval(follow)
+      deaf?.()
       control.stop()
       acting.stop()
       connection?.close()

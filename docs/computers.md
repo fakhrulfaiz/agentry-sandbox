@@ -51,6 +51,7 @@ Your mouse and keyboard now work in that window, with the real mouse of the lapt
 
 ## Stop
 
+- **Press Esc twice** (Windows) to stop agents within a second, in any program. Your windows stay ticked. Press **Let agents go on** in the app or its tray menu when you want them back. Only your own keyboard counts: agents press Escape too, and that stops nothing.
 - **Stop sharing** in the app, in its tray menu or on the page unticks everything, and breaks off what an agent is doing. Ctrl+Alt+S does the same while a window is shared.
 - Closing the app's window does not stop it; it stays in the tray. **Quit** in the tray menu does.
 - **Remove** on the page, or **Disconnect** in the app, ends the connection. You need a new code to connect again.
@@ -84,6 +85,7 @@ What is different from Windows:
 | A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
 | Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
 | Terminals | You are warned | Never offered |
+| Stop agents, windows stay shared | Esc twice | Not yet |
 | Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop`, which you can put on a keyboard shortcut in GNOME's settings |
 | Updates | By itself, when signed | Install the newer `.rpm` |
 

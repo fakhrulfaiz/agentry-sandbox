@@ -24,7 +24,7 @@ async function run() {
   }
   const keep = createKeep({ dir: app.getPath('userData'), safeStorage })
   const connected = keep.read()
-  let now = { shared: 0, watched: false, busy: false, controlled: false }
+  let now = { shared: 0, watched: false, busy: false, controlled: false, paused: false }
   /** Only in a signed, installed copy. */
   let update
 
@@ -34,13 +34,14 @@ async function run() {
   const tray = new Tray(plain)
   let drawn = ''
   function drawTray() {
-    const next = JSON.stringify([now.shared, now.watched, now.busy, now.controlled])
+    const next = JSON.stringify([now.shared, now.watched, now.busy, now.controlled, now.paused])
     if (tray.isDestroyed() || next === drawn) return
     drawn = next
     tray.setImage(now.controlled ? taken : now.watched || now.busy ? busy : plain)
-    tray.setToolTip(now.controlled ? 'Agentry Link: somebody controls a window from the page' : now.busy ? 'Agentry Link: an agent is using a window' : now.watched ? 'Agentry Link: somebody is watching' : now.shared > 0 ? `Agentry Link: ${now.shared} shared` : 'Agentry Link: nothing is shared')
+    tray.setToolTip(now.paused ? 'Agentry Link: agents are stopped' : now.controlled ? 'Agentry Link: somebody controls a window from the page' : now.busy ? 'Agentry Link: an agent is using a window' : now.watched ? 'Agentry Link: somebody is watching' : now.shared > 0 ? `Agentry Link: ${now.shared} shared` : 'Agentry Link: nothing is shared')
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open', click: () => sharing.show() },
+      ...(now.paused ? [{ label: 'Let agents go on', click: () => sharing.pause(false) }] : []),
       { label: 'Stop sharing', enabled: now.shared > 0, click: () => sharing.stop(), accelerator: STOP_KEYS, registerAccelerator: false },
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() },

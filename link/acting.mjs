@@ -64,6 +64,7 @@ export function tidy(tree) {
 
 export class Refused extends Error {}
 const LEAVES = 'This key leaves the window, so it is not allowed.'
+const PAUSED = 'The person pressed Escape twice: no agent may use this computer until they allow it again. Stop here, and tell them what was done.'
 const HELD = 'The person has control of this computer right now. Wait, and read the window again after.'
 const whole = (n, from, to) => Number.isInteger(n) && n >= from && n <= to
 
@@ -87,9 +88,23 @@ export function parseKey(text) {
  *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
  * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
- * `pictures`: whether this system can take them.
+ * `pictures`: whether this system can take them. `onTook` gets how long each part of an action took.
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver: plain, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, onTook = () => {}, wait: sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+  /** How often and how long each kind of work was done in this action. Never what was read or typed. */
+  let took = {}
+  async function timed(what, run) {
+    const from = clock()
+    try { return await run() } finally {
+      const [times, ms] = took[what] ?? [0, 0]
+      took[what] = [times + 1, ms + clock() - from]
+    }
+  }
+  const driver = {
+    call: (name, args) => timed(name !== 'get_window_state' ? 'act' : args.include_accessibility_tree === false ? 'picture' : 'read', () => plain.call(name, args)),
+    stop: () => plain.stop(),
+  }
+  const wait = (ms) => timed('wait', () => sleep(ms))
   const noPicture = (a) => !pictures || a.picture === false
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
@@ -100,10 +115,13 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   /** The person controls a window by hand. Windows they may have changed have to be read again after. */
   let held = false
   let unread = new Set()
+  /** The person said stop; the windows stay shared. */
+  let paused = false
   /** The service waits a minute at most for one request. */
   let until = 0
 
   function find(id) {
+    if (paused) throw new Refused(PAUSED)
     if (held) throw new Refused(HELD)
     const w = target(id)
     if (!w) throw new Refused('There is no such shared window. Call computer_list.')
@@ -189,7 +207,8 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     const look = () => driver.call('get_window_state', { ...w.at, ...(noPicture(a) ? { include_screenshot: false } : { max_image_dimension: 0 }), max_elements: PARTS, timeout_ms: READ_MS, ...find })
     const silent = () => SILENT.test(r.structuredContent?.tree_markdown ?? r.content?.find((c) => c.type === 'text')?.text ?? '')
     let r = await look()
-    if (!r.isError && !seen.has(w.id) && !silent()) {
+    const asked = seen.has(w.id) || [...partsOf(r.structuredContent?.tree_markdown ?? '').values()].some((p) => p.kind === 'Cell')
+    if (!r.isError && !asked && !silent()) {
       await wait(AGAIN_MS)
       r = await look()
     }
@@ -222,20 +241,19 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     await select(w, cell(now, fresh, from))
     await enter(w, text)
     const missed = (after) => table.filter(([name, t]) => after.has(name) && t !== after.get(name).value && ['', before.get(name)?.value].includes(after.get(name).value))
-    for (let i = 0; i < 2 && clock() < until; i++) {
+    let after
+    for (let i = 0; ; i++) {
       await wait(SETTLE_MS)
-      const again = await reread(w)
-      const lost = missed(cells(again.now)).slice(0, 15)
-      if (lost.length === 0) break
-      for (const [name, t] of lost) {
+      after = cells((await reread(w)).now)
+      const lost = missed(after)
+      if (lost.length === 0 || i === 2 || clock() > until) break
+      for (const [name, t] of lost.slice(0, 15)) {
         if (clock() > until) break
         const { now: seenNow, read: r } = await reread(w)
         await select(w, cell(seenNow, r, name))
         await enter(w, t)
       }
     }
-    await wait(SETTLE_MS)
-    const after = cells((await reread(w)).now)
     const list = (names) => `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`
     const same = missed(after).map(([name]) => name)
     const hidden = table.map(([name]) => name).filter((name) => !after.has(name))
@@ -319,6 +337,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     let last
     for (;;) {
       await wait(SAME_MS)
+      if (paused) throw new Refused(PAUSED)
       const now = target(w.id)
       if (!now || now.minimized) return { now }
       const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
@@ -342,6 +361,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     for (const [i, s] of steps.entries()) {
       if (i > 0) {
         await wait(STEP_MS)
+        if (paused) throw new Refused(PAUSED)
         if (!target(id)) return rest(i, 'The window is closed now, or not shared any more.')
         if (unread.has(id)) return rest(i, 'The person used this computer by hand. Read the window again.')
         if (dialogs(id).some((d) => !before.has(d.id))) return rest(i, 'Look at what opened first.')
@@ -357,7 +377,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         did.push(what)
         if (more) told.push(more)
       } catch (e) {
-        if (i === 0 || !(e instanceof Refused)) throw e
+        if (i === 0 || paused || !(e instanceof Refused)) throw e
         return rest(i, `Step ${i + 1}: ${e.message}`)
       }
     }
@@ -369,6 +389,8 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     if (a.do !== 'read' && unread.has(id)) throw new Refused('The person used this computer by hand. Call computer_read first.')
     onAct(id)
     until = clock() + 40_000
+    const from = clock()
+    took = {}
     const did = []
     const log = () => { if (did.length > 0) onAct(id, { title: w.title, app: w.app, did: did.splice(0).join(', ') }) }
     try {
@@ -406,15 +428,20 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     } finally {
       log()
       onAct(undefined)
+      onTook({ do: String(a.do), ms: clock() - from, ...took })
     }
   }
   return {
     /** Does one thing after the other. Throws `Refused` with words for the agent. */
     act(id, action) {
       const mine = round
-      const run = last.then(() => {
-        if (mine !== round) throw new Refused('The person stopped sharing.')
-        return one(id, action)
+      const run = last.then(async () => {
+        if (mine !== round) throw new Refused(paused ? PAUSED : 'The person stopped this.')
+        try {
+          return await one(id, action)
+        } catch (error) {
+          throw paused ? new Refused(PAUSED) : error
+        }
       })
       last = run.catch(() => {})
       return run
@@ -429,6 +456,16 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       let over = false
       await Promise.race([last.then(() => { over = true }), wait(GRACE_MS)])
       if (!over && mine === round) driver.stop()
+    },
+    /** Stops agents at once, until `pause(false)`. The windows stay shared, and have to be read again after. */
+    pause(on, windows = []) {
+      if (on === paused) return
+      paused = on
+      if (!on) return
+      round += 1
+      unread = new Set([...unread, ...windows])
+      seen = new Map()
+      plain.stop()
     },
     /** Breaks off what runs, and drops what waits. */
     stop() {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createActing, parseKey, Refused, tidy } from '../acting.mjs'
+import { createTwice, realKey } from '../escape.mjs'
 import { createQuiet } from '../quiet.mjs'
 import { createShares } from '../shares.mjs'
 
@@ -206,6 +207,13 @@ test('a table goes cell by cell, and what Excel lost is typed again or told', as
   const { note } = await acting.act(id, { do: 'type', part: 2, text: '1\t2\na\tb\nlast' })
   assert.deepEqual(x.values, { A1: '1', B1: '2', A2: 'a', A3: 'last' })
   assert.match(note, /did not change, check them: B2\. Not checked, because not in view: A3\./)
+  // Nothing lost: read once before and once after.
+  const y = excel([])
+  const well = setUp({ answer: y.answer })
+  await well.acting.act(well.id, { do: 'read' })
+  well.calls.length = 0
+  await well.acting.act(well.id, { do: 'type', part: 2, text: '1\t2', picture: false })
+  assert.equal(well.calls.filter(([n, a]) => n === 'get_window_state' && a.include_accessibility_tree !== false).length, 2)
 })
 
 test('the list an agent reads is short, and keeps names, values and numbers', () => {
@@ -273,4 +281,35 @@ test('an agent waits while the person uses mouse and keyboard, and its own input
   assert.equal(did, after)
   await createQuiet({ idle: () => undefined }).run(async () => { did = -1 })
   assert.equal(did, -1)
+})
+
+test('Escape twice stops agents in the middle of steps, until the person allows them again', async () => {
+  const x = setUp({ answer: (name) => { if (name === 'press_key') x.acting.pause(true, [x.id]) } })
+  const { acting, shares, calls, id, broken } = x
+  await acting.act(id, { do: 'read' })
+  const running = acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'Tab' }, { do: 'type', text: 'a' }] })
+  const waiting = acting.act(id, { do: 'type', text: 'b' })
+  await assert.rejects(running, /pressed Escape twice/)
+  await assert.rejects(waiting, /pressed Escape twice/)
+  await assert.rejects(acting.act(id, { do: 'read' }), /pressed Escape twice/)
+  assert.deepEqual([broken(), acts(calls).map(([n]) => n), shares.list().length], [1, ['press_key'], 1])
+  acting.pause(false)
+  await assert.rejects(acting.act(id, { do: 'type', text: 'c' }), /computer_read first/)
+  await acting.act(id, { do: 'read' })
+  await acting.act(id, { do: 'type', text: 'c' })
+})
+
+test('only two presses of Escape by a real keyboard count, close together', () => {
+  let time = 0, ran = 0
+  const twice = createTwice({ run: () => { ran++ }, clock: () => time })
+  const press = (key, after = 100) => { time += after; twice({ key, up: false }); twice({ key, up: true }) }
+  press(0x1b, 1000); press(0x1b, 900); press(0x41); press(0x1b)
+  time += 1000
+  for (let i = 0; i < 5; i++) twice({ key: 0x1b, up: false })
+  assert.equal(ran, 0)
+  twice({ key: 0x1b, up: true })
+  press(0x1b, 1000); press(0x1b); press(0x1b)
+  assert.equal(ran, 1)
+  const raw = (device) => { const b = Buffer.alloc(40); b.writeUInt32LE(1, 0); b.writeBigUInt64LE(device, 8); b.writeUInt16LE(1, 26); b.writeUInt16LE(0x1b, 30); return b }
+  assert.deepEqual([realKey(raw(0n)), realKey(raw(65_599n))], [undefined, { key: 0x1b, up: true }])
 })

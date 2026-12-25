@@ -4,7 +4,7 @@ import { createHands, idleFor } from './hands.mjs'
 
 export function windowsSide({ electron: { desktopCapturer }, newDriver }) {
   return {
-    look, dialogsOf, clipboard, idleFor, hands: createHands(), video: true, pictures: true,
+    look, dialogsOf, clipboard, idleFor, hands: createHands(), video: true, pictures: true, escape: true,
     driver: (onEnd) => newDriver({ onEnd }),
     /** Every window that can be shown now. */
     async windows() {
