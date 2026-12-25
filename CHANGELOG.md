@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-25: Agentry Link: what shares windows is now `link/share.mjs`, which Agentry's desktop app uses too. The app has not changed for you. It can also connect to an address of Agentry itself, which passes the connection on, so the sandbox service can stay private.
 - 2026-12-25: **A key says whose it is.** `GET /v1/me` answers whether a key is a service key or one user's access key. A service key can make, list and revoke access keys for the user it names (`/v1/keys`), so that Agentry can give a person's own computer a key of theirs; before, only the admin key could. The admin page lists them too.
 - 2026-12-25: **Agentry can use windows of a person's own computer.** `/mcp` takes the service key together with `X-Agentry-Owner`, as `/v1` does. A code for a computer comes with the `address` to connect to, when `AGENTRY_SANDBOX_PUBLIC_URL` is set. `computer_*` tools say on which computer they acted.
 - 2026-12-25: **Agents use every app of a desktop by name, not only the browser.** `desktop_read` gives the parts of the window in front, and `desktop_click` and `desktop_type` take a part or its words. The desktop image has the CUA driver (MIT) for reading; the clicks are still those of the real pointer that you can watch. Needs a desktop made with the new image; older ones work as before.

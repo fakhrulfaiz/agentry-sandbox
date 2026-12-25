@@ -17,22 +17,16 @@ import { createKeep } from '../keep.mjs'
 import { createShares } from '../shares.mjs'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
-import { createLimitedDesktop, createPartsOnly, windowsOf } from './limited.mjs'
+import { createPartsOnly } from './limited.mjs'
 import { toPicture } from './picture.mjs'
+import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DRIVER = join(HERE, '..', 'driver', 'cua-driver')
 const HELPER = join(HERE, '..', 'driver', 'wayland-helper', 'install.sh')
-const CONFIG = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-/** Written by the driver when the person has allowed keys and the mouse. */
-const ALLOWED = join(CONFIG, 'cua-driver', 'libei-persistent.token')
 const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
 const UUID = 'winrects@cua'
 const LOOK_MS = 1_000
-/** The newest GNOME the driver's helper runs in. In 50 it ended whole sessions, so it is not used there. */
-const NEWEST_GNOME = 49
-/** Keys GNOME takes for itself with Alt: menus, the box that runs a command, moving and closing up windows. */
-const ALT_KEYS = new Set(['space', 'f1', 'f2', 'f6', 'f7', 'f8', 'f9', 'f10'])
 
 const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
 const say = (...lines) => console.log(lines.join('\n'))
@@ -45,9 +39,7 @@ let limited = false
 const HOME = join(CONFIG, 'agentry-link', 'driver')
 const newDriver = (onEnd) => {
   mkdirSync(HOME, { recursive: true })
-  // The driver's drawn cursor is a window over the whole screen on X11, and once took the person's mouse and keyboard on
-  // some computers (OpenMausBot issue 345). The lines in this terminal say what an agent does.
-  return createDriver({ path: DRIVER, home: HOME, args: ['--no-overlay'], onEnd })
+  return createDriver({ path: DRIVER, home: HOME, args: DRIVER_ARGS, onEnd })
 }
 
 function running() {
@@ -62,18 +54,14 @@ async function ready({ settingUp = false } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 22) stop('Agentry Link needs Node 22 or newer.')
   if (process.platform !== 'linux') stop('This is Agentry Link for Linux.')
   if (!existsSync(DRIVER)) stop('The CUA driver is missing. Install Agentry Link again.')
-  if (!process.env.DBUS_SESSION_BUS_ADDRESS || !(process.env.WAYLAND_DISPLAY || process.env.DISPLAY)) stop('Start this in a terminal on the desktop, not over SSH.')
-  if (await desktop.helper()) return
-  let gnome
-  try { gnome = Number(/(\d+)/.exec(execFileSync('gnome-shell', ['--version'], { encoding: 'utf8' }))?.[1]) } catch { /* not GNOME */ }
-  if (!gnome) stop('Agentry Link for Linux needs the GNOME desktop.')
-  if (gnome > NEWEST_GNOME) {
-    limited = true
-    desktop = createLimitedDesktop({ list: windowsOf(newDriver(() => {})) })
-    return say(`This computer has GNOME ${gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
-      'A program is in the list only while it has one window open.')
-  }
-  if (!settingUp) stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+  const found = await findDesktop(newDriver)
+  if (found.problem === 'no-desktop') stop('Start this in a terminal on the desktop, not over SSH.')
+  if (found.problem === 'not-gnome') stop('Agentry Link for Linux needs the GNOME desktop.')
+  if (found.problem === 'no-helper') return settingUp || stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+  desktop = found.desktop
+  limited = found.limited
+  if (limited) say(`This computer has GNOME ${found.gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
+    'A program is in the list only while it has one window open.')
 }
 
 /** Takes the helper out of one of the two lists of GNOME. */
@@ -151,13 +139,8 @@ async function run() {
     mayPaste: () => keep.settings().paste,
     // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
     clipboard: () => undefined,
-    leaves: (key, modifiers) => modifiers.includes('alt') && ALT_KEYS.has(key),
-    /** Linux does not say which window opened another, so nothing is shared by itself, as dialogs are on Windows. */
-    dialogs: (id) => {
-      const of = shares.list().find((w) => w.id === id)
-      const mine = new Set(shares.list().map((w) => w.handle))
-      return desktop.list().filter((w) => of && w.title && !mine.has(w.handle)).map((w) => ({ id: `other-${w.handle}`, title: '', shared: false }))
-    },
+    leaves,
+    dialogs: (id) => otherWindows(desktop, shares.list(), id),
     onAct(_window, what) { if (what) note(`Agent, in ${plain(what.app)}: ${plain(what.did)}`) },
   })
 
