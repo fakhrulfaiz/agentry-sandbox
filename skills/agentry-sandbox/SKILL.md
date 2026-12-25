@@ -9,10 +9,17 @@ The `sandbox_*` tools give you Linux computers for commands and files. The `desk
 
 **Which one? Decide this first:**
 
-- They say "my computer", "my laptop", "my screen", "my window", "my Excel" or "the window I shared" → `computer_list`, then the other `computer_*` tools. Also when they say it as "use agentry sandbox in my computer": that is the name of the service, not a wish for a desktop.
+- They say "my computer", "my laptop", "my desktop", "my PC", "my screen", "my window", "my Excel" or "the window I shared" → `computer_list`, then the other `computer_*` tools. Also when they say it as "use agentry sandbox in my computer": that is the name of the service, not a wish for a desktop.
 - The window they need is not in the list? Say so and ask them to tick it in Agentry Link. **Do not start a desktop instead.**
-- They name no computer → a desktop, or `sandbox_*` for commands and files.
+- They name no computer, or say "a desktop" → a sandbox desktop, or `sandbox_*` for commands and files.
 - Not sure? Ask.
+- **Say which one you use before the first action:** "I'll do this in a separate sandbox desktop" or "I'll use the Excel window on your laptop". They can then stop you in time.
+
+| | Sandbox desktop (`desktop_*`) | Their computer (`computer_*`) |
+|---|---|---|
+| What it is | A separate Linux machine | The real one, with their files and accounts |
+| A mark looks like | `w1000003-4f2a91bc`, `57-3fa2` | `206` |
+| You address it by | `id` (`sbx_...`) | `window` (`win_...`) |
 
 No such tools? The service is not connected. Tell the person to run this in the folder of Agentry Sandbox, and to start a new chat:
 
@@ -41,7 +48,11 @@ The first time, the page asks them to sign in. For a window without tabs, if the
 
 - **Look first.** Every action gives you a new picture. Read it before the next action: positions are pixels in the last picture.
 - **Open pages with `desktop_open` and a `url`**, not by typing into the address bar. If the page is still loading, call `desktop_screenshot` again.
-- **In the browser, use names, not positions.** `desktop_read` gives the page as words, each part with a mark such as `[57-3fa2]`. Then `desktop_click` with `part`, or with `name` ("Save"), and `desktop_type` with the field and the text. Use positions only for other apps, or for what the page does not tell.
+- **Use names, not positions,** in the browser and in other apps. `desktop_read` gives the window in front as words, each part with a mark such as `[w1000003-4f2a91bc]` or, on a web page, `[57-3fa2]`. Then `desktop_click` with `part`, or with `name` ("Save"), and `desktop_type` with the field and the text. Use positions only for what the app does not tell.
+- **Read what the answer says:** "A window opened", "Nothing on the screen changed". Nothing changed? Then it did not work: do not go on as if it had.
+- **"Not done: the screen has changed"** comes with the picture of now. Look at it and decide again. The same click a second time goes through when only the picture differs, such as over a video.
+- Small text? `desktop_zoom`.
+- An older desktop says that it cannot read apps: use positions there, or make a new one.
 - **Do several things with one `desktop_steps`** when you know them already: type into two fields, click Save, `read` as the last. It is much faster than one call each.
 - **Use `sandbox_exec` for everything that is not about the screen:** files, installs, servers, tests. It is faster and more exact. A program with a window needs `DISPLAY=:99`.
 - To look at a server that runs in the desktop, open `http://localhost:<port>`. It cannot reach servers on the person's own computer.

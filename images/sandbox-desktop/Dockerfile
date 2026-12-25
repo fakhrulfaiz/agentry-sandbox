@@ -35,6 +35,7 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tigervnc-standalone-server openbox imagemagick x11-utils xdotool fonts-dejavu-core \
       ffmpeg tint2 xfce4-terminal pcmanfm mousepad adwaita-icon-theme websockify \
+      dbus at-spi2-core libatk-adaptor libgail-common \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/.X11-unix /etc/agentry /usr/local/lib/agentry \
  && chmod 1777 /tmp/.X11-unix \
@@ -42,6 +43,22 @@ RUN apt-get update \
  && printf 'export DISPLAY=:99\n' > /etc/profile.d/agentry-display.sh \
  && printf '\nexport DISPLAY=:99\n' >> /home/agent/.bashrc \
  && chown agent:agent /home/agent/.bashrc
+
+# The CUA driver (MIT, https://github.com/trycua/cua): reads the names of buttons and fields in apps. One fixed version, checked.
+ARG CUA_DRIVER_VERSION=0.85.0
+RUN set -e; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) arch=x86_64; sha=c4923535c44a171b6e688c4bcbda0ab104b928470b47de81828d83fd114b3880 ;; \
+      arm64) arch=arm64; sha=1f2a4c2338b13534322f272e9e0a94f5efec5d5d10f358046a6947168e9eb54a ;; \
+    esac; \
+    release="cua-driver-rs-v${CUA_DRIVER_VERSION}"; dir=/usr/local/lib/agentry/driver; mkdir -p "$dir"; \
+    curl -fsSL --retry 3 -o /tmp/driver.tgz "https://github.com/trycua/cua/releases/download/${release}/cua-driver-rs-${CUA_DRIVER_VERSION}-linux-${arch}-cli.tar.gz"; \
+    echo "$sha  /tmp/driver.tgz" | sha256sum -c --quiet; \
+    tar xzf /tmp/driver.tgz -C "$dir" --no-same-owner cua-driver LICENSE THIRD_PARTY_NOTICES.md; rm /tmp/driver.tgz; \
+    "$dir/cua-driver" --version
+
+# The file manager as a list: only there it tells where each file is, so that an agent can click one by its name.
+RUN sed -i 's/^view_mode=.*/view_mode=list/' /etc/xdg/pcmanfm/default/pcmanfm.conf && grep -q '^view_mode=list' /etc/xdg/pcmanfm/default/pcmanfm.conf
 
 # Google Chrome, the desktops' default browser, baked in on amd64 so its first launch downloads nothing (arm64 has no
 # Chrome build; Edge, Brave and Firefox still install on demand). chromium-agentry uses it when present.
@@ -53,7 +70,7 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
     fi
 
 COPY screen-server.mjs /usr/local/lib/agentry/screen-server.mjs
-COPY desktop-mcp.mjs secret-typing.mjs recording.mjs /usr/local/lib/agentry/
+COPY desktop-mcp.mjs secret-typing.mjs recording.mjs apps.mjs looks.mjs /usr/local/lib/agentry/
 COPY tint2rc /usr/local/lib/agentry/tint2rc
 COPY chromium-agentry firefox-agentry chromium-keep vnc-keep /usr/local/bin/
 COPY agentry-browser.desktop agentry-firefox.desktop /usr/local/share/applications/
@@ -67,4 +84,4 @@ RUN chmod 0755 /etc/agentry/on-start /usr/local/bin/chromium-agentry /usr/local/
 # Repeat the standard labels so the Providers page lists this image's software.
 LABEL org.agentry.runtimes="{\"node\":\"${NODE_VERSION}\",\"pnpm\":\"${PNPM_VERSION}\",\"python\":\"3.11\"}" \
       org.agentry.python-packages="numpy pandas python-dateutil python-docx python-pptx openpyxl Pillow lxml XlsxWriter" \
-      org.agentry.tools="git curl jq build-essential sudo chromium playwright-mcp tigervnc-standalone-server openbox imagemagick xdotool ffmpeg tint2 xfce4-terminal pcmanfm mousepad websockify"
+      org.agentry.tools="git curl jq build-essential sudo chromium playwright-mcp tigervnc-standalone-server openbox imagemagick xdotool ffmpeg tint2 xfce4-terminal pcmanfm mousepad websockify cua-driver"

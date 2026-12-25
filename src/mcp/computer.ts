@@ -34,7 +34,7 @@ const DY = { type: 'integer', minimum: -20, maximum: 20, description: 'Turns of 
 export const COMPUTER_TOOLS: Tool[] = [
   {
     name: 'computer_list',
-    description: "List the person's own computers and the windows they share from each. Call this first when they say \"my computer\", \"my laptop\", \"my screen\", \"my window\" or \"my Excel\". This is their real computer, not a sandbox: without such words use a desktop. A window with `belongs_to` is a dialog of that window.",
+    description: "List the person's own computers and the windows they share from each. Call this first when they say \"my computer\", \"my laptop\", \"my desktop\", \"my PC\", \"my screen\", \"my window\" or \"my Excel\". This is their real computer, not a sandbox: without such words use a sandbox desktop. A window with `belongs_to` is a dialog of that window.",
     inputSchema: schema({}),
     run: async (api) => {
       const computers = (await api.computers()).map((c) => ({ name: c.name, connected: c.connected, windows: c.windows.map(({ parent, minimized, ...w }) => ({ ...w, ...(minimized ? { minimized } : {}), ...(parent ? { belongs_to: parent } : {}) })) }))
@@ -43,8 +43,8 @@ export const COMPUTER_TOOLS: Tool[] = [
       return { computers }
     },
   },
-  tool('read', "Read a shared window: its parts as text, each with a number in brackets, and a picture. Do this first, and again when the window has changed a lot.", { find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words. For a window with very many parts.' } }),
-  tool('click', 'Click in a shared window: a part by its number, or a position in the last picture. Gives a new picture; the numbers stay good until you read again.', CLICK),
+  tool('read', "Read a window of the person's own computer: its parts as text, each with a number in brackets, and a picture. Do this first, and again when the window has changed a lot.", { find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words. For a window with very many parts.' } }),
+  tool('click', 'Click in a window of the person\'s own computer: a part by its number, or a position in the last picture. Gives a new picture; the numbers stay good until you read again.', CLICK),
   tool('type', 'Type text into a part of a shared window, or without part where the cursor is. It is added to what the field has; with replace, it takes the place of that. In a spreadsheet, give the number of a cell: its content is replaced and entered. Fill a whole table with one call: a tab between cells, a new line between rows, at most 120 cells. Never type passwords; the person does that.', TYPE, ['text']),
   tool('key', 'Press a key or a combination in a shared window, such as Return, Tab, Escape, ctrl+s or ctrl+shift+Tab. ctrl+v pastes only what you copied yourself, unless the person allows more.', KEY, ['key']),
   tool('scroll', 'Scroll in a shared window. dy above 0 scrolls down, below 0 up. Give a position when only a part of the window scrolls.', { dy: DY, x: CLICK.x, y: CLICK.y }, ['dy']),

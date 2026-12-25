@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 2026-12-25: **Agents use every app of a desktop by name, not only the browser.** `desktop_read` gives the parts of the window in front, and `desktop_click` and `desktop_type` take a part or its words. The desktop image has the CUA driver (MIT) for reading; the clicks are still those of the real pointer that you can watch. Needs a desktop made with the new image; older ones work as before.
+- 2026-12-25: **An old click is refused.** When another window has come up, or the screen has changed at that place since the agent's last picture, nothing is clicked or typed and the agent gets the picture of now. The same click again goes through when only the picture differs, such as over a video.
+- 2026-12-25: Actions on a desktop say what they did: "A window opened: Save As", "Nothing on the screen changed". New tool `desktop_zoom` for small text. The file manager opens as a list.
+- 2026-12-25: **Agents mix up a desktop and your own computer less often.** The tools, the greeting of `/mcp` and the skill describe them as two different machines, "my desktop" and "my PC" mean yours, and `desktop_start` says so when you share windows of your own.
+- 2026-12-25: `scripts/desktop-score.mjs`: twelve small jobs on a desktop, each checked by a program, to compare agents or changes. See [`docs/development.md`](docs/development.md).
+
 - 2026-12-25: **The page: a left panel you can make wider, and icons instead of text buttons.** Drag the panel's edge or use the arrow keys on it (256 to 336 pixels, remembered by the browser). Network log, Snapshot, Keep running, Edit, Delete, Full screen, Sign out and others are icons with their name on hover.
 - 2026-12-25: **Agentry Link works on GNOME 50, in a limited way** (Fedora 44). Agents read a window, press its buttons and fill its fields; there are no pictures, keys or mouse, because the driver's extension ended whole sessions there and is not used. A program can be shared only while it has one window open. Before, Link refused to start. See [`docs/computers.md`](docs/computers.md#gnome-50-and-newer).
 - 2026-12-25: **E2B and Daytona no longer need Docker beside the service.** What a hosted sandbox needs (envd for Daytona, the helper of Agentry's chats for both) comes from the public registry, checked against its digest. A sandbox downloads the helper itself; one without internet or `curl` gets it from the service. Before, chats could not run in E2B or Daytona sandboxes of a service without Docker.

@@ -20,9 +20,12 @@ beforeEach(async () => {
   page = { loader: 'L1', names: ['Save', 'Remove', 'Remove'], focus: true, covered: false, asked: [] }
   // The image's tools: every call is noted in the picture it gives back.
   writeFileSync(join(dir, 'server.mjs'), `import { createInterface } from 'node:readline'
-    const did = []
+    const did = [], APP = process.env.APP === '1'
     createInterface({ input: process.stdin }).on('line', (l) => { const { id, params: { name, arguments: a } } = JSON.parse(l)
       if (a.key === 'bad') return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'Invalid arguments' }] } }))
+      if (name === 'read') return console.log(JSON.stringify({ id, result: APP ? { content: [{ type: 'text', text: 'w1 app' }], _meta: { browser: false } } : { content: [{ type: 'text', text: 'The browser is in front.\\n\\nOther windows: w2 "a.txt"' }], _meta: { browser: true } } }))
+      if (!APP && (a.name || a.part)) return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'The browser is in front.' }], _meta: { browser: true } } }))
+      if (a.x === 999) return console.log(JSON.stringify({ id, result: { isError: true, content: [{ type: 'text', text: 'Not done: changed.' }, { type: 'image', data: '["now"]', mimeType: 'image/jpeg' }] } }))
       if (name !== 'screenshot') did.push([name, a, 'AGENTRY_JOB' in process.env])
       console.log(JSON.stringify({ id, result: { content: [{ type: 'image', data: JSON.stringify(did), mimeType: 'image/jpeg' }] } })) })`)
   web = http.createServer((req, res) => {
@@ -85,4 +88,15 @@ it('does steps in order and says where they ended', async () => {
   expect(r.did.map((d) => (d as unknown[])[0])).toEqual(['click', 'key', 'type'])
   expect(r.note).toBe('Only the first 2 of 4 steps were done. Step 3: Invalid arguments')
   expect((await run([{ do: 'key', key: 'bad' }])).problem).toBe('Invalid arguments')
+})
+
+it('leaves the parts of another app to the image, and comes back with the picture when a place has changed', async () => {
+  expect((await run([{ do: 'read' }], false)).text).toMatch(/button "Save"[\s\S]*Other windows: w2 "a.txt"/)
+  process.env.APP = '1'
+  try {
+    expect((await run([{ do: 'read' }], false)).text).toBe('w1 app')
+    expect((await run([{ do: 'type', part: 'w1000003-4f2a91bc', text: 'a' }, { do: 'click', name: 'Save' }])).did.map((d) => (d as unknown[]).slice(0, 2))).toEqual([['click', { part: 'w1000003-4f2a91bc' }], ['type', { text: 'a' }], ['click', { name: 'Save' }]])
+    expect(page.asked).not.toContain('Page.bringToFront')
+  } finally { delete process.env.APP }
+  expect(await run([{ do: 'click', x: 999, y: 1 }])).toEqual({ problem: 'Not done: changed.', did: ['now'] })
 })

@@ -33,7 +33,7 @@ npx skills add fakhrulfaiz/agentry-sandbox     # or copy skills/agentry-sandbox 
 
 Then ask, for example, "open example.com on a desktop and tell me what you see". The agent starts a desktop and opens a window for you with only its screen: `/#/screen/<sandbox id>`. The address holds no key; you sign in once, as on the page.
 
-- In the browser the agent clicks by name ("the Save button"), not by position: `desktop_read` gives the words and parts of the page. In other apps it uses positions in the picture. `desktop_steps` does up to 10 things with one call.
+- The agent clicks by name ("the Save button"), in the browser and in other apps: `desktop_read` gives the words and parts of the window in front. An app that does not tell its parts is used by positions in the picture. A position is refused when the screen has changed there since, and a desktop made before 2026-12-25 knows names only in the browser. `desktop_steps` does up to 10 things with one call.
 - While you have control, these tools refuse. That is a rule, not a wall: the agent can also run commands in that sandbox. Put nothing in it that the agent must not see.
 - The agent never gets the tool that types secrets. Sign in yourself with **Take control**.
 - A page can try to give the agent orders. For pages you do not trust, let the desktop reach only listed sites: ask for `allowed_sites`.
