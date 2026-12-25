@@ -1,3 +1,4 @@
+import { GlobeIcon, PlayIcon, SquareIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import {
@@ -123,7 +124,9 @@ export function AllSandboxes() {
               <Actions>
                 {(s.state === "stopped" || s.state === "running") && (
                   <Button
-                    size="sm"
+                    title={s.state === "running" ? "Stop" : "Start"}
+                    aria-label={s.state === "running" ? "Stop" : "Start"}
+                    size="icon-sm"
                     variant="outline"
                     onClick={() =>
                       void act(() =>
@@ -134,19 +137,27 @@ export function AllSandboxes() {
                       )
                     }
                   >
-                    {s.state === "running" ? "Stop" : "Start"}
+                    {s.state === "running" ? <SquareIcon /> : <PlayIcon />}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" onClick={() => setLog(s)}>
-                  Network log
+                <Button
+                  title="Network log"
+                  aria-label="Network log"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setLog(s)}
+                >
+                  <GlobeIcon />
                 </Button>
                 <Button
-                  size="sm"
+                  title="Delete"
+                  aria-label="Delete"
+                  size="icon-sm"
                   variant="ghost"
                   className="text-destructive"
                   onClick={() => remove(s)}
                 >
-                  Delete
+                  <Trash2Icon />
                 </Button>
               </Actions>
             </tr>

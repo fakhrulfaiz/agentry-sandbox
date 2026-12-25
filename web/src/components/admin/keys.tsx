@@ -1,3 +1,4 @@
+import { BanIcon, PencilIcon } from "lucide-react"
 import { useState } from "react"
 
 import {
@@ -48,14 +49,18 @@ export function AccessKeys({ owner }: { owner: string | null }) {
               <td>{day(k.created_at)}</td>
               <Actions>
                 <Button
-                  size="sm"
+                  title="Change"
+                  aria-label="Change"
+                  size="icon-sm"
                   variant="ghost"
                   onClick={() => setChanging(k)}
                 >
-                  Change
+                  <PencilIcon />
                 </Button>
                 <Button
-                  size="sm"
+                  title="Revoke"
+                  aria-label="Revoke"
+                  size="icon-sm"
                   variant="ghost"
                   className="text-destructive"
                   onClick={() =>
@@ -67,7 +72,7 @@ export function AccessKeys({ owner }: { owner: string | null }) {
                     })
                   }
                 >
-                  Revoke
+                  <BanIcon />
                 </Button>
               </Actions>
             </tr>

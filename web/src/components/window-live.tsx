@@ -257,12 +257,14 @@ export function WindowLive(props: {
           </Button>
         )}
         <Button
-          size="sm"
+          title="Full screen"
+          aria-label="Full screen"
+          size="icon-sm"
           variant="ghost"
           disabled={now !== "live"}
           onClick={() => void frame.current?.requestFullscreen()}
         >
-          <ExpandIcon /> Full screen
+          <ExpandIcon />
         </Button>
       </header>
       <Problem>{problem}</Problem>

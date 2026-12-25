@@ -1,3 +1,4 @@
+import { Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import { Field, Problem } from "@/components/form"
@@ -178,7 +179,9 @@ export function Snapshots({ all = false }: { all?: boolean }) {
                   </a>
                 )}
                 <Button
-                  size="sm"
+                  title="Delete"
+                  aria-label="Delete"
+                  size="icon-sm"
                   variant="ghost"
                   className="text-destructive"
                   onClick={() =>
@@ -193,7 +196,7 @@ export function Snapshots({ all = false }: { all?: boolean }) {
                     })
                   }
                 >
-                  Delete
+                  <Trash2Icon />
                 </Button>
               </Actions>
             </tr>

@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { PanelEdge, usePanelWidth } from "@/components/panel-edge"
 import {
   api,
   isDesktop,
@@ -150,12 +151,19 @@ function Detail(props: {
           {done}
         </p>
         <div className="ml-auto flex gap-2">
-          <Button size="sm" variant="ghost" onClick={() => setLog(true)}>
-            <GlobeIcon /> Network log
+          <Button
+            title="Network log"
+            aria-label="Network log"
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setLog(true)}
+          >
+            <GlobeIcon />
           </Button>
           {!lost && s.state !== "provisioning" && s.state !== "deleting" && (
             <Button
-              size="sm"
+              aria-label={`Keep running: ${s.keep_running ? "on" : "off"}`}
+              size="icon-sm"
               variant="ghost"
               className={cn(
                 s.keep_running && "text-primary [&_svg]:fill-current"
@@ -175,15 +183,16 @@ function Detail(props: {
                   .finally(props.onChanged)
               }}
             >
-              <PinIcon /> Keep running: {s.keep_running ? "on" : "off"}
+              <PinIcon />
             </Button>
           )}
           {!lost && s.state === "running" && (
             <Button
-              size="sm"
+              aria-label="Snapshot"
+              size="icon-sm"
               variant="ghost"
               disabled={!!doing}
-              title="Saves a copy of its files"
+              title="Snapshot: saves a copy of its files"
               onClick={() => {
                 setProblem("")
                 setDone("")
@@ -193,7 +202,7 @@ function Detail(props: {
                 )
               }}
             >
-              <CameraIcon /> Snapshot
+              <CameraIcon />
             </Button>
           )}
           {lost ? null : s.state === "running" ? (
@@ -396,10 +405,14 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
     void load()
   }
   const current = all?.find((s) => s.id === chosen) ?? all?.[0]
+  const panel = usePanelWidth()
 
   return (
     <div className="flex h-svh max-md:flex-col">
-      <aside className="flex w-64 shrink-0 flex-col gap-3 border-r bg-sidebar p-3 max-md:w-full max-md:border-r-0 max-md:border-b">
+      <aside
+        style={{ "--panel": `${panel.width}px` } as React.CSSProperties}
+        className="relative flex w-(--panel) shrink-0 flex-col gap-3 border-r bg-sidebar p-3 max-md:w-full max-md:border-r-0 max-md:border-b"
+      >
         <h1 className="px-1 text-base font-semibold">Agentry Sandbox</h1>
         {has && (
           <Button onClick={() => setMaking(true)}>
@@ -462,14 +475,20 @@ function Home({ who, onLeave }: { who: Session; onLeave: () => void }) {
         <div className="flex flex-wrap items-center gap-1 text-sm">
           <ThemeButton />
           <Button
-            size="sm"
+            aria-label="Sign out"
+            size="icon-sm"
             variant="ghost"
-            title={`Signed in as ${who.owner ?? who.role}`}
+            title={`Sign out (signed in as ${who.owner ?? who.role})`}
             onClick={() => void api.signOut().finally(onLeave)}
           >
-            <LogOutIcon /> Sign out
+            <LogOutIcon />
           </Button>
         </div>
+        <PanelEdge
+          width={panel.width}
+          onChange={panel.change}
+          className="-right-1 max-md:hidden"
+        />
       </aside>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-board">
         {problem && (

@@ -1,3 +1,4 @@
+import { Trash2Icon } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { useConfirm, View } from "@/components/parts"
@@ -182,11 +183,13 @@ export function Limits() {
                     />
                   ))}
                   <Button
-                    size="sm"
+                    title="Remove"
+                    aria-label="Remove"
+                    size="icon-sm"
                     variant="ghost"
                     onClick={() => setUsers(users.filter((_, n) => n !== i))}
                   >
-                    Remove
+                    <Trash2Icon />
                   </Button>
                 </div>
               )

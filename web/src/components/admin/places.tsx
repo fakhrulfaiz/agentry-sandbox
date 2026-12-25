@@ -1,3 +1,4 @@
+import { PencilIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 
 import { cn } from "cn"
@@ -392,14 +393,18 @@ export function Places() {
                 {p.kind in KINDS && (
                   <>
                     <Button
-                      size="sm"
+                      title="Edit"
+                      aria-label="Edit"
+                      size="icon-sm"
                       variant="ghost"
                       onClick={() => setForm({ place: p })}
                     >
-                      Edit
+                      <PencilIcon />
                     </Button>
                     <Button
-                      size="sm"
+                      title="Delete"
+                      aria-label="Delete"
+                      size="icon-sm"
                       variant="ghost"
                       className="text-destructive"
                       onClick={() =>
@@ -412,7 +417,7 @@ export function Places() {
                         })
                       }
                     >
-                      Delete
+                      <Trash2Icon />
                     </Button>
                   </>
                 )}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-25: **The page: a left panel you can make wider, and icons instead of text buttons.** Drag the panel's edge or use the arrow keys on it (256 to 336 pixels, remembered by the browser). Network log, Snapshot, Keep running, Edit, Delete, Full screen, Sign out and others are icons with their name on hover.
 - 2026-12-25: **Agentry Link works on GNOME 50, in a limited way** (Fedora 44). Agents read a window, press its buttons and fill its fields; there are no pictures, keys or mouse, because the driver's extension ended whole sessions there and is not used. A program can be shared only while it has one window open. Before, Link refused to start. See [`docs/computers.md`](docs/computers.md#gnome-50-and-newer).
 - 2026-12-25: **E2B and Daytona no longer need Docker beside the service.** What a hosted sandbox needs (envd for Daytona, the helper of Agentry's chats for both) comes from the public registry, checked against its digest. A sandbox downloads the helper itself; one without internet or `curl` gets it from the service. Before, chats could not run in E2B or Daytona sandboxes of a service without Docker.
 - 2026-12-25: `AGENTRY_SANDBOX_HOSTED_ONLY=on` runs the service for E2B and Daytona only: it never uses the Docker of its computer, and new sandboxes go to the first place that is on. `node scripts/pack.mjs <folder>` packs the service into one file for the Agentry desktop app, which runs it this way.

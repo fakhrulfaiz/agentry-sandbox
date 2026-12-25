@@ -1,7 +1,7 @@
 import {
   ExpandIcon,
-  MousePointerClickIcon,
   HandIcon,
+  MousePointerClickIcon,
   RotateCwIcon,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -151,12 +151,14 @@ export function Screen({ id, name }: { id: string; name: string }) {
           </Button>
         )}
         <Button
-          size="sm"
+          title="Full screen"
+          aria-label="Full screen"
+          size="icon-sm"
           variant="ghost"
           disabled={!live}
           onClick={() => void frame.current?.requestFullscreen()}
         >
-          <ExpandIcon /> Full screen
+          <ExpandIcon />
         </Button>
         <p className="text-sm text-muted-foreground" role="status">
           {control

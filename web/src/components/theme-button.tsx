@@ -8,13 +8,14 @@ export function ThemeButton(props: { className?: string }) {
   const dark = useSyncExternalStore(theme.watch, theme.isDark)
   return (
     <Button
+      title={dark ? "Light" : "Dark"}
+      aria-label={dark ? "Light" : "Dark"}
       variant="ghost"
-      size="sm"
+      size="icon-sm"
       className={props.className}
       onClick={theme.toggle}
     >
       {dark ? <SunIcon /> : <MoonIcon />}
-      {dark ? "Light" : "Dark"}
     </Button>
   )
 }
