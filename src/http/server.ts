@@ -725,12 +725,12 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
   }
 
   /** Whose request this is: a service key names its owner, an owner's key is its owner, and so is the page's cookie. */
-  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean; by: CameWith; may?: KeyLimits; name: string }> {
+  async function ownerOf(req: http.IncomingMessage, path: string, upgrade = false): Promise<{ owner: string; cookie: boolean; service?: boolean; by: CameWith; may?: KeyLimits; name: string }> {
     if (authorized(req)) {
       const named = req.headers['x-agentry-owner'] ?? config.defaultOwner
       if (typeof named !== 'string' || !named.trim()) throw new HttpError(400, 'owner_required', 'X-Agentry-Owner is required')
       if (named.trim() === POOL_OWNER) throw new HttpError(400, 'owner_required', 'that owner name is reserved')
-      return { owner: named.trim(), cookie: false, by: {}, name: 'Service key' }
+      return { owner: named.trim(), cookie: false, service: true, by: {}, name: 'Service key' }
     }
     const token = bearerOf(req)
     // A key that was sent and is wrong is never replaced by the cookie.
@@ -1137,10 +1137,11 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       const view = /^\/v1\/computers\/(cmp_[0-9a-f]+)\/windows\/(win_[a-z0-9]+)\/(live|control)$/.exec(url.pathname)
       if (view) {
         try {
-          const { owner, by, may, cookie, name } = await ownerOf(req, url.pathname, true)
+          const { owner, by, may, cookie, service: whole, name } = await ownerOf(req, url.pathname, true)
           const hands = view[3] === 'control'
-          // The person at that computer has the last word. An agent that signs in with its key can ask, and no more.
-          if (hands && !cookie) return rejectUpgrade(socket, 403, 'forbidden', 'control by hand is for the page only')
+          // From this page, or from the page of an app that holds the service key (Agentry). Never with an access key, which
+          // agents use. The person at that computer has the last word in both cases.
+          if (hands && !cookie && !whole) return rejectUpgrade(socket, 403, 'forbidden', 'control by hand is for the page only')
           const no = refusedBy(may, 'GET', url.pathname, !hands)
           if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
           if (!mayWindow(may, computers.programOf(view[1]!, view[2]!) ?? '')) throw new ComputerNotFound('window not found')
@@ -1148,7 +1149,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, req, socket, head))
           const on = computers.nameOf(owner, view[1]!, view[2]!)
           await computers.control(owner, view[1]!, view[2]!, req, socket, head)
-          activity.add({ owner, by: name, via: 'page', did: 'Asked for control by hand', ...(on ? { on } : {}) })
+          activity.add({ owner, by: name, via: cookie ? 'page' : 'api', did: 'Asked for control by hand', ...(on ? { on } : {}) })
         } catch (e) {
           if (e instanceof NotDone) return rejectUpgrade(socket, 409, 'not_done', e.message)
           if (e instanceof HttpError) return rejectUpgrade(socket, e.status, e.code, e.message)

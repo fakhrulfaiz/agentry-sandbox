@@ -41,6 +41,8 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 2. On the page, open the window and press **Take control**.
 3. The first time, the laptop asks if it may. Press **Allow** there if both show the same number. The browser is then allowed until **Stop sharing**, a restart of the app, or 12 hours.
 
+The page can also be Agentry's: **Sandboxes**, then your computer. It is another address, so that browser is asked once more.
+
 Your mouse and keyboard now work in that window, with the real mouse of the laptop, so nobody else can use it meanwhile. The window has an orange border and a bar with **Stop**. Agents wait, and must read the window again after.
 
 - Give it back with **Give back**, or hold Esc for 2 seconds. It also ends after 2 minutes without use, when the laptop is locked, or when the connection is lost.
