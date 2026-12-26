@@ -16,7 +16,7 @@ if ! echo "$SHA  dist/cache/$FILE" | sha256sum -c --quiet; then rm -f "dist/cach
 APP=dist/root/usr/lib/agentry-link
 rm -rf dist/root; mkdir -p "$APP/linux" "$APP/driver" dist/root/usr/bin
 cp ../{acting,address,connection,driver,keep,quiet,shares}.mjs "$APP/"
-cp ./{main,allowed,desktop,limited,parts,picture,side,stop-key}.mjs package.json package-lock.json "$APP/linux/"
+cp ./{main,allowed,desktop,limited,live,parts,picture,side,stop-key}.mjs capture.py package.json package-lock.json "$APP/linux/"
 (cd "$APP/linux" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null)
 tar xzf "dist/cache/$FILE" -C "$APP/driver" cua-driver cua-cursor-theme wayland-helper
 cp dist/cache/LICENSE.md "$APP/driver/"
@@ -31,7 +31,7 @@ Summary: Lets agents use windows you choose on this computer
 License: MIT
 URL: https://github.com/fakhrulfaiz/agentry-sandbox
 AutoReqProv: no
-Requires: nodejs >= 22, glib2, python3
+Requires: nodejs >= 22, glib2, python3, python3-gobject, gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, pipewire-gstreamer, xdg-desktop-portal-gnome
 %define debug_package %{nil}
 %define __os_install_post %{nil}
 %description
