@@ -83,7 +83,8 @@ What is different from Windows:
 
 | | Windows | Linux |
 |---|---|---|
-| Live video, and control by hand from the page | Yes | Not yet |
+| Live video | Yes | Yes; GNOME asks you which window ([how](#live-video-on-linux)) |
+| Control by hand from the page | Yes | Not yet |
 | A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
 | Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
 | Terminals | You are warned | Never offered |
@@ -95,13 +96,23 @@ While GNOME itself asks something, such as a password, it takes every key, so th
 
 `agentry-link remove` takes out the extension, the shortcut, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
 
+### Live video on Linux
+
+When somebody opens a shared window on the page, the terminal says which one, and then GNOME asks which window to show: pick that one and press **Share**. GNOME shows an orange mark at the top while a picture is taken.
+
+- Nothing is captured while nobody watches. The capture also ends when you stop sharing, stop the agents (**Ctrl+Super+Esc**), press GNOME's orange mark, or Link ends or loses the connection.
+- GNOME is asked once for each window you share, not each time somebody watches. It may ask again, for example when the program has more than one window.
+- After **Cancel**, the page shows no live picture of that window and nothing asks again. Type `v` to be asked again, or stop sharing the window and share it again.
+- **Look at what you pick.** GNOME does not tell Link which window it was. Link refuses a window of clearly another size than the shared one; another window of about the same size, such as two maximized ones, cannot be told apart, and would be shown.
+- There is no control by hand from the page.
+
 ### GNOME 50 and newer
 
-Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. A program is in the list only while it has one window. Link turns GNOME's accessibility on (`toolkit-accessibility`), and a browser that was open before must be closed fully and opened again to be in the list. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. A program is in the list only while it has one window. Link turns GNOME's accessibility on (`toolkit-accessibility`), and a browser that was open before must be closed fully and opened again to be in the list. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures for agents, keys, scrolling and the mouse. [Live video](#live-video-on-linux) works, as it does not use the extension.
 
 A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
 
-Tested in a container with Fedora 44 (GNOME 50.6), the calculator and the text editor.
+Tested in a container with Fedora 44 (GNOME 50), the calculator and the text editor, live video included. Live video was also tested on GNOME 49 (Fedora 43). Not tried on a computer with a graphics card or a scaled screen.
 
 ## Another computer than the one of the service
 

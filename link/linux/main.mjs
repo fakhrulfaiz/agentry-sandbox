@@ -18,6 +18,7 @@ import { createShares } from '../shares.mjs'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
 import { createPartsOnly } from './limited.mjs'
+import { createLive } from './live.mjs'
 import { toPicture } from './picture.mjs'
 import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
@@ -28,6 +29,8 @@ const HELPER = join(HERE, '..', 'driver', 'wayland-helper', 'install.sh')
 const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
 const UUID = 'winrects@cua'
 const LOOK_MS = 1_000
+/** Parts of the desktop itself, such as GNOME's question which window to show: neither agents nor viewers get these. */
+const NOT_SHARED = /^(?:gnome-shell|xdg-desktop-portal)/
 const stopKey = createStopKey()
 
 const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
@@ -135,7 +138,7 @@ async function run() {
   /** The numbers the person sees now. */
   let shown = []
   let connection
-  const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows() } })
+  const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows(); live.update(shares.list()) } })
   const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
@@ -153,13 +156,28 @@ async function run() {
     onAct(_window, what) { if (what) note(`Agent, in ${plain(what.app)}: ${plain(what.did)}`) },
   })
 
+  /** How many actions of agents run right now. */
+  let active = 0
+  const live = createLive({
+    window(id) {
+      const w = shares.target(id)
+      return w && { title: w.title, width: w.width, height: w.height, minimized: w.minimized, alone: desktop.list().filter((x) => x.app === w.app && x.title).length === 1 }
+    },
+    say: (m) => connection?.say(m),
+    picture: (data) => connection?.picture(data),
+    note: (text) => note(plain(text)),
+    // Keys of an agent must never reach a question of GNOME, so there is one only between actions.
+    busy: () => asking || active > 0,
+  })
+
   /** The stop key was pressed: the windows stay shared, but no agent uses them. */
   let paused = false
   function pause(on) {
     if (on === paused || (on && shares.list().length === 0)) return
     paused = on
     acting.pause(on, shares.list().map((w) => w.id))
-    if (on || shares.list().length > 0) note(on ? 'Agents are stopped. The windows are still shared. Type g to let agents go on.' : 'Agents may go on.')
+    live.pause(on)
+    if (on || shares.list().length > 0) note(on ? 'Agents are stopped, and nothing is shown live. The windows are still shared. Type g to go on.' : 'Agents may go on.')
   }
   const deaf = onStopKey(() => pause(true))
   /** In words; '' when it is not added, undefined where there is none. */
@@ -183,7 +201,9 @@ async function run() {
     const to = connection
     // The driver takes nothing else while GNOME's question is open.
     if (asking) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked to allow keys and the mouse right now. Try again in 10 seconds.' })
+    if (live.asking()) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked which window to show right now. Try again in 10 seconds.' })
     let answer
+    active += 1
     // What an action opens or closes is seen sooner.
     const often = setInterval(() => void look(), 250)
     try {
@@ -193,6 +213,7 @@ async function run() {
       answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }
     } finally {
       clearInterval(often)
+      active -= 1
     }
     to?.say({ type: 'done', ask: id, ...answer })
   }
@@ -205,6 +226,7 @@ async function run() {
     acting.pause(false)
     paused = false
     shares.stop()
+    live.pause(false)
     note(why)
   }
   function heard(m) {
@@ -212,8 +234,10 @@ async function run() {
       stops = 0
       sayWindows()
     } else if (m.type === 'act') void act(m)
-    // There is no video yet: the page says that there is no picture.
-    else if (m.type === 'watch') connection.say({ type: 'gone', window: m.window })
+    // At once, not after a new look at the windows: an `unwatch` that follows must not come first.
+    else if (m.type === 'watch') { if (shares.list().some((w) => w.id === m.window)) live.watch(m.window) }
+    else if (m.type === 'whole') live.whole(m.window)
+    else if (m.type === 'unwatch') live.unwatch(m.window)
     else if (m.type === 'stop') {
       stops = Number(m.stops) || 0
       stopAll('Stopped from the page. Nothing is shared.')
@@ -230,13 +254,14 @@ async function run() {
   }
   function list() {
     const shared = new Set(shares.list().map((w) => w.handle))
-    shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
+    shown = desktop.list().filter((w) => w.title && !isTerminal(w.app) && !NOT_SHARED.test(w.app))
     const several = desktop.several?.() ?? []
     say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No window to share. Terminals are never in this list.']),
       ...(several.length > 0 ? [`Not in the list, because more than one window is open: ${several.join(', ')}. Close all but one.`] : []), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
       `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
       ...(paused ? ['g: let agents go on (they are stopped now)'] : []),
+      ...(live.refused() ? ['v: let GNOME ask again which window to show live'] : []),
       ...(keys ? [`${keys} stops agents at once, in any program.`] : keys === '' ? [`e: add the shortcut ${STOP_KEY}, which stops agents at once`] : []))
     lines.prompt()
   }
@@ -244,6 +269,7 @@ async function run() {
   async function allowKeys() {
     if (asking) return
     if (allowed()) return note('Keys and the mouse are allowed already.')
+    if (live.asking()) return note('Answer the question about the window first, then type k.')
     await look()
     const mine = desktop.list().find((w) => w.focused)
     if (!mine) return note('Click this terminal first, then type k again.')
@@ -260,6 +286,7 @@ async function run() {
     if (typed === 'q') return end()
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
     if (typed === 'g') return pause(false)
+    if (typed === 'v') return live.retry()
     if (typed === 'k' && !limited) return allowKeys()
     if (typed === 'e' && keys === '') {
       await stopKey.add().catch(() => {})
@@ -286,6 +313,7 @@ async function run() {
     if (over) return
     over = true
     deaf()
+    live.clear()
     acting.stop()
     connection?.close()
     lines.close()
@@ -302,6 +330,8 @@ async function run() {
     onState(next) {
       if (next === 'connected' || (next === 'connecting' && state === 'connected')) note(next === 'connected' ? `Connected to ${connected.origin}.` : 'The connection is lost. Trying again.')
       state = next
+      // Whoever watched has to ask again.
+      if (next !== 'connected') live.clear()
       if (next !== 'removed') return
       keep.forget()
       say('This computer was removed on the page. Connect it again with a new code: agentry-link connect')

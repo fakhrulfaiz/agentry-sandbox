@@ -305,7 +305,7 @@ export function WindowLive(props: {
             ) : now === "unable" ? (
               "This browser cannot show this video. Try Chrome or Edge."
             ) : now === "none" ? (
-              "No live picture of this window. Agentry Link on Linux cannot send one yet. Agents can still use the window."
+              "No live picture of this window. On Linux, GNOME asks first on that computer. Agents can still use the window."
             ) : now === "minimized" ? (
               "This window is minimized. Open it on that computer to see it."
             ) : now === "closed" ? (
