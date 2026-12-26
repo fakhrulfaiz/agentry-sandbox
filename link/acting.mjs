@@ -148,14 +148,41 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
   async function send(w, name, args) {
     looked = false
     if (pictures && args.x !== undefined && pictured !== w.handle) await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
-    let r = await driver.call(name, args)
-    if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) {
-      r = await inFront(() => {
-        find(w.id)
-        return driver.call(name, { ...args, delivery_mode: 'foreground' })
-      })
-    }
+    const r = await driver.call(name, args)
+    if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) await sendInFront(w, name, args)
+    else if (r.isError) throw failed(r, w)
+  }
+  async function sendInFront(w, name, args) {
+    looked = false
+    const r = await inFront(() => {
+      find(w.id)
+      return driver.call(name, { ...args, delivery_mode: 'foreground' })
+    })
     if (r.isError) throw failed(r, w)
+  }
+  /** Windows whose program drops letters that come without a key press (winit does), and tells nobody. */
+  const deaf = new Set()
+  /** Types where the cursor is. The first word shows whether the program takes letters in the background. */
+  async function write(w, text) {
+    const args = { ...w.at, text }
+    const first = /^[^\t\n]+/.exec(text)?.[0]
+    if (!pictures || first === undefined) return send(w, 'type_text', args)
+    if (!deaf.has(w.id)) {
+      const look = async () => mark(pngOf(await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })))
+      const before = await look()
+      await send(w, 'type_text', { ...args, text: first })
+      const from = clock()
+      let isSame = true
+      while (before && isSame && clock() - from < SETTLE_MS) {
+        await wait(SAME_MS)
+        find(w.id)
+        isSame = (await look()) === before
+      }
+      if (!before || !isSame) return first === text ? undefined : send(w, 'type_text', { ...args, text: text.slice(first.length) })
+      deaf.add(w.id)
+    }
+    if (!mayFront()) throw new Refused('Nothing was typed: this program takes letters only when its window is in front, and the person does not allow that. They can: Agentry Link, "May bring a window to the front".')
+    await sendInFront(w, 'type_text', args)
   }
   const pngOf = (r) => r.content?.find((c) => c.type === 'image')?.data
   const mark = (png) => png && createHash('sha1').update(png).digest('base64')
@@ -314,10 +341,9 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
     async type(w, a) {
       if (typeof a.text !== 'string' || a.text === '' || a.text.length > MAX_TEXT) throw new Refused(`text must have 1 to ${MAX_TEXT} characters.`)
       if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(a.text)) throw new Refused('text has characters that are not text. For keys use computer_key.')
-      const only = { ...w.at, text: a.text }
       if (a.part === undefined) {
         if (a.replace === true) throw new Refused('replace needs a part: the number of the field.')
-        const told = /[\t\n]/.test(a.text) && sheet(w) ? await fill(w, undefined, a.text) : await send(w, 'type_text', only)
+        const told = /[\t\n]/.test(a.text) && sheet(w) ? await fill(w, undefined, a.text) : await write(w, a.text)
         return [`typed ${a.text.length} characters`, told]
       }
       const kind = known(w, a)?.kind
@@ -330,7 +356,7 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
         // Some fields take only typing.
         if (!FIELDS.has(kind) || (await driver.call('set_value', { ...field, value: a.text })).isError) {
           if (a.replace === true) await send(w, 'hotkey', { ...w.at, keys: ['ctrl', 'a'] })
-          await send(w, 'type_text', only)
+          await write(w, a.text)
         }
       }
       return `typed ${a.text.length} characters`

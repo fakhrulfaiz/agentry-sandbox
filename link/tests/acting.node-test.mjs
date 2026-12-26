@@ -7,11 +7,12 @@ import { createShares } from '../shares.mjs'
 
 const PNG = Buffer.from('png').toString('base64')
 /** A driver that notes what it is told. `answer` may give another answer, or a promise. */
-function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
+function setUp({ answer = () => undefined, front = true, paste = false, deaf = false } = {}) {
   const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false, width: 2000, height: 1000 }]])
   const calls = []
   const parts = []
   let broken = 0
+  let typed = 0
   let owned = []
   const shares = createShares({ look: (h) => (windows.has(h) ? { open: true, ...windows.get(h) } : { open: false, pid: 0, exe: null, title: '', minimized: false }), dialogsOf: () => owned, onChange() {} })
   shares.tick(11, 's')
@@ -23,7 +24,8 @@ function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
     driver: {
       async call(name, args) {
         calls.push([name, args])
-        return (await answer(name, args)) ?? { structuredContent: { snapshot_id: 's7', tree_markdown: '- [3] Edit "Name"' }, content: [{ type: 'image', data: PNG }] }
+        if (name === 'type_text' && (!deaf || args.delivery_mode)) typed++
+        return (await answer(name, args)) ?? { structuredContent: { snapshot_id: 's7', tree_markdown: '- [3] Edit "Name"' }, content: [{ type: 'image', data: typed ? Buffer.from(`png${typed}`).toString('base64') : PNG }] }
       },
       stop: () => { broken++ },
     },
@@ -79,6 +81,19 @@ test('a window comes to the front only when it has to, and the person allows it'
   const no = setUp({ answer, front: false })
   await assert.rejects(no.acting.act(no.id, { do: 'key', key: 'Tab' }), /does not allow/)
   assert.equal(acts(no.calls).length, 1)
+})
+
+test('a program that drops letters in the background gets them in front, all of them and once', async () => {
+  const table = 'Month\tSales\nJan\t5'
+  const heard = setUp()
+  await heard.acting.act(heard.id, { do: 'type', text: table })
+  assert.deepEqual(acts(heard.calls).map(([, a]) => [a.text, a.delivery_mode]), [['Month', undefined], ['\tSales\nJan\t5', undefined]])
+  const { acting, calls, id } = setUp({ deaf: true })
+  await acting.act(id, { do: 'type', text: table })
+  await acting.act(id, { do: 'type', text: 'more' })
+  assert.deepEqual(acts(calls).map(([, a]) => [a.text, a.delivery_mode]), [['Month', undefined], [table, 'foreground'], ['more', 'foreground']])
+  const kept = setUp({ deaf: true, front: false })
+  await assert.rejects(kept.acting.act(kept.id, { do: 'type', text: table }), /Nothing was typed/)
 })
 
 test('Stop breaks off what runs, and what waits is never done', async () => {
