@@ -87,12 +87,12 @@ export function parseKey(text) {
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
  *   toPicture(png: Buffer, largest: number, part?: { x: number, y: number, width: number, height: number }): { data: string, width: number, height: number, from: { width: number, height: number } },
- *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
+ *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], keys?(w: object, text: string, check: () => void): Promise<boolean>, leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
- * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
+ * that leave the window on this system, besides those `parseKey` knows. `keys` writes with real keys in the window in front (hands.mjs), and says false when it is not in front any more. `inFront` runs what brings a window to the front (quiet.mjs).
  * `pictures`: whether this system can take them. `onTook` gets how long each part of an action took.
  */
-export function createActing({ driver: plain, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, onTook = () => {}, wait: sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver: plain, target, toPicture, mayFront, mayPaste, clipboard, dialogs, keys, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, onTook = () => {}, wait: sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
   /** How often and how long each kind of work was done in this action. Never what was read or typed. */
   let took = {}
   async function timed(what, run) {
@@ -182,7 +182,13 @@ export function createActing({ driver: plain, target, toPicture, mayFront, mayPa
       deaf.add(w.id)
     }
     if (!mayFront()) throw new Refused('Nothing was typed: this program takes letters only when its window is in front, and the person does not allow that. They can: Agentry Link, "May bring a window to the front".')
-    await sendInFront(w, 'type_text', args)
+    if (!keys) return sendInFront(w, 'type_text', args)
+    looked = false
+    const isIn = await inFront(() => keys(w, text, () => {
+      find(w.id)
+      if (clock() > until) throw new Refused('This is too long for one go, and only a part was typed. Read the window, and go on from there.')
+    }))
+    if (!isIn) throw new Refused('Another window came in front, and only a part was typed. Read the window, and go on from there.')
   }
   const pngOf = (r) => r.content?.find((c) => c.type === 'image')?.data
   const mark = (png) => png && createHash('sha1').update(png).digest('base64')

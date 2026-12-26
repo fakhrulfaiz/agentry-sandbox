@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 2026-12-27: Agentry Link types into programs that drop letters while their window is in the background (GridCraft and others built with winit). It said "Done" and nothing was typed. Now it looks after the first word, and types with the window in front when nothing changed, or says that it may not.
+- 2026-12-27: **Fix: Agentry Link 0.2.4 types into programs built with winit, such as GridCraft.** They drop letters that come without a real key press, so nothing was typed and Link said "Done". Now it looks after the first word; when nothing changed, it brings the window to the front and presses real keys, or says that it may not. 125 cells in GridCraft: all right, in about 10 seconds. Typing by hand from the page uses real keys too.
 - 2026-12-26: Fix: a window of a Linux computer said "Connecting" for ever. The page says now that there is no live picture of it.
 - 2026-12-26: Linux, GNOME 50 and newer: Agentry Link says why a window is not in the list, instead of "No windows are open": a browser that was open before Link must be closed and opened again, and a program with more than one window is named (Agentry Link 0.1.4).
 - 2026-12-26: **Agentry can show a window of your own computer live and let you control it by hand.** The control connection also takes the service key together with `X-Agentry-Owner`; an access key is still refused. Agentry Link checks the same four things as before, so its switch must be on and the browser is allowed on that computer once.

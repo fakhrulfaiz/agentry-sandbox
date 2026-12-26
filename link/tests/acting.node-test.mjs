@@ -7,7 +7,7 @@ import { createShares } from '../shares.mjs'
 
 const PNG = Buffer.from('png').toString('base64')
 /** A driver that notes what it is told. `answer` may give another answer, or a promise. */
-function setUp({ answer = () => undefined, front = true, paste = false, deaf = false } = {}) {
+function setUp({ answer = () => undefined, front = true, paste = false, deaf = false, keys } = {}) {
   const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false, width: 2000, height: 1000 }]])
   const calls = []
   const parts = []
@@ -31,6 +31,7 @@ function setUp({ answer = () => undefined, front = true, paste = false, deaf = f
     },
     target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async (ms) => { time += ms }, clock: () => time,
     toPicture: (_png, _largest, part) => { parts.push(part); return ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }) },
+    ...(keys ? { keys } : {}),
     dialogs: () => { shares.refresh(); return shares.list().filter((w) => w.parent) },
     onAct: (_busy, what) => { if (what) did.push(what) },
   })
@@ -92,6 +93,12 @@ test('a program that drops letters in the background gets them in front, all of 
   await acting.act(id, { do: 'type', text: table })
   await acting.act(id, { do: 'type', text: 'more' })
   assert.deepEqual(acts(calls).map(([, a]) => [a.text, a.delivery_mode]), [['Month', undefined], [table, 'foreground'], ['more', 'foreground']])
+  const wrote = []
+  const real = setUp({ deaf: true, keys: async (w, text, check) => { check(); wrote.push([w.handle, text]); return true } })
+  await real.acting.act(real.id, { do: 'type', text: table })
+  assert.deepEqual([acts(real.calls).length, wrote], [1, [[11, table]]])
+  const gone = setUp({ deaf: true, keys: async () => false })
+  await assert.rejects(gone.acting.act(gone.id, { do: 'type', text: table }), /only a part was typed/)
   const kept = setUp({ deaf: true, front: false })
   await assert.rejects(kept.acting.act(kept.id, { do: 'type', text: table }), /Nothing was typed/)
 })

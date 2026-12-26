@@ -101,6 +101,7 @@ export async function createSharing({
     pictures: side.pictures,
     mayFront: () => side.mayFront ?? keep.settings().front,
     inFront: createQuiet({ idle: side.idleFor }).run,
+    ...(side.hands ? { keys: side.hands.write.bind(side.hands) } : {}),
     mayPaste: () => keep.settings().paste,
     clipboard: side.clipboard,
     ...(side.leaves ? { leaves: side.leaves } : {}),
