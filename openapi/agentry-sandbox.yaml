@@ -469,7 +469,7 @@ paths:
       - { name: window, in: path, required: true, schema: { type: string } }
     get:
       summary: A WebSocket with the live video of one shared window
-      description: "Messages in JSON: `{type: video, codec, width, height}` before the first picture and after each change, and `{type: state, state: waiting | minimized | closed}`. Binary messages are pictures for a WebCodecs `VideoDecoder`: 1 for a whole picture or 0 (one byte), the time in microseconds (float64, big-endian), the data."
+      description: "Messages in JSON: `{type: video, codec, width, height}` before the first picture and after each change, and `{type: state, state: waiting | minimized | closed | none}`; `none` means that the computer has no live picture of it. Binary messages are pictures for a WebCodecs `VideoDecoder`: 1 for a whole picture or 0 (one byte), the time in microseconds (float64, big-endian), the data."
       responses:
         "101": { description: Connected. }
         "404": { description: No such computer, or the window is not shared. }

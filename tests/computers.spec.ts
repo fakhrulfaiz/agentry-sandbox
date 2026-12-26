@@ -142,6 +142,22 @@ describe('the live view', () => {
     await until(() => app.told.some((m) => m.type === 'unwatch'))
   })
 
+  it('says that there is no live picture, also to one who looks later, until there is one', async () => {
+    svc = await startTestService()
+    const { id, app } = await linked()
+    const one = viewer(id)
+    await until(() => app.told.some((m) => m.type === 'watch'))
+    app.say({ type: 'gone', window: WINDOW.id })
+    await until(() => one.told.length === 2)
+    expect(one.told).toEqual([{ type: 'state', state: 'waiting' }, { type: 'state', state: 'none' }])
+    const two = viewer(id)
+    await until(() => two.told.length === 1)
+    expect(two.told[0]).toEqual({ type: 'state', state: 'none' })
+    app.say(VIDEO)
+    await until(() => two.told.length === 2)
+    expect(two.told[1]).toMatchObject({ type: 'video' })
+  })
+
   it('ends when the window is not shared any more, and does not name others', async () => {
     svc = await startTestService()
     const { id, app } = await linked()

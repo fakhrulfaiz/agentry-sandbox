@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-26: Fix: a window of a Linux computer said "Connecting" for ever. The page says now that there is no live picture of it.
 - 2026-12-26: Linux, GNOME 50 and newer: Agentry Link says why a window is not in the list, instead of "No windows are open": a browser that was open before Link must be closed and opened again, and a program with more than one window is named (Agentry Link 0.1.4).
 - 2026-12-26: **Agentry can show a window of your own computer live and let you control it by hand.** The control connection also takes the service key together with `X-Agentry-Owner`; an access key is still refused. Agentry Link checks the same four things as before, so its switch must be on and the browser is allowed on that computer once.
 - 2026-12-26: **Linux: Ctrl+Super+Esc stops agents at once**, in any program, on every GNOME from 45 (Agentry Link 0.1.3). It is an ordinary GNOME shortcut that you add once (`e`, or at `agentry-link setup`) and can change in GNOME's settings; Agentry Link reads no keys for it. The windows stay shared, and `g` lets agents go on.

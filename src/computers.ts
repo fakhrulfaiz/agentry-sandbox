@@ -46,7 +46,8 @@ export interface Acted { title: string; app: string; text?: string; note?: strin
 interface Ask { done(answer: Acted): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
-interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
+/** `dark`: windows the app said it has no live picture of. */
+interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; dark: Set<string>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
   /** Only an app that knows control by hand says if it is on. */
   control?: boolean; controllers: Map<string, WebSocket> }
 
@@ -118,7 +119,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
 
   const state = (l: Live | undefined, window: string) => {
     const w = l?.windows.find((x) => x.id === window)
-    return !w ? 'closed' : w.minimized ? 'minimized' : 'waiting'
+    return !w ? 'closed' : w.minimized ? 'minimized' : l?.dark.has(window) ? 'none' : 'waiting'
   }
 
   /** Viewers of windows that are not ticked any more are told, and let go. */
@@ -181,6 +182,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const video = { codec: m.codec, width: m.width as number, height: m.height as number }
       if (!l.viewers.has(window)) return
       l.video.set(window, video)
+      l.dark.delete(window)
       for (const v of l.viewers.get(window)!) {
         v.whole = false
         say(v.socket, { type: 'video', ...video })
@@ -189,6 +191,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     }
     if (m.type === 'gone') {
       l.video.delete(window)
+      l.dark.add(window)
       for (const v of l.viewers.get(window) ?? []) say(v.socket, { type: 'state', state: state(l, window) })
       return
     }
@@ -304,7 +307,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!record) return false
       sockets.handleUpgrade(req, socket, head, (ws) => {
         live.get(record.id)?.socket.close(4002, 'connected again')
-        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, steps: false, zoom: false, asks: new Map(), controllers: new Map() }
+        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), dark: new Set(), stops: 0, acts: false, steps: false, zoom: false, asks: new Map(), controllers: new Map() }
         live.set(record.id, l)
         alive(ws)
         ws.on('close', () => {
@@ -344,6 +347,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
           if (viewers.size > 0 || l.viewers.get(window) !== viewers) return
           l.viewers.delete(window)
           l.video.delete(window)
+          l.dark.delete(window)
           say(l.socket, { type: 'unwatch', window })
         })
       })
