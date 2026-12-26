@@ -63,7 +63,8 @@ async function ready({ settingUp = false } = {}) {
   desktop = found.desktop
   limited = found.limited
   if (limited) say(`This computer has GNOME ${found.gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
-    'A program is in the list only while it has one window open.')
+    // The driver turns the accessibility of GNOME on; a browser looks at that only when it starts.
+    'A program is in the list only while it has one window open. Is a browser missing? Close it fully, then open it again.')
 }
 
 /** Takes the helper out of one of the two lists of GNOME. */
@@ -230,7 +231,9 @@ async function run() {
   function list() {
     const shared = new Set(shares.list().map((w) => w.handle))
     shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
-    say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No windows are open.']), '',
+    const several = desktop.several?.() ?? []
+    say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No window to share. Terminals are never in this list.']),
+      ...(several.length > 0 ? [`Not in the list, because more than one window is open: ${several.join(', ')}. Close all but one.`] : []), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
       `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
       ...(paused ? ['g: let agents go on (they are stopped now)'] : []),

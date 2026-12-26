@@ -18,6 +18,7 @@ test('a program is known only while it has one window, so a share never moves to
   await desktop.refresh()
   shares.refresh()
   assert.equal(shares.list().length, 0)
+  assert.deepEqual(desktop.several(), ['gnome-text-editor'])
   found = [w(65536, 1, 'my bank')]
   await desktop.refresh()
   shares.refresh()

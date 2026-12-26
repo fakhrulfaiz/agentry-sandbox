@@ -97,7 +97,7 @@ While GNOME itself asks something, such as a password, it takes every key, so th
 
 ### GNOME 50 and newer
 
-Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. A program is in the list only while it has one window. Link turns GNOME's accessibility on (`toolkit-accessibility`), and a browser that was open before must be closed fully and opened again to be in the list. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
 
 A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
 
