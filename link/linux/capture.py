@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""The live picture of one window, for live.mjs. GNOME itself asks the person which window (the ScreenCast portal); the
+"""The live picture of one window, for live.mjs, or of a whole screen that the person may also use from elsewhere, for
+screen.mjs. GNOME itself asks the person which window (the ScreenCast portal); the
 picture comes through PipeWire and leaves here as VP8. The portal's session lives as long as this program does, so to end
 this program is to end the capture.
 
@@ -7,6 +8,11 @@ In, on standard input: first one line of JSON ({"token": ...}), then "whole" (se
 size again too). The end of the input ends the program.
 Out: one letter, 4 bytes of length, the data. S: GNOME gave the window. V: the size. P: a picture (1 byte whole, 8 bytes
 time in microseconds, the video). E: why there is no picture.
+
+A whole screen: the first line is {"screen": true}, and GNOME asks at once, while the person is there. S then has its size, and
+whether they allowed the mouse and keyboard too. Nothing is captured until "on", and no more after "off". "hands" and
+"no hands" say when somebody controls it; then U: a person at this computer used it. A line of JSON is something to do:
+["move", x, y], ["button", code, down], ["wheel", across, down], ["key", keysym, down].
 """
 import ctypes
 import json
@@ -29,7 +35,17 @@ KEY_S = 2.0
 BUS_NAME = 'org.freedesktop.portal.Desktop'
 BUS_PATH = '/org/freedesktop/portal/desktop'
 CAST = 'org.freedesktop.portal.ScreenCast'
+REMOTE = 'org.freedesktop.portal.RemoteDesktop'
+MONITOR = 1
 WINDOW = 2
+KEYBOARD_AND_MOUSE = 3
+# A whole screen is for a person's own hands, so it has to follow them.
+SCREEN_FPS = 24
+SCREEN_BITRATE = 6_000_000
+HANDS_MS = 100
+SHIFT = 0xffe1
+# GNOME notes what we sent a moment later.
+OURS_S = 0.15
 
 out = sys.stdout.buffer
 writing = threading.Lock()
@@ -121,7 +137,7 @@ class Portal:
         except GLib.Error:
             return 0
 
-    def ask(self, method, kind, args, options, then):
+    def ask(self, method, kind, args, options, then, interface=CAST):
         """One call that the portal answers later, through a request object."""
         token = self.token()
         path = f'{BUS_PATH}/request/{self.sender}/{token}'
@@ -130,7 +146,7 @@ class Portal:
             self.bus.signal_unsubscribe(subscription)
             code, results = call[5].unpack()
             if code != 0:
-                end('GNOME did not give a window.', refused=True)
+                end('GNOME did not give it.', refused=True)
             then(results)
 
         def called(bus, result):
@@ -141,10 +157,12 @@ class Portal:
 
         subscription = self.bus.signal_subscribe(BUS_NAME, 'org.freedesktop.portal.Request', 'Response', path, None, 0, answered)
         options = {**options, 'handle_token': GLib.Variant('s', token)}
-        self.bus.call(BUS_NAME, BUS_PATH, CAST, method, GLib.Variant(kind, (*args, options)), None, 0, -1, None, called)
+        self.bus.call(BUS_NAME, BUS_PATH, interface, method, GLib.Variant(kind, (*args, options)), None, 0, -1, None, called)
 
 
 class Capture:
+    fps, bitrate = FPS, BITRATE
+
     def __init__(self, token):
         self.token = token
         self.portal = Portal()
@@ -195,7 +213,7 @@ class Capture:
         self.source = Gst.parse_launch(f'pipewiresrc fd={fd} path={node} always-copy=true ! video/x-raw ! appsink name=raw max-buffers=1 drop=true sync=false emit-signals=true')
         self.video = Gst.parse_launch(
             'appsrc name=in is-live=true format=time ! videocrop name=cut ! videoscale ! videoconvert ! capsfilter name=size '
-            f'! vp8enc deadline=1 cpu-used=8 lag-in-frames=0 threads=2 end-usage=cbr target-bitrate={BITRATE} keyframe-max-dist=100000 '
+            f'! vp8enc deadline=1 cpu-used=8 lag-in-frames=0 threads=2 end-usage=cbr target-bitrate={self.bitrate} keyframe-max-dist=100000 '
             '! appsink name=out sync=false emit-signals=true')
         self.source.get_by_name('raw').connect('new-sample', self.taken)
         self.video.get_by_name('out').connect('new-sample', self.encoded)
@@ -203,9 +221,9 @@ class Capture:
             bus = pipeline.get_bus()
             bus.add_signal_watch()
             bus.connect('message::error', lambda _bus, m: end(f'It ended: {m.parse_error()[0].message}'))
-            bus.connect('message::eos', lambda *_: end('The window is closed.'))
+            bus.connect('message::eos', lambda *_: end('It is closed.'))
             pipeline.set_state(Gst.State.PLAYING)
-        GLib.timeout_add(int(1000 / FPS), self.tick)
+        self.ticking = GLib.timeout_add(int(1000 / self.fps), self.tick)
 
     def taken(self, sink):
         sample = sink.emit('pull-sample')
@@ -226,7 +244,7 @@ class Capture:
         # Mutter's picture of a window is in a corner of a larger one; this says where.
         box = take_crop(buffer) or (0, 0, info.width, info.height)
         meta = GstVideo.buffer_get_video_meta(buffer)
-        x, y, width, height = window_in(buffer, info, meta.stride[0] if meta else info.stride[0], box)
+        x, y, width, height = self.place(buffer, info, meta.stride[0] if meta else info.stride[0], box)
         if width < 2 or height < 2:
             return True
         shape = (info.width, info.height, x, y, width, height, sample.get_caps().to_string())
@@ -252,6 +270,9 @@ class Capture:
         self.video.get_by_name('in').emit('push-buffer', buffer)
         return True
 
+    def place(self, *picture):
+        return window_in(*picture)
+
     def encoded(self, sink):
         sample = sink.emit('pull-sample')
         caps = sample.get_caps().get_structure(0)
@@ -272,13 +293,155 @@ class Capture:
             self.whole = True
 
 
+class Screen(Capture):
+    """A whole screen, and the mouse and keyboard with it when the person allows that in the same question."""
+    fps, bitrate = SCREEN_FPS, SCREEN_BITRATE
+
+    def __init__(self):
+        super().__init__('')
+        self.source = self.video = self.node = self.cookie = None
+        self.watched = self.held = self.hands = False
+        self.sent = 0.0
+
+    def start(self):
+        if not self.portal.number('version'):
+            end('This desktop cannot give a picture of the screen.')
+        bus = self.portal.bus
+        bus.signal_subscribe('org.gnome.ScreenSaver', 'org.gnome.ScreenSaver', 'ActiveChanged', None, None, 0,
+                             lambda *call: end('The screen is locked.') if call[5].unpack()[0] else None)
+        self.portal.ask('CreateSession', '(a{sv})', (), {'session_handle_token': GLib.Variant('s', self.portal.token())}, self.created, REMOTE)
+
+    def created(self, results):
+        self.session = results['session_handle']
+        self.portal.bus.signal_subscribe(BUS_NAME, 'org.freedesktop.portal.Session', 'Closed', self.session, None, 0,
+                                         lambda *_: end('It was ended in GNOME.', refused=True))
+        self.portal.ask('SelectDevices', '(oa{sv})', (self.session,), {'types': GLib.Variant('u', KEYBOARD_AND_MOUSE)}, self.chosen, REMOTE)
+
+    def chosen(self, _results):
+        options = {'types': GLib.Variant('u', MONITOR), 'multiple': GLib.Variant('b', False)}
+        if self.portal.number('AvailableCursorModes') & 2:
+            options['cursor_mode'] = GLib.Variant('u', 2)
+        self.portal.ask('SelectSources', '(oa{sv})', (self.session,), options, self.selected)
+
+    def selected(self, _results):
+        self.portal.ask('Start', '(osa{sv})', (self.session, ''), {}, self.started, REMOTE)
+
+    def started(self, results):
+        streams = results.get('streams') or []
+        if len(streams) != 1 or streams[0][1].get('source_type', MONITOR) != MONITOR:
+            end('That was not one screen.', refused=True)
+        self.node = streams[0][0]
+        width, height = streams[0][1].get('size', (0, 0))
+        if width < 1 or height < 1:
+            end('GNOME did not say how large the screen is.')
+        self.hands = results.get('devices', 0) & KEYBOARD_AND_MOUSE == KEYBOARD_AND_MOUSE
+        told(b'S', width=width, height=height, hands=self.hands)
+
+    def place(self, _buffer, _info, _stride, box):
+        return box
+
+    def awake(self, method, args, then=lambda _: None):
+        """Nobody touches a computer that is watched from elsewhere, so GNOME would turn the screen off, and lock."""
+        def answered(bus, result):
+            try:
+                then(bus.call_finish(result))
+            except GLib.Error:
+                pass
+
+        self.portal.bus.call('org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager', method, args, None, 0, 5000, None, answered)
+
+    def on(self):
+        if self.watched or self.node is None:
+            return
+        self.watched = True
+        self.latest, self.shape, self.size, self.fresh, self.whole = None, None, None, False, True
+        reply, files = self.portal.bus.call_with_unix_fd_list_sync(
+            BUS_NAME, BUS_PATH, CAST, 'OpenPipeWireRemote', GLib.Variant('(oa{sv})', (self.session, {})), None, 0, 5000, None, None)
+        self.run(files.get(reply.unpack()[0]), self.node)
+
+        def kept(answer):
+            self.cookie = answer.unpack()[0]
+            if not self.watched:
+                self.let_sleep()
+
+        self.awake('Inhibit', GLib.Variant('(susu)', ('Agentry Link', 0, 'Somebody watches this screen', 8)), kept)
+
+    def let_sleep(self):
+        if self.cookie is not None:
+            self.awake('Uninhibit', GLib.Variant('(u)', (self.cookie,)))
+        self.cookie = None
+
+    def off(self):
+        if not self.watched:
+            return
+        self.watched = False
+        self.let_sleep()
+        GLib.source_remove(self.ticking)
+        for pipeline in (self.source, self.video):
+            pipeline.get_bus().remove_signal_watch()
+            pipeline.set_state(Gst.State.NULL)
+
+    def notify(self, method, kind, *args):
+        self.sent = time.monotonic()
+        self.portal.bus.call(BUS_NAME, BUS_PATH, REMOTE, f'Notify{method}', GLib.Variant(f'(oa{{sv}}{kind})', (self.session, {}, *args)), None, 0, 2000, None, None)
+
+    def do(self, what, *args):
+        if not (self.hands and self.held):
+            return
+        if what == 'move':
+            self.notify('PointerMotionAbsolute', 'udd', self.node, float(args[0]), float(args[1]))
+        elif what == 'button':
+            self.notify('PointerButton', 'iu', int(args[0]), 1 if args[1] else 0)
+        elif what == 'wheel':
+            for axis, steps in ((1, args[0]), (0, args[1])):
+                if steps:
+                    self.notify('PointerAxisDiscrete', 'ui', axis, int(steps))
+        elif what == 'key':
+            self.notify('KeyboardKeysym', 'iu', int(args[0]), 1 if args[1] else 0)
+
+    def look(self):
+        """GNOME counts the time since the last key or movement, also of one that we sent."""
+        def answered(bus, result):
+            try:
+                idle = bus.call_finish(result).unpack()[0] / 1000
+            except GLib.Error:
+                return
+            if self.held and time.monotonic() - idle > self.sent + OURS_S:
+                self.sent = time.monotonic()
+                told(b'U')
+
+        if self.held:
+            self.portal.bus.call('org.gnome.Mutter.IdleMonitor', '/org/gnome/Mutter/IdleMonitor/Core', 'org.gnome.Mutter.IdleMonitor', 'GetIdletime',
+                                 None, None, 0, 1000, None, answered)
+        return self.held
+
+    def heard(self, line):
+        if line.startswith('['):
+            self.do(*json.loads(line))
+        elif line == 'on':
+            self.on()
+        elif line == 'off':
+            self.off()
+        elif line == 'hands' and not self.held:
+            self.held, self.sent = True, time.monotonic()
+            # A computer without a keyboard gets one with the first key, and programs miss that key. Shift alone does nothing.
+            self.do('key', SHIFT, True)
+            self.do('key', SHIFT, False)
+            GLib.timeout_add(HANDS_MS, self.look)
+        elif line == 'no hands':
+            self.held = False
+        else:
+            super().heard(line)
+
+
 def main():
     # It ends with the program that started it, however that ends.
     ctypes.CDLL(None).prctl(1, 9)
     first = sys.stdin.readline()
     if not first:
         return
-    capture = Capture(str(json.loads(first).get('token', '')))
+    asked = json.loads(first)
+    capture = Screen() if asked.get('screen') is True else Capture(str(asked.get('token', '')))
 
     def listen():
         for line in sys.stdin:

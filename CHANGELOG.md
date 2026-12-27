@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-27: **See and control your whole screen on Linux too** (Agentry Link 0.3.0 for GNOME 45 and newer, also 50). Type `w`; GNOME asks which screen and if the mouse and keys may be used. Only for you: the number to compare, the seal and the time limits are those of Windows.
+- 2026-12-27: Fix: while a page controls a computer and the person there keeps using it, the page is told each time, so it does not say too early that it may go on.
 - 2026-12-27: **20 sandboxes for each owner instead of 5** (`AGENTRY_SANDBOX_MAX_PER_OWNER`). Stopped ones count here and only take disk space; how many run at once stays 2 (`AGENTRY_SANDBOX_MAX_RUNNING_PER_OWNER`).
 - 2026-12-27: Agentry Link: the screen stays on while somebody watches.
 - 2026-12-27: Setting up a sandbox no longer waits for ever for a package server that does not answer (20 seconds, three tries), and a step that takes longer than 10 minutes says which one it was.
