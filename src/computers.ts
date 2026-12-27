@@ -39,7 +39,7 @@ export interface ComputerRecord { id: string; owner: string; name: string; hash:
 /** `parent` is the window this one belongs to: a dialog comes with the window that opened it. */
 export interface SharedWindow { id: string; title: string; app: string; minimized: boolean; parent?: string; /** The program it came with, when an agent asked for that and the person said yes. */ asked?: string }
 /** A program an agent may ask for. `each`: the person is asked in each chat. */
-export interface ComputerApp { name: string; app: string; each: boolean }
+export interface ComputerApp { name: string; app: string; each: boolean; /** The program that opens it, for one that is in no menu, and whether it is open now. */ by?: string; open?: boolean }
 /** What an agent can do in a window. The app checks all of it again, and is the one that decides. */
 export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll', 'steps', 'zoom'] as const
 export type Action = (typeof ACTIONS)[number]
@@ -182,7 +182,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const ask = l.asks.get(String(m.ask))
       if (!ask) return
       if (typeof m.problem === 'string') return ask.fail(new NotDone(words(m.problem, 500) || 'It did not work.'))
-      if (Array.isArray(m.apps)) return ask.done(m.apps.slice(0, MAX_APPS).flatMap((a: Record<string, unknown>) => (words(a?.name, 100) && words(a?.app, 100) ? [{ name: words(a.name, 100), app: words(a.app, 100), each: a.each === true }] : [])))
+      if (Array.isArray(m.apps)) return ask.done(m.apps.slice(0, MAX_APPS).flatMap((a: Record<string, unknown>) => (words(a?.name, 100) && words(a?.app, 100) ? [{ name: words(a.name, 100), app: words(a.app, 100), each: a.each === true, ...(words(a.by, 100) ? { by: words(a.by, 100), open: a.open === true } : {}) }] : [])))
       if (!Array.isArray(m.windows)) throw new Error('answer')
       return ask.done(m.windows)
     }

@@ -53,11 +53,15 @@ export const COMPUTER_TOOLS: Tool[] = [
   },
   {
     name: 'computer_app',
-    description: "Ask for a program on the person's own computer, such as Excel, when none of its windows is shared: the person is asked, then it opens and its windows are shared. Without app: the names of the programs there. Only where computer_list says may_ask_for_programs.",
+    description: "Ask for a program on the person's own computer, such as Excel, when none of its windows is shared: the person is asked, then it opens and its windows are shared. Without app: the names of the programs there. Only where computer_list says may_ask_for_programs. A program that another one opens, such as a game from its launcher, is asked for by its own name once its window is there.",
     inputSchema: schema({ app: { type: 'string', maxLength: 100, description: 'Its name, as in the list of programs' }, computer: { type: 'string', maxLength: 100, description: 'The name of the computer, when there is more than one' } }),
     run: async (api, { app, computer }) => {
       const c = computerFor(await api.computers(), str(computer))
-      if (!str(app)) return { computer: c.name, programs: (await api.computerApps(c.id)).map((a) => a.name) }
+      if (!str(app)) {
+        const apps = await api.computerApps(c.id)
+        const opened = apps.filter((a) => a.by)
+        return { computer: c.name, programs: apps.map((a) => a.name), ...(opened.length > 0 ? { opened_from: Object.fromEntries(opened.map((a) => [a.name, a.by])), note: 'Those in opened_from are opened in that other program, not by computer_app. Ask for both.' } : {}) }
+      }
       const windows = await api.openApp(c.id, str(app)!)
       return { computer: c.name, windows: windows.map(({ id, title }) => ({ id, title })), note: 'Read a window with computer_read before you use it.' }
     },

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createApps, eachChat, never } from '../apps.mjs'
+import { answerWish, createApps, eachChat, nameOf, never } from '../apps.mjs'
 import { createShares } from '../shares.mjs'
-import { appOf } from '../start-menu.mjs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { appOf, installed } from '../start-menu.mjs'
 
 const EXCEL = { name: 'Excel', exe: 'EXCEL.EXE', dir: 'C:\\Office' }
 function desk({ opens = true } = {}) {
@@ -76,4 +79,54 @@ test('the Start menu gives programs, not the system, web pages or uninstallers',
   assert.equal(of('Slack', 'C:\\s\\Update.exe', '--processStart slack.exe').exe, 'slack.exe')
   assert.equal(of('Paint', 'C:\\Windows\\System32\\mspaint.exe').exe, 'mspaint.exe')
   for (const [name, target] of [['Services', 'C:\\WINDOWS\\System32\\mmc.exe'], ['Uninstall X', 'C:\\x\\x.exe'], ['Docs', 'C:\\x\\chrome_proxy.exe'], ['Readme', 'C:\\x\\readme.txt']]) assert.equal(of(name, target), undefined, name)
+})
+
+test('a program that a launcher opens is a question of its own, and is known the next time', async () => {
+  const LAUNCHER = { name: 'ArtCraft Launcher', exe: 'artcraft-launcher.exe', dir: 'C:\\ArtCraft', from: 'a.lnk' }
+  const GRID = { exe: 'gridcraft.exe', dir: 'C:\\ArtCraft\\apps', title: 'GridCraft 0.20.0 - Untitled' }
+  const windows = new Map([[31, LAUNCHER.exe]])
+  let kept = []
+  const start = () => {
+    const shares = createShares({ look: (h) => ({ open: windows.has(h), pid: h, exe: windows.get(h) ?? null, title: 'x', minimized: false, width: 1, height: 1 }), onChange() {} })
+    const apps = createApps({
+      shares, on: () => true, stopped: () => false, wait: async () => {}, programs: { read: () => kept, write(list) { kept = list } },
+      side: { installed: async () => [LAUNCHER], windowsOf: (app) => [...windows].filter(([, exe]) => exe === app.exe).map(([h]) => h), open: async () => {}, opened: (app) => (app.exe === LAUNCHER.exe && windows.has(32) ? [GRID, { exe: 'cmd.exe', dir: 'C:\\x', title: 'cmd' }] : []) },
+    })
+    return { apps, shares }
+  }
+  const { apps, shares } = start()
+  const [launcher] = await apps.use(LAUNCHER)
+  windows.set(32, GRID.exe)
+  await apps.tend()
+  assert.deepEqual(apps.openedIn(launcher), ['GridCraft'])
+  assert.deepEqual(shares.list().map((w) => w.app), [LAUNCHER.exe])
+  const asked = []
+  const wish = (from, app) => answerWish({ app }, { apps: from, paused: () => false, ask: async (name) => Boolean(asked.push(name)), onUse() {} })
+  assert.equal((await wish(apps, 'grid craft')).windows, undefined)
+  assert.equal((await wish(apps, 'gridcraft')).windows.length, 1)
+  assert.deepEqual(asked, ['GridCraft (opened by ArtCraft Launcher)'])
+  assert.deepEqual(apps.openedIn(launcher), [])
+  // Another day: it is known, but not open, so nobody is asked yet.
+  windows.delete(32)
+  const later = start().apps
+  assert.deepEqual(await later.list(), [{ name: 'ArtCraft Launcher', app: LAUNCHER.exe, each: false }, { name: 'GridCraft', app: GRID.exe, each: false, by: 'ArtCraft Launcher', open: false }])
+  assert.match((await wish(later, 'GridCraft')).problem, /opened from ArtCraft Launcher/)
+  assert.equal(asked.length, 1)
+})
+
+test('a program in no menu has the name of its file, as its window writes it', () => {
+  assert.equal(nameOf('GridCraft-Win64-Shipping.exe', 'Loading'), 'GridCraft')
+  assert.equal(nameOf('game.exe', 'Level 1 - Big Hills 1.2'), 'Big Hills')
+})
+
+test('a shortcut that Windows Installer made gives its program, not its icon', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'menu-'))
+  try {
+    for (const name of ['Grid.lnk', 'Excel.lnk']) writeFileSync(join(dir, name), '')
+    const shell = { readShortcutLink: (path) => ({ target: path.endsWith('Grid.lnk') ? 'C:\\WINDOWS\\Installer\\{1-2}\\Grid.ico' : 'C:\\Office\\EXCEL.EXE' }) }
+    const apps = await installed(shell, (path) => (path.endsWith('Grid.lnk') ? 'C:\\Craft\\grid.exe' : ''), [dir])
+    assert.deepEqual(apps.map((a) => `${a.name} ${a.dir} ${a.exe}`).sort(), ['Excel C:\\Office EXCEL.EXE', 'Grid C:\\Craft grid.exe'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
