@@ -83,7 +83,7 @@ describe('what a key may', () => {
 })
 
 describe('control by hand', () => {
-  it('is for a signed-in page only, is passed on unread, and ends with the session', async () => {
+  it('is for a person at a page, is passed on unread, and ends with the session', async () => {
     svc = await startTestService(ADMIN)
     const all = await mint('all')
     const id = await laptop(all.key)
@@ -102,6 +102,11 @@ describe('control by hand', () => {
     app.send(JSON.stringify({ type: 'windows', stops: 0, acts: true, control: true, windows: [{ id: 'win_excel000', title: 'Salaries', app: 'EXCEL.EXE' }] }))
     await expect.poll(async () => (await ask2(all.key)).control).toBe(true)
     expect(await ask({ authorization: `Bearer ${all.key}` })).toBe(403)
+    // An app with a page of its own holds the service key. It reaches only the computers of the person it names.
+    const agentry = (await ask({ authorization: `Bearer ${svc.key}`, 'x-agentry-owner': 'alice' })) as WebSocket
+    expect(agentry).toBeInstanceOf(WebSocket)
+    agentry.terminate()
+    expect(await ask({ authorization: `Bearer ${svc.key}`, 'x-agentry-owner': 'somebody-else' })).toBe(404)
     expect(await ask({ cookie, origin: 'https://evil.test' })).toBe(403)
     expect(await ask({ cookie: await cookieOf((await mint('look', { sandboxes: true, computers: 'look' })).key), origin: svc.url })).toBe(403)
     const page = (await ask({ cookie, origin: svc.url })) as WebSocket

@@ -2,10 +2,16 @@
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 
-/** @param {Buffer} png @param {number} largest @returns {{ data: string, width: number, height: number, from: { width: number, height: number } }} */
-export function toPicture(png, largest) {
-  const { width: w, height: h, data } = PNG.sync.read(png)
-  const shrink = Math.min(1, largest / Math.max(w, h))
+function cut(all, { x, y, width, height }) {
+  const to = new PNG({ width: Math.min(width, all.width - x), height: Math.min(height, all.height - y) })
+  PNG.bitblt(all, to, x, y, to.width, to.height, 0, 0)
+  return to
+}
+/** With `part`, only that much of it, up to three times as large. @param {Buffer} png @param {number} largest @returns {{ data: string, width: number, height: number, from: { width: number, height: number } }} */
+export function toPicture(png, largest, part) {
+  const all = PNG.sync.read(png)
+  const { width: w, height: h, data } = part ? cut(all, part) : all
+  const shrink = Math.min(part ? 3 : 1, largest / Math.max(w, h))
   const width = Math.max(1, Math.round(w * shrink))
   const height = Math.max(1, Math.round(h * shrink))
   const out = Buffer.alloc(width * height * 4, 255)

@@ -37,14 +37,17 @@ export interface ComputerRecord { id: string; owner: string; name: string; hash:
 /** `parent` is the window this one belongs to: a dialog comes with the window that opened it. */
 export interface SharedWindow { id: string; title: string; app: string; minimized: boolean; parent?: string }
 /** What an agent can do in a window. The app checks all of it again, and is the one that decides. */
-export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll', 'steps'] as const
+export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll', 'steps', 'zoom'] as const
 export type Action = (typeof ACTIONS)[number]
+/** Those that only look, for a key that may do no more. */
+export const ONLY_LOOKS: ReadonlySet<unknown> = new Set(['read', 'zoom'])
 /** `text` is what the window says (only for `read`), `note` what the agent should know, such as a dialog that opened. Without `picture` the window is gone. */
 export interface Acted { title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
 interface Ask { done(answer: Acted): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
-interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; stops: number; acts: boolean; steps: boolean; asks: Map<string, Ask>
+/** `dark`: windows the app said it has no live picture of. */
+interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; dark: Set<string>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
   /** Only an app that knows control by hand says if it is on. */
   control?: boolean; controllers: Map<string, WebSocket> }
 
@@ -116,7 +119,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
 
   const state = (l: Live | undefined, window: string) => {
     const w = l?.windows.find((x) => x.id === window)
-    return !w ? 'closed' : w.minimized ? 'minimized' : 'waiting'
+    return !w ? 'closed' : w.minimized ? 'minimized' : l?.dark.has(window) ? 'none' : 'waiting'
   }
 
   /** Viewers of windows that are not ticked any more are told, and let go. */
@@ -145,6 +148,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       })
       l.acts = m.acts === true
       l.steps = m.steps === true
+      l.zoom = m.zoom === true
       if (typeof m.control === 'boolean') l.control = m.control
       letGo(l, (window) => l.windows.some((w) => w.id === window))
       for (const [window, viewers] of l.viewers) if (state(l, window) === 'minimized') for (const v of viewers) say(v.socket, { type: 'state', state: 'minimized' })
@@ -178,6 +182,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const video = { codec: m.codec, width: m.width as number, height: m.height as number }
       if (!l.viewers.has(window)) return
       l.video.set(window, video)
+      l.dark.delete(window)
       for (const v of l.viewers.get(window)!) {
         v.whole = false
         say(v.socket, { type: 'video', ...video })
@@ -186,6 +191,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     }
     if (m.type === 'gone') {
       l.video.delete(window)
+      l.dark.add(window)
       for (const v of l.viewers.get(window) ?? []) say(v.socket, { type: 'state', state: state(l, window) })
       return
     }
@@ -281,6 +287,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!l?.windows.some((w) => w.id === window)) throw new ComputerNotFound('window not found')
       if (!l.acts) throw new NotDone('Agentry Link on that computer is too old for this. Ask the person to install the new one.')
       if (action.do === 'steps' && !l.steps) throw new NotDone('Agentry Link on that computer is too old for several steps at once. Do them one by one with the other computer_ tools.')
+      if (action.do === 'zoom' && !l.zoom) throw new NotDone('Agentry Link on that computer is too old to look closer. Ask the person to install the new one.')
       if (l.asks.size >= MAX_ASKS) throw new NotDone('Too much at once for this computer. Do one thing after the other.')
       const ask = randomBytes(8).toString('hex')
       return new Promise<Acted>((resolve, reject) => {
@@ -300,7 +307,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!record) return false
       sockets.handleUpgrade(req, socket, head, (ws) => {
         live.get(record.id)?.socket.close(4002, 'connected again')
-        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), stops: 0, acts: false, steps: false, asks: new Map(), controllers: new Map() }
+        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), dark: new Set(), stops: 0, acts: false, steps: false, zoom: false, asks: new Map(), controllers: new Map() }
         live.set(record.id, l)
         alive(ws)
         ws.on('close', () => {
@@ -340,6 +347,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
           if (viewers.size > 0 || l.viewers.get(window) !== viewers) return
           l.viewers.delete(window)
           l.video.delete(window)
+          l.dark.delete(window)
           say(l.socket, { type: 'unwatch', window })
         })
       })

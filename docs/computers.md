@@ -23,11 +23,12 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 |---|---|
 | `computer_list` | Your computers and the ticked windows |
 | `computer_read` | One window: its parts as text, and a picture |
+| `computer_zoom` | A part of the window at full size, for small text. Needs Agentry Link 0.2.2 (0.1.2 on Linux) |
 | `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
 | `computer_steps` | Up to 10 of these with one call, which is much faster. It ends early when one does not work or something opens |
 
 - **Any agent with an access key of yours can use a ticked window**, as you could, unless the key [may do less](keys.md#a-key-that-may-do-less). Untick it when the work is done.
-- **Excel** works by cell names, not by aiming. A table of 14 days takes about 12 seconds. The app reads the cells back and types again what Excel missed. Charts, pictures and dragging still need positions, so they are less exact.
+- **Excel** works by cell names, not by aiming. A table of 6 cells takes about 4 seconds. The app reads the cells back and types again what Excel missed. When a cell cannot be selected, such as one cut off at the edge of the window, nothing is typed. Charts, pictures and dragging still need positions, so they are less exact.
 - Dialogs of a ticked window, such as "Save as", are included.
 - Some programs, such as Chrome, take typing only in front. The app then brings the window forward for a moment. Turn off **May bring a window to the front** if that disturbs you; those programs then refuse typing and keys.
 - An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
@@ -40,6 +41,8 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 2. On the page, open the window and press **Take control**.
 3. The first time, the laptop asks if it may. Press **Allow** there if both show the same number. The browser is then allowed until **Stop sharing**, a restart of the app, or 12 hours.
 
+The page can also be Agentry's: **Sandboxes**, then your computer. It is another address, so that browser is asked once more.
+
 Your mouse and keyboard now work in that window, with the real mouse of the laptop, so nobody else can use it meanwhile. The window has an orange border and a bar with **Stop**. Agents wait, and must read the window again after.
 
 - Give it back with **Give back**, or hold Esc for 2 seconds. It also ends after 2 minutes without use, when the laptop is locked, or when the connection is lost.
@@ -50,6 +53,7 @@ Your mouse and keyboard now work in that window, with the real mouse of the lapt
 
 ## Stop
 
+- **Press Esc twice** (Windows) to stop agents within a second, in any program. Your windows stay ticked. Press **Let agents go on** in the app or its tray menu when you want them back. Only your own keyboard counts: agents press Escape too, and that stops nothing.
 - **Stop sharing** in the app, in its tray menu or on the page unticks everything, and breaks off what an agent is doing. Ctrl+Alt+S does the same while a window is shared.
 - Closing the app's window does not stop it; it stays in the tray. **Quit** in the tray menu does.
 - **Remove** on the page, or **Disconnect** in the app, ends the connection. You need a new code to connect again.
@@ -68,7 +72,7 @@ After a restart of the app nothing is ticked.
 Agentry Link for Linux runs in a terminal instead of a window. It needs the GNOME desktop, version 45 or newer (`gnome-shell --version`), and somebody signed in to it. The steps are for 45 to 49 (Fedora 43 has 49); for newer ones see [GNOME 50](#gnome-50-and-newer).
 
 1. Install it: `sudo dnf install ./agentry-link-<version>-1.x86_64.rpm` ([build it](development.md#agentry-link)).
-2. `agentry-link setup`, once. It adds a small GNOME extension that reads and pictures windows. Log out and in after.
+2. `agentry-link setup`, once. It offers two things: a GNOME shortcut that stops agents at once (**Ctrl+Super+Esc**), and a small GNOME extension that reads and pictures windows. Log out and in after.
 3. `agentry-link connect <address>`, and type the code from the page.
 4. `agentry-link`. Type the number of a window to share it, and again to stop.
 5. Type `k`, once. GNOME asks if keys and the mouse may be used: turn on **Allow Remote Interaction**, then press **Share** within 10 seconds.
@@ -79,22 +83,36 @@ What is different from Windows:
 
 | | Windows | Linux |
 |---|---|---|
-| Live video, and control by hand from the page | Yes | Not yet |
+| Live video | Yes | Yes; GNOME asks you which window ([how](#live-video-on-linux)) |
+| Control by hand from the page | Yes | Not yet |
 | A dialog that a shared window opens | Shared with it | Share it yourself; the agent is told to ask you |
 | Pasting | An agent can paste what it copied itself | Off, unless you type `p` |
 | Terminals | You are warned | Never offered |
-| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop`, which you can put on a keyboard shortcut in GNOME's settings |
+| Stop agents, windows stay shared | Esc twice | **Ctrl+Super+Esc**, once you added it (`e`, or at `setup`). `g` lets agents go on. Change the keys in GNOME's Settings, Keyboard, Custom Shortcuts |
+| Stop everywhere | Ctrl+Alt+S | `s`, or `agentry-link stop` |
 | Updates | By itself, when signed | Install the newer `.rpm` |
 
-`agentry-link remove` takes out the extension, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+While GNOME itself asks something, such as a password, it takes every key, so the shortcut works again only after that question is closed.
+
+`agentry-link remove` takes out the extension, the shortcut, the permission and the connection. Tested on Fedora 43 with GNOME's text editor and calculator. Excel's way of filling cells is not there for LibreOffice.
+
+### Live video on Linux
+
+When somebody opens a shared window on the page, the terminal says which one, and then GNOME asks which window to show: pick that one and press **Share**. GNOME shows an orange mark at the top while a picture is taken.
+
+- Nothing is captured while nobody watches. The capture also ends when you stop sharing, stop the agents (**Ctrl+Super+Esc**), press GNOME's orange mark, or Link ends or loses the connection.
+- GNOME is asked once for each window you share, not each time somebody watches. It may ask again, for example when the program has more than one window.
+- After **Cancel**, the page shows no live picture of that window and nothing asks again. Type `v` to be asked again, or stop sharing the window and share it again.
+- **Look at what you pick.** GNOME does not tell Link which window it was. Link refuses a window of clearly another size than the shared one; another window of about the same size, such as two maximized ones, cannot be told apart, and would be shown.
+- There is no control by hand from the page.
 
 ### GNOME 50 and newer
 
-Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: skip steps 2 and 5. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures, keys, scrolling and the mouse.
+Fedora 44 has GNOME 50. The extension ended whole sessions there ([trycua/cua 3985](https://github.com/trycua/cua/issues/3985)), so Link does not use it: step 2 offers only the shortcut, and step 5 is not needed. A program is in the list only while it has one window. Link turns GNOME's accessibility on (`toolkit-accessibility`), and a browser that was open before must be closed fully and opened again to be in the list. Agents can then read a window, press its buttons and fill its fields by their numbers. What does not work: pictures for agents, keys, scrolling and the mouse. [Live video](#live-video-on-linux) works, as it does not use the extension.
 
 A program is in the list only while it has one window open, because without the extension two windows of one program cannot be told apart. When a second one opens, the sharing of that program stops.
 
-Tested in a container with Fedora 44 (GNOME 50.6), the calculator and the text editor.
+Tested in a container with Fedora 44 (GNOME 50), the calculator and the text editor, live video included. Live video was also tested on GNOME 49 (Fedora 43). Not tried on a computer with a graphics card or a scaled screen.
 
 ## Another computer than the one of the service
 

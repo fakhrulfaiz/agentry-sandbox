@@ -18,6 +18,10 @@ const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ int32 *point
 const GetLastInputInfo = user32.func('bool __stdcall GetLastInputInfo(_Inout_ uint32 *info)')
 const GetSystemMetrics = user32.func('int __stdcall GetSystemMetrics(int index)')
 const MapVirtualKeyW = user32.func('uint32 __stdcall MapVirtualKeyW(uint32 code, uint32 type)')
+const VkKeyScanExW = user32.func('int16 __stdcall VkKeyScanExW(uint16 letter, intptr layout)')
+const MapVirtualKeyExW = user32.func('uint32 __stdcall MapVirtualKeyExW(uint32 code, uint32 type, intptr layout)')
+const GetKeyboardLayout = user32.func('intptr __stdcall GetKeyboardLayout(uint32 thread)')
+const GetKeyState = user32.func('int16 __stdcall GetKeyState(int key)')
 const GetTickCount = kernel32.func('uint32 __stdcall GetTickCount()')
 const DwmGetWindowAttribute = dwmapi.func('int __stdcall DwmGetWindowAttribute(intptr hWnd, uint32 attribute, _Out_ int32 *rect, uint32 size)')
 
@@ -41,6 +45,8 @@ const LOOSE = new Set(['#32768', 'ComboLBox'])
 /** Windows counts in steps of up to 16 ms, and notes our own input a moment later. */
 const OURS_MS = 60
 const NEAR = 3
+/** A program needs a moment to open a cell for its first letter, and to leave it. */
+const CELL_MS = 20
 
 const mouse = (flags, { dx = 0, dy = 0, data = 0 } = {}) => {
   const b = Buffer.alloc(40)
@@ -57,6 +63,27 @@ const press = (code, flags = 0) => {
   b.writeUInt16LE(flags & LETTER ? code : MapVirtualKeyW(code, 0), 10)
   b.writeUInt32LE(flags | (!(flags & LETTER) && FAR_KEYS.has(code) ? FAR : 0), 12)
   return b
+}
+const letter = (code) => [press(code, LETTER), press(code, LETTER | KEY_UP)]
+/** Chinese, Japanese and Korean: what is typed there goes into a list of suggestions first. */
+const SUGGESTS = new Set([0x04, 0x11, 0x12])
+/**
+ * Keys that write `text` in the window in front. Real keys where its keyboard has them: a letter without a key is
+ * dropped by some programs, or taken for another key (those built with winit).
+ */
+function typed(text) {
+  const layout = Number(GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), [0])))
+  const isCaps = (GetKeyState(0x14) & 1) === 1
+  return Array.from({ length: text.length }, (_, i) => text.charCodeAt(i)).flatMap((c) => {
+    if (c === 9 || c === 10) return [press(c === 9 ? KEYS.tab : KEYS.return), press(c === 9 ? KEYS.tab : KEYS.return, KEY_UP)]
+    const found = VkKeyScanExW(c, layout)
+    const [key, needs] = [found & 0xff, (found >> 8) & 0xff]
+    // -1: the keyboard does not have it. 1 is shift; ctrl and alt would be a shortcut. A dead key writes nothing yet.
+    if (found === -1 || needs > 1 || c > 0x7e || SUGGESTS.has(layout & 0x3ff) || MapVirtualKeyExW(key, 2, layout) & 0x8000_0000) return letter(c)
+    const isShift = (needs === 1) !== (isCaps && /[a-z]/i.test(String.fromCharCode(c)))
+    const down = [press(key), press(key, KEY_UP)]
+    return isShift ? [press(MODIFIERS.shift), ...down, press(MODIFIERS.shift, KEY_UP)] : down
+  })
 }
 const pidOf = (handle) => {
   const pid = [0]
@@ -90,12 +117,14 @@ const pointer = () => {
   return { x: at[0], y: at[1] }
 }
 
-export function createHands() {
+/** `usedSince(ms)`: has the person used the mouse or keyboard since? Undefined when that is not known. */
+export function createHands({ usedSince = () => undefined } = {}) {
   let held = []
   let buttons = []
   /** Where we put the pointer, and when we last sent something: what differs came from the person. */
   let put
   let sentAt = 0
+  let lookedAt = 0
   function send(...inputs) {
     if (inputs.length === 0) return
     SendInput(inputs.length, Buffer.concat(inputs), 40)
@@ -110,13 +139,15 @@ export function createHands() {
     start() {
       put = undefined
       sentAt = GetTickCount()
+      lookedAt = Date.now()
     },
     /** Did somebody at this computer use the mouse or the keyboard? */
     person() {
       const at = pointer()
-      const late = (lastInput() - sentAt) | 0
+      const used = usedSince(lookedAt) ?? ((lastInput() - sentAt) | 0) > OURS_MS
+      lookedAt = Date.now()
       const moved = put !== undefined && (Math.abs(at.x - put.x) > NEAR || Math.abs(at.y - put.y) > NEAR)
-      if (!moved && late <= OURS_MS) return false
+      if (!moved && !used) return false
       put = undefined
       sentAt = GetTickCount()
       return true
@@ -150,7 +181,23 @@ export function createHands() {
     wheel(dx, dy, modifiers) {
       send(...hold(modifiers), ...(dy ? [mouse(WHEEL, { data: -dy * 120 })] : []), ...(dx ? [mouse(SIDEWAYS, { data: dx * 120 })] : []), ...free())
     },
-    text: (text) => send(...Array.from({ length: text.length }, (_, i) => text.charCodeAt(i)).flatMap((c) => [press(c, LETTER), press(c, LETTER | KEY_UP)])),
+    text: (text) => send(...typed(text)),
+    /** Writes with real keys in the window in front, as a person would. `check` runs before each piece, and ends it by throwing. */
+    async write(w, text, check, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+      const before = Number(GetForegroundWindow())
+      try {
+        // The first letter opens a cell; what comes at once after it is lost.
+        for (const piece of text.match(/[\t\n]|(?<![^\t\n])[^\t\n]|[^\t\n]+[\t\n]?/g) ?? []) {
+          check()
+          if (!this.front(w)) return false
+          send(...typed(piece))
+          await wait(CELL_MS)
+        }
+        return true
+      } finally {
+        if (before && !belongs(before, w)) SetForegroundWindow(before)
+      }
+    },
     key(name, modifiers) {
       const code = KEYS[name] ?? (/^f\d+$/.test(name) ? 0x6f + Number(name.slice(1)) : name.toUpperCase().charCodeAt(0))
       send(...hold(modifiers), press(code), press(code, KEY_UP), ...free())

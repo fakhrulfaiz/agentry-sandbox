@@ -35,7 +35,9 @@ const NAMES = new Map([['enter', 'return'], ['return', 'return'], ['esc', 'escap
 /** What runs when the person takes control may end. */
 const GRACE_MS = 1_000
 
-/** A cell takes about 0.2 s, and a second try 1 s. */
+/** Time for Excel to take a cell in. Without it, it lost about one cell in ten that came right after, and typing that again takes longer. */
+const CELL_MS = 120
+/** A cell takes about 0.3 s, and a second try 1 s. */
 const MOST_CELLS = 120
 
 /** What each number in the driver's list stands for. */
@@ -64,6 +66,7 @@ export function tidy(tree) {
 
 export class Refused extends Error {}
 const LEAVES = 'This key leaves the window, so it is not allowed.'
+const PAUSED = 'The person stopped agents: no agent may use this computer until they allow it again. Stop here, and tell them what was done.'
 const HELD = 'The person has control of this computer right now. Wait, and read the window again after.'
 const whole = (n, from, to) => Number.isInteger(n) && n >= from && n <= to
 
@@ -83,13 +86,32 @@ export function parseKey(text) {
  * @param {{
  *   driver: { call(name: string, args: object): Promise<any>, stop(): void },
  *   target(id: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, width: number, height: number } | undefined,
- *   toPicture(png: Buffer, largest: number): { data: string, width: number, height: number, from: { width: number, height: number } },
- *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
+ *   toPicture(png: Buffer, largest: number, part?: { x: number, y: number, width: number, height: number }): { data: string, width: number, height: number, from: { width: number, height: number } },
+ *   mayFront(): boolean, mayPaste(): boolean, clipboard(): number | undefined, dialogs(id: string): { id: string, title: string, shared?: boolean }[], keys?(w: object, text: string, check: () => void): Promise<boolean>, leaves?(key: string, modifiers: string[]): boolean, inFront?<T>(act: () => Promise<T>): Promise<T>, onAct(busy: string | undefined, did?: object): void, wait?: (ms: number) => Promise<void>, clock?: () => number,
  * }} o `clipboard` is undefined where the system does not say when it changes. `dialogs` are the windows an action opened; one with `shared: false` cannot be used, and its title is not told. `leaves`: keys
- * that leave the window on this system, besides those `parseKey` knows. `inFront` runs what brings a window to the front (quiet.mjs).
- * `pictures`: whether this system can take them.
+ * that leave the window on this system, besides those `parseKey` knows. `keys` writes with real keys in the window in front (hands.mjs), and says false when it is not in front any more. `inFront` runs what brings a window to the front (quiet.mjs).
+ * `pictures`: whether this system can take them. `onTook` gets how long each part of an action took.
  */
-export function createActing({ driver, target, toPicture, mayFront, mayPaste, clipboard, dialogs, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, wait = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+export function createActing({ driver: plain, target, toPicture, mayFront, mayPaste, clipboard, dialogs, keys, leaves = () => false, inFront = (act) => act(), pictures = true, onAct, onTook = () => {}, wait: sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now }) {
+  /** How often and how long each kind of work was done in this action. Never what was read or typed. */
+  let took = {}
+  async function timed(what, run) {
+    const from = clock()
+    try { return await run() } finally {
+      const [times, ms] = took[what] ?? [0, 0]
+      took[what] = [times + 1, ms + clock() - from]
+    }
+  }
+  /** The window whose picture the driver took with its last look. It takes a position only in that one. */
+  let pictured
+  const driver = {
+    async call(name, args) {
+      if (name === 'get_window_state') pictured = args.include_screenshot === false ? undefined : args.window_id
+      return timed(name !== 'get_window_state' ? 'act' : args.include_accessibility_tree === false ? 'picture' : 'read', () => plain.call(name, args))
+    },
+    stop: () => plain.stop(),
+  }
+  const wait = (ms) => timed('wait', () => sleep(ms))
   const noPicture = (a) => !pictures || a.picture === false
   /** What the agent saw last of each window: `read` names the numbers of its parts, `shown` the picture. */
   let seen = new Map()
@@ -100,10 +122,15 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   /** The person controls a window by hand. Windows they may have changed have to be read again after. */
   let held = false
   let unread = new Set()
+  /** The window was read after the last thing that was done in it, so it has settled. */
+  let looked = false
+  /** The person said stop; the windows stay shared. */
+  let paused = false
   /** The service waits a minute at most for one request. */
   let until = 0
 
   function find(id) {
+    if (paused) throw new Refused(PAUSED)
     if (held) throw new Refused(HELD)
     const w = target(id)
     if (!w) throw new Refused('There is no such shared window. Call computer_list.')
@@ -119,14 +146,49 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
   }
   /** First without bringing the window to the front; then with, where the window needs that and the person allows it. */
   async function send(w, name, args) {
-    let r = await driver.call(name, args)
-    if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) {
-      r = await inFront(() => {
-        find(w.id)
-        return driver.call(name, { ...args, delivery_mode: 'foreground' })
-      })
-    }
+    looked = false
+    if (pictures && args.x !== undefined && pictured !== w.handle) await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
+    const r = await driver.call(name, args)
+    if (r.isError && r.structuredContent?.code === 'background_unavailable' && mayFront()) await sendInFront(w, name, args)
+    else if (r.isError) throw failed(r, w)
+  }
+  async function sendInFront(w, name, args) {
+    looked = false
+    const r = await inFront(() => {
+      find(w.id)
+      return driver.call(name, { ...args, delivery_mode: 'foreground' })
+    })
     if (r.isError) throw failed(r, w)
+  }
+  /** Windows whose program drops letters that come without a key press (winit does), and tells nobody. */
+  const deaf = new Set()
+  /** Types where the cursor is. The first word shows whether the program takes letters in the background. */
+  async function write(w, text) {
+    const args = { ...w.at, text }
+    const first = /^[^\t\n]+/.exec(text)?.[0]
+    if (!pictures || first === undefined) return send(w, 'type_text', args)
+    if (!deaf.has(w.id)) {
+      const look = async () => mark(pngOf(await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })))
+      const before = await look()
+      await send(w, 'type_text', { ...args, text: first })
+      const from = clock()
+      let isSame = true
+      while (before && isSame && clock() - from < SETTLE_MS) {
+        await wait(SAME_MS)
+        find(w.id)
+        isSame = (await look()) === before
+      }
+      if (!before || !isSame) return first === text ? undefined : send(w, 'type_text', { ...args, text: text.slice(first.length) })
+      deaf.add(w.id)
+    }
+    if (!mayFront()) throw new Refused('Nothing was typed: this program takes letters only when its window is in front, and the person does not allow that. They can: Agentry Link, "May bring a window to the front".')
+    if (!keys) return sendInFront(w, 'type_text', args)
+    looked = false
+    const isIn = await inFront(() => keys(w, text, () => {
+      find(w.id)
+      if (clock() > until) throw new Refused('This is too long for one go, and only a part was typed. Read the window, and go on from there.')
+    }))
+    if (!isIn) throw new Refused('Another window came in front, and only a part was typed. Read the window, and go on from there.')
   }
   const pngOf = (r) => r.content?.find((c) => c.type === 'image')?.data
   const mark = (png) => png && createHash('sha1').update(png).digest('base64')
@@ -136,6 +198,18 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     const { from, ...shown } = toPicture(Buffer.from(png, 'base64'), LARGEST)
     seen.set(w.id, { ...seen.get(w.id), look: mark(png), shown: { width: shown.width, height: shown.height, scale: from.width / shown.width, window: `${w.width}x${w.height}` } })
     return shown
+  }
+  /** A part of the window at its full size, or larger when it is small. The positions stay those of the last picture. */
+  async function zoom(w, a) {
+    if (!pictures) throw new Refused('There are no pictures of this computer. Use computer_read.')
+    const from = position(w, a)
+    const { shown } = seen.get(w.id)
+    if (!whole(a.width, 20, shown.width - a.x) || !whole(a.height, 20, shown.height - a.y)) throw new Refused(`width and height must be 20 or more, and end inside the last picture, ${shown.width}x${shown.height}.`)
+    const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
+    const png = r.isError ? undefined : pngOf(r)
+    if (!png) throw new Refused('There is no picture of this window at the moment. Try again, or ask the person to look at it.')
+    const { from: _whole, ...picture } = toPicture(Buffer.from(png, 'base64'), LARGEST, { ...from, width: Math.round(a.width * shown.scale), height: Math.round(a.height * shown.scale) })
+    return { picture, note: 'This picture is for reading only. Positions for the other tools stay those of the picture before.' }
   }
   /** A position in the last picture, as a position in the window. */
   function position(w, a) {
@@ -177,7 +251,8 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     const look = () => driver.call('get_window_state', { ...w.at, ...(noPicture(a) ? { include_screenshot: false } : { max_image_dimension: 0 }), max_elements: PARTS, timeout_ms: READ_MS, ...find })
     const silent = () => SILENT.test(r.structuredContent?.tree_markdown ?? r.content?.find((c) => c.type === 'text')?.text ?? '')
     let r = await look()
-    if (!r.isError && !seen.has(w.id) && !silent()) {
+    const asked = seen.has(w.id) || [...partsOf(r.structuredContent?.tree_markdown ?? '').values()].some((p) => p.kind === 'Cell')
+    if (!r.isError && !asked && !silent()) {
       await wait(AGAIN_MS)
       r = await look()
     }
@@ -191,39 +266,52 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     text = silent() ? `(This window does not tell its parts.${pictures ? ' Use positions in the picture.' : ' There are no pictures of this computer either.'})` : `${text}${cut || s.truncated ? '\n(There are more parts. Use find.)' : ''}`
     return noPicture(a) ? { text } : { text, picture: picture(w, r) }
   }
-  /** A click opens a cell for editing, and Escape closes it again: it stays selected. */
-  async function select(w, where) {
-    await send(w, 'click', { ...w.at, ...where })
+  /**
+   * A click opens a cell for editing, and Escape closes it again: it stays selected. A cell that is cut off at the edge, or
+   * has something over it, does not get the click, and what is typed then would replace another cell: so this looks.
+   */
+  async function select(w, name, { now, read: fresh }) {
+    await send(w, 'click', { ...w.at, ...cell(now, fresh, name) })
     await send(w, 'press_key', { ...w.at, key: 'escape' })
+    for (let i = 0; ; i++) {
+      const after = await reread(w)
+      if (cells(after.now).get(name)?.selected) return after
+      if (i === 1) throw new Refused(`Cell ${name} could not be selected, so nothing was typed there. It may be cut off at the edge of the window, or have something over it. Click a cell beside it, go there with the arrow keys, and type without part.`)
+      await wait(STEP_MS)
+    }
   }
   /**
    * Types a table from the cell `start`, or from the selected one. One cell after the other, because Excel loses letters
    * that come while it enters a cell. It still misses a cell now and then, so what did not change is typed again.
    */
   async function fill(w, start, text) {
-    const { now, read: fresh } = await reread(w)
-    const before = cells(now)
-    const from = start ?? [...before.values()].find((c) => c.selected)?.name
+    let at = await reread(w)
+    const from = start ?? [...cells(at.now).values()].find((c) => c.selected)?.name
     if (!from) throw new Refused('No cell is selected in view. Give the number of a cell as part.')
     const table = plan(from, text)
     if (table.length > MOST_CELLS) throw new Refused(`Fill at most ${MOST_CELLS} cells at once.`)
-    await select(w, cell(now, fresh, from))
+    if (start) at = await select(w, from, at)
+    else await send(w, 'press_key', { ...w.at, key: 'escape' })
+    const before = cells(at.now)
     await enter(w, text)
     const missed = (after) => table.filter(([name, t]) => after.has(name) && t !== after.get(name).value && ['', before.get(name)?.value].includes(after.get(name).value))
-    for (let i = 0; i < 2 && clock() < until; i++) {
-      await wait(SETTLE_MS)
-      const again = await reread(w)
-      const lost = missed(cells(again.now)).slice(0, 15)
-      if (lost.length === 0) break
-      for (const [name, t] of lost) {
+    for (let i = 0; ; i++) {
+      at = await reread(w)
+      if (missed(cells(at.now)).length > 0) {
+        // It may only be late.
+        await wait(SETTLE_MS)
+        at = await reread(w)
+      }
+      const lost = missed(cells(at.now))
+      if (lost.length === 0 || i === 2 || clock() > until) break
+      for (const [name, t] of lost.slice(0, 15)) {
         if (clock() > until) break
-        const { now: seenNow, read: r } = await reread(w)
-        await select(w, cell(seenNow, r, name))
+        at = await select(w, name, at)
         await enter(w, t)
       }
     }
-    await wait(SETTLE_MS)
-    const after = cells((await reread(w)).now)
+    const after = cells(at.now)
+    looked = true
     const list = (names) => `${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}`
     const same = missed(after).map(([name]) => name)
     const hidden = table.map(([name]) => name).filter((name) => !after.has(name))
@@ -235,6 +323,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       find(w.id)
       if (piece === '\t' || piece === '\n') {
         await send(w, 'press_key', { ...w.at, key: piece === '\t' ? 'tab' : 'return' })
+        await wait(CELL_MS)
       } else if (piece) {
         await send(w, 'type_text', { ...w.at, text: piece })
         // Excel completes "Room 1" to "Room 10" of a cell above. Delete takes that away again.
@@ -251,17 +340,16 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       if (a.button !== undefined && a.button !== 'left' && a.button !== 'right') throw new Refused('button must be left or right.')
       const where = a.part === undefined ? position(w, a) : undefined
       if (!where && known(w, a)?.kind !== 'Cell' && /^paste\b/i.test(known(w, a)?.name ?? '')) refusePaste()
-      if (!where && known(w, a)?.kind === 'Cell' && a.button !== 'right' && a.double !== true) await select(w, await part(w, a))
+      if (!where && known(w, a)?.kind === 'Cell' && a.button !== 'right' && a.double !== true) await select(w, known(w, a).name, await reread(w))
       else await send(w, 'click', { ...w.at, ...(where ?? (await part(w, a))), ...(a.button === 'right' ? { button: 'right' } : {}), ...(a.double === true ? { count: 2 } : {}) })
       return `${a.double === true ? 'double-clicked' : a.button === 'right' ? 'right-clicked' : 'clicked'}`
     },
     async type(w, a) {
       if (typeof a.text !== 'string' || a.text === '' || a.text.length > MAX_TEXT) throw new Refused(`text must have 1 to ${MAX_TEXT} characters.`)
       if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(a.text)) throw new Refused('text has characters that are not text. For keys use computer_key.')
-      const only = { ...w.at, text: a.text }
       if (a.part === undefined) {
         if (a.replace === true) throw new Refused('replace needs a part: the number of the field.')
-        const told = /[\t\n]/.test(a.text) && sheet(w) ? await fill(w, undefined, a.text) : await send(w, 'type_text', only)
+        const told = /[\t\n]/.test(a.text) && sheet(w) ? await fill(w, undefined, a.text) : await write(w, a.text)
         return [`typed ${a.text.length} characters`, told]
       }
       const kind = known(w, a)?.kind
@@ -274,7 +362,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         // Some fields take only typing.
         if (!FIELDS.has(kind) || (await driver.call('set_value', { ...field, value: a.text })).isError) {
           if (a.replace === true) await send(w, 'hotkey', { ...w.at, keys: ['ctrl', 'a'] })
-          await send(w, 'type_text', only)
+          await write(w, a.text)
         }
       }
       return `typed ${a.text.length} characters`
@@ -307,6 +395,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     let last
     for (;;) {
       await wait(SAME_MS)
+      if (paused) throw new Refused(PAUSED)
       const now = target(w.id)
       if (!now || now.minimized) return { now }
       const r = await driver.call('get_window_state', { ...w.at, include_accessibility_tree: false, max_image_dimension: 0 })
@@ -330,6 +419,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     for (const [i, s] of steps.entries()) {
       if (i > 0) {
         await wait(STEP_MS)
+        if (paused) throw new Refused(PAUSED)
         if (!target(id)) return rest(i, 'The window is closed now, or not shared any more.')
         if (unread.has(id)) return rest(i, 'The person used this computer by hand. Read the window again.')
         if (dialogs(id).some((d) => !before.has(d.id))) return rest(i, 'Look at what opened first.')
@@ -345,7 +435,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         did.push(what)
         if (more) told.push(more)
       } catch (e) {
-        if (i === 0 || !(e instanceof Refused)) throw e
+        if (i === 0 || paused || !(e instanceof Refused)) throw e
         return rest(i, `Step ${i + 1}: ${e.message}`)
       }
     }
@@ -357,6 +447,8 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     if (a.do !== 'read' && unread.has(id)) throw new Refused('The person used this computer by hand. Call computer_read first.')
     onAct(id)
     until = clock() + 40_000
+    const from = clock()
+    took = {}
     const did = []
     const log = () => { if (did.length > 0) onAct(id, { title: w.title, app: w.app, did: did.splice(0).join(', ') }) }
     try {
@@ -364,6 +456,11 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         const answer = await read(w, a)
         unread.delete(id)
         did.push('read')
+        return { title: w.title, app: w.app, ...answer }
+      }
+      if (a.do === 'zoom') {
+        const answer = await zoom(w, a)
+        did.push('looked closer')
         return { title: w.title, app: w.app, ...answer }
       }
       if (a.do !== 'steps' && !Object.hasOwn(actions, a.do)) throw new Refused('Not a known action.')
@@ -376,7 +473,7 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
         told = [more]
       }
       log()
-      const { now, r } = await settled(w)
+      const { now, r } = looked && noPicture(a) ? { now: target(id), r: {} } : await settled(w)
       const opened = dialogs(id).filter((d) => !before.has(d.id))
       const note = [...told, ...opened.map((d) => (d.shared === false ? 'This opened another window, which is not shared. If you need it, ask the person to share it.' : `This opened another window, which you can use too: ${d.id} "${d.title}".`))].filter(Boolean).join(' ')
       const without = (why) => ({ title: w.title, app: w.app, note: `${why} ${note}`.trim() })
@@ -389,15 +486,20 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
     } finally {
       log()
       onAct(undefined)
+      onTook({ do: String(a.do), ms: clock() - from, ...took })
     }
   }
   return {
     /** Does one thing after the other. Throws `Refused` with words for the agent. */
     act(id, action) {
       const mine = round
-      const run = last.then(() => {
-        if (mine !== round) throw new Refused('The person stopped sharing.')
-        return one(id, action)
+      const run = last.then(async () => {
+        if (mine !== round) throw new Refused(paused ? PAUSED : 'The person stopped this.')
+        try {
+          return await one(id, action)
+        } catch (error) {
+          throw paused ? new Refused(PAUSED) : error
+        }
       })
       last = run.catch(() => {})
       return run
@@ -413,6 +515,16 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       await Promise.race([last.then(() => { over = true }), wait(GRACE_MS)])
       if (!over && mine === round) driver.stop()
     },
+    /** Stops agents at once, until `pause(false)`. The windows stay shared, and have to be read again after. */
+    pause(on, windows = []) {
+      if (on === paused) return
+      paused = on
+      if (!on) return
+      round += 1
+      unread = new Set([...unread, ...windows])
+      seen = new Map()
+      plain.stop()
+    },
     /** Breaks off what runs, and drops what waits. */
     stop() {
       round += 1
@@ -421,6 +533,6 @@ export function createActing({ driver, target, toPicture, mayFront, mayPaste, cl
       driver.stop()
     },
     /** The driver is a new one: the numbers it gave are worth nothing now. */
-    forget() { seen = new Map() },
+    forget() { seen = new Map(); pictured = undefined },
   }
 }

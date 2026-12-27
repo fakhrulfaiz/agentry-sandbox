@@ -17,7 +17,7 @@ const SANDBOX: Record<string, string> = {
 const INSIDE: Record<string, string> = {
   'process.Process/Start': 'Ran a program', files: 'Wrote a file', 'filesystem.Filesystem/Remove': 'Deleted a file', 'filesystem.Filesystem/Move': 'Moved a file',
 }
-export const DID: Record<string, string> = { read: 'Read', click: 'Clicked', type: 'Typed', key: 'Pressed a key', scroll: 'Scrolled', steps: 'Did several things' }
+export const DID: Record<string, string> = { read: 'Read', click: 'Clicked', type: 'Typed', key: 'Pressed a key', scroll: 'Scrolled', steps: 'Did several things', zoom: 'Looked closer' }
 
 /** One request to `/v1` in words, or undefined for what only looks, or is too small to list. */
 export function described(method: string, path: string): { did: string; on?: string } | undefined {

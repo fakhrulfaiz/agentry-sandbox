@@ -30,7 +30,7 @@ const BOOT_TIMEOUT_MS = 6 * 60_000
 /** How long an answer of the provider is believed. */
 const FRESH_MS = 15_000
 const WAKES = ['create', 'start', 'destroy', 'snapshot', 'restoreSnapshot', 'createFromSnapshot', 'deleteSnapshot'] as const
-const NEEDS_IT_ON = ['discoverGpus', 'dshRuntime', 'commitCache', 'pause', 'resume', 'claim', 'envdEndpoint', 'portConnect', 'listManaged', 'collectNetworkLog', 'maintain', 'releaseOwner'] as const
+const NEEDS_IT_ON = ['discoverGpus', 'dshRuntime', 'prepareBrain', 'commitCache', 'pause', 'resume', 'claim', 'envdEndpoint', 'portConnect', 'listManaged', 'collectNetworkLog', 'maintain', 'releaseOwner'] as const
 type Call = (...args: unknown[]) => Promise<unknown>
 
 export function createPoweredDriver(power: Power, opts: PowerOptions): Driver {

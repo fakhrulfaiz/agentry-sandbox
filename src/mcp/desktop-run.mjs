@@ -1,6 +1,7 @@
 // Runs inside a desktop, sent there with each call (`desktop.ts`), so that desktops made from an older image can do it
 // too. It does steps one after the other with the image's own tools, which move the real pointer and ask who has
-// control, and it finds a part of the web page by its name through the DevTools of the desktop's own browser.
+// control, and it finds a part of the web page by its name through the DevTools of the desktop's own browser. The parts of
+// other apps are the image's own work (`read`, and `click` by name); an older image knows them only by position.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -9,13 +10,21 @@ const { steps, server, picture, devtools, control } = JSON.parse(Buffer.from(pro
 const MOST_TEXT = 30_000
 const STEPS_MS = 40_000
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-class Refused extends Error {}
+/** `elsewhere`: it is not a part of an app, but of the page in the browser. */
+class Refused extends Error {
+  constructor(message, { elsewhere = false } = {}) {
+    super(message)
+    this.elsewhere = elsewhere
+  }
+}
 
 // ---- the image's tools ------------------------------------------------------
 const waits = new Map()
 let next = 0
 let child
 let shown
+/** What the last action did, as the image's tools say it. */
+let said
 function tools() {
   if (child) return child
   const { AGENTRY_JOB: _job, ...env } = process.env
@@ -34,8 +43,11 @@ async function use(name, args = {}) {
     tools().stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })}\n`)
   })
   waits.delete(id)
-  if (r?.isError) throw new Refused(r.content.find((c) => c.type === 'text')?.text ?? `${name} failed`)
+  const words = r?.content.find((c) => c.type === 'text')?.text
   shown = r?.content.find((c) => c.type === 'image') ?? shown
+  if (r?.isError) throw new Refused(words ?? `${name} failed`, { elsewhere: r._meta?.browser === true || /^(Unknown tool|Invalid arguments)/.test(words ?? '') })
+  if (name !== 'screenshot') said = words
+  return { words, browser: r?._meta?.browser === true }
 }
 /** The screen once it looks the same twice, or after a while. */
 async function settled() {
@@ -132,7 +144,18 @@ async function parts(p) {
   return found
 }
 
-async function read({ find }) {
+async function read({ window, find }) {
+  let others = ''
+  try {
+    const app = await use('read', { ...(window ? { window } : {}), ...(find ? { find } : {}) })
+    if (!app.browser) return app.words
+    others = /\n\nOther windows: .*$/s.exec(app.words ?? '')?.[0] ?? ''
+  } catch (e) {
+    if (!e.elsewhere) throw e
+  }
+  return `${await readPage({ find })}${others}`
+}
+async function readPage({ find }) {
   const p = await page()
   let list = await parts(p)
   const words = clean(find).toLowerCase()
@@ -168,6 +191,16 @@ const FREE = `function () {
   const at = el.getRootNode().elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
   return !at || el.contains(at) || at.contains(el) || [...(el.labels ?? [])].some((l) => l.contains(at))
 }`
+/** Which field had the focus before the click, and whether the click on this one was lost: a list of earlier entries that
+ *  is open lies over it or only closes. A page that gives the focus to something else on purpose is left alone. */
+const FOCUS_BEFORE = 'function () { globalThis.agentryBefore = this.getRootNode().activeElement }'
+const CLICK_LOST = `function () {
+  const at = this.getRootNode().activeElement
+  return this.nodeType === 1 && this.matches('input, textarea, select, [contenteditable]') && at !== this && !this.contains(at) && at === globalThis.agentryBefore
+}`
+/** Asks one part of the page; undefined when it is of another frame. */
+const askPart = (p, backendNodeId, functionDeclaration) => p.ask('DOM.resolveNode', { backendNodeId, executionContextId: p.world }).then(({ object }) => p.ask('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration, returnByValue: true })).then((r) => r.result.value, () => undefined)
+
 /** The middle of a part, as a position on the screen. */
 async function place(a) {
   // Before the page is scrolled for it: the image's tools ask this only when they click.
@@ -187,19 +220,38 @@ async function place(a) {
   const { iw, ih, ow, oh, scale } = p.where
   const middle = quads.map((q) => ({ x: (q[0] + q[2] + q[4] + q[6]) / 4, y: (q[1] + q[3] + q[5] + q[7]) / 4 })).find((m) => m.x >= 0 && m.y >= 0 && m.x < iw && m.y < ih) ?? gone()
   // One of another frame has no say here, and is clicked without asking.
-  const free = await p.ask('DOM.resolveNode', { backendNodeId, executionContextId: p.world }).then(({ object }) => p.ask('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: FREE, returnByValue: true })).then((r) => r.result.value !== false, () => true)
+  const free = (await askPart(p, backendNodeId, FREE)) !== false
   if (!free) throw new Refused('Something lies over this part, such as a banner or a dialog. Look at the screen and close it first.')
   const side = Math.max(0, (ow - iw * scale) / 2)
-  return { x: Math.round(p.where.x + side + middle.x * scale), y: Math.round(p.where.y + oh - side - ih * scale + middle.y * scale) }
+  const at = { x: Math.round(p.where.x + side + middle.x * scale), y: Math.round(p.where.y + oh - side - ih * scale + middle.y * scale) }
+  return { at, ask: (what) => askPart(p, backendNodeId, what), focus: () => p.ask('DOM.focus', { backendNodeId }).catch(() => {}) }
 }
 
 // ---- the steps --------------------------------------------------------------
 const named = (a) => a.part !== undefined || a.name !== undefined
 async function one({ do: what, part, name, replace, ms, ...a }) {
   const to = named({ part, name }) ? { part, name } : undefined
-  if (what === 'click') return use('click', { ...a, ...(to ? await place(to) : {}) })
+  /** A click on a part of an app, else of the page in the browser. */
+  const press = async (more) => {
+    if (!to) return use('click', more)
+    if (part === undefined || /^w/.test(part)) {
+      try { return await use('click', { ...more, ...(part === undefined ? { name } : { part }) }) } catch (e) { if (!e.elsewhere || part !== undefined) throw e }
+    }
+    const { at, ask, focus } = await place(to)
+    if (what === 'type') await ask(FOCUS_BEFORE)
+    // The part was found by itself, not from the last picture, and the page may have been scrolled to it: the image's
+    // tools compare with the picture of now, not with the one before.
+    await use('screenshot')
+    const did = await use('click', { ...more, ...at })
+    if (what === 'type' && (await ask(CLICK_LOST)) === true) {
+      await focus()
+      if ((await ask(CLICK_LOST)) === true) throw new Refused('This field does not take the focus, so nothing was typed. Look at the screen.')
+    }
+    return did
+  }
+  if (what === 'click') return press(a)
   if (what === 'type') {
-    if (to) await use('click', await place(to))
+    if (to) await press({})
     if (replace === true) await use('key', { key: 'ctrl+a' })
     return use('type', a)
   }
@@ -224,12 +276,15 @@ try {
       break
     }
   }
+  if (said && !/^Done: \w+\.$/.test(said) && !out.text) out.note = [said, out.note].filter(Boolean).join('\n')
   if (picture) {
     await settled()
     out.image = { data: shown.data, mimeType: shown.mimeType }
   }
 } catch (e) {
   out.problem = e instanceof Refused ? e.message : `It did not work: ${e.message}`
+  // The place has changed: the agent goes on from the picture of now.
+  if (e instanceof Refused && picture && shown) out.image = { data: shown.data, mimeType: shown.mimeType }
 }
 open?.close()
 // The program ends only when a pipe has taken all of it.

@@ -17,22 +17,21 @@ import { createKeep } from '../keep.mjs'
 import { createShares } from '../shares.mjs'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
-import { createLimitedDesktop, createPartsOnly, windowsOf } from './limited.mjs'
+import { createPartsOnly } from './limited.mjs'
+import { createLive } from './live.mjs'
 import { toPicture } from './picture.mjs'
+import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
+import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DRIVER = join(HERE, '..', 'driver', 'cua-driver')
 const HELPER = join(HERE, '..', 'driver', 'wayland-helper', 'install.sh')
-const CONFIG = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-/** Written by the driver when the person has allowed keys and the mouse. */
-const ALLOWED = join(CONFIG, 'cua-driver', 'libei-persistent.token')
 const RUNNING = join(process.env.XDG_RUNTIME_DIR || '/tmp', 'agentry-link.pid')
 const UUID = 'winrects@cua'
 const LOOK_MS = 1_000
-/** The newest GNOME the driver's helper runs in. In 50 it ended whole sessions, so it is not used there. */
-const NEWEST_GNOME = 49
-/** Keys GNOME takes for itself with Alt: menus, the box that runs a command, moving and closing up windows. */
-const ALT_KEYS = new Set(['space', 'f1', 'f2', 'f6', 'f7', 'f8', 'f9', 'f10'])
+/** Parts of the desktop itself, such as GNOME's question which window to show: neither agents nor viewers get these. */
+const NOT_SHARED = /^(?:gnome-shell|xdg-desktop-portal)/
+const stopKey = createStopKey()
 
 const plain = (text) => String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
 const say = (...lines) => console.log(lines.join('\n'))
@@ -45,9 +44,7 @@ let limited = false
 const HOME = join(CONFIG, 'agentry-link', 'driver')
 const newDriver = (onEnd) => {
   mkdirSync(HOME, { recursive: true })
-  // The driver's drawn cursor is a window over the whole screen on X11, and once took the person's mouse and keyboard on
-  // some computers (OpenMausBot issue 345). The lines in this terminal say what an agent does.
-  return createDriver({ path: DRIVER, home: HOME, args: ['--no-overlay'], onEnd })
+  return createDriver({ path: DRIVER, home: HOME, args: DRIVER_ARGS, onEnd })
 }
 
 function running() {
@@ -62,18 +59,15 @@ async function ready({ settingUp = false } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 22) stop('Agentry Link needs Node 22 or newer.')
   if (process.platform !== 'linux') stop('This is Agentry Link for Linux.')
   if (!existsSync(DRIVER)) stop('The CUA driver is missing. Install Agentry Link again.')
-  if (!process.env.DBUS_SESSION_BUS_ADDRESS || !(process.env.WAYLAND_DISPLAY || process.env.DISPLAY)) stop('Start this in a terminal on the desktop, not over SSH.')
-  if (await desktop.helper()) return
-  let gnome
-  try { gnome = Number(/(\d+)/.exec(execFileSync('gnome-shell', ['--version'], { encoding: 'utf8' }))?.[1]) } catch { /* not GNOME */ }
-  if (!gnome) stop('Agentry Link for Linux needs the GNOME desktop.')
-  if (gnome > NEWEST_GNOME) {
-    limited = true
-    desktop = createLimitedDesktop({ list: windowsOf(newDriver(() => {})) })
-    return say(`This computer has GNOME ${gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
-      'A program is in the list only while it has one window open.')
-  }
-  if (!settingUp) stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+  const found = await findDesktop(newDriver)
+  if (found.problem === 'no-desktop') stop('Start this in a terminal on the desktop, not over SSH.')
+  if (found.problem === 'not-gnome') stop('Agentry Link for Linux needs the GNOME desktop.')
+  if (found.problem === 'no-helper') return settingUp || stop('GNOME does not run the helper of Agentry Link yet. Type: agentry-link setup')
+  desktop = found.desktop
+  limited = found.limited
+  if (limited) say(`This computer has GNOME ${found.gnome}. Agents can read a window, press its buttons and fill its fields. Pictures, keys and the mouse work only up to GNOME ${NEWEST_GNOME}.`,
+    // The driver turns the accessibility of GNOME on; a browser looks at that only when it starts.
+    'A program is in the list only while it has one window open. Is a browser missing? Close it fully, then open it again.')
 }
 
 /** Takes the helper out of one of the two lists of GNOME. */
@@ -86,27 +80,33 @@ function dropFrom(key) {
 
 async function setup() {
   await ready({ settingUp: true })
-  if (limited) return
+  if (await stopKey.state() === '') {
+    say(`A shortcut of GNOME can stop agents at once, in any program: ${STOP_KEY}. You can change it in GNOME's settings.`)
+    if (yes(await ask('Add it? (y/n) '))) await stopKey.add()
+  }
+  if (limited) return say('Type: agentry-link')
   if (await desktop.helper()) return say('The helper runs already. Type: agentry-link')
   say('This adds the GNOME extension "WinRects" (winrects@cua) of the CUA driver for you. It tells the names and places of your windows,',
     'and takes the picture of one. Any program you run can ask it, so remove it when you stop using Agentry Link: agentry-link remove')
-  if (!/^y(es)?$/i.test((await ask('Add it? (y/n) ')).trim())) return
+  if (!yes(await ask('Add it? (y/n) '))) return
   // GNOME remembers one that was turned off, and that wins.
   dropFrom('disabled-extensions')
   if (spawnSync('bash', [HELPER], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) stop('It could not be added.')
   say('Added. Log out and in once, then type: agentry-link')
 }
 
-function remove() {
+async function remove() {
   // Agentry's desktop app uses the same helper and permission for its screen.
-  say('If the Agentry app on this computer uses your screen, it needs the helper and the permission too.')
+  say('If the Agentry app on this computer uses your screen, it needs the helper, the shortcut and the permission too.')
+  await stopKey.remove().catch(() => {})
   dropFrom('enabled-extensions')
   rmSync(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'gnome-shell', 'extensions', UUID), { recursive: true, force: true })
   rmSync(ALLOWED, { force: true })
   keep.forget()
-  say('Removed: the GNOME extension, the permission for keys and the mouse, and the connection.')
+  say('Removed: the GNOME extension, the shortcut, the permission for keys and the mouse, and the connection.')
 }
 
+const yes = (answer) => /^y(es)?$/i.test(answer.trim())
 function ask(question) {
   const lines = createInterface({ input: process.stdin, output: process.stdout })
   return new Promise((done) => {
@@ -138,7 +138,7 @@ async function run() {
   /** The numbers the person sees now. */
   let shown = []
   let connection
-  const shares = createShares({ look: desktop.look, onChange: () => sayWindows() })
+  const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows(); live.update(shares.list()) } })
   const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
@@ -151,15 +151,37 @@ async function run() {
     mayPaste: () => keep.settings().paste,
     // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
     clipboard: () => undefined,
-    leaves: (key, modifiers) => modifiers.includes('alt') && ALT_KEYS.has(key),
-    /** Linux does not say which window opened another, so nothing is shared by itself, as dialogs are on Windows. */
-    dialogs: (id) => {
-      const of = shares.list().find((w) => w.id === id)
-      const mine = new Set(shares.list().map((w) => w.handle))
-      return desktop.list().filter((w) => of && w.title && !mine.has(w.handle)).map((w) => ({ id: `other-${w.handle}`, title: '', shared: false }))
-    },
+    leaves,
+    dialogs: (id) => otherWindows(desktop, shares.list(), id),
     onAct(_window, what) { if (what) note(`Agent, in ${plain(what.app)}: ${plain(what.did)}`) },
   })
+
+  /** How many actions of agents run right now. */
+  let active = 0
+  const live = createLive({
+    window(id) {
+      const w = shares.target(id)
+      return w && { title: w.title, width: w.width, height: w.height, minimized: w.minimized, alone: desktop.list().filter((x) => x.app === w.app && x.title).length === 1 }
+    },
+    say: (m) => connection?.say(m),
+    picture: (data) => connection?.picture(data),
+    note: (text) => note(plain(text)),
+    // Keys of an agent must never reach a question of GNOME, so there is one only between actions.
+    busy: () => asking || active > 0,
+  })
+
+  /** The stop key was pressed: the windows stay shared, but no agent uses them. */
+  let paused = false
+  function pause(on) {
+    if (on === paused || (on && shares.list().length === 0)) return
+    paused = on
+    acting.pause(on, shares.list().map((w) => w.id))
+    live.pause(on)
+    if (on || shares.list().length > 0) note(on ? 'Agents are stopped, and nothing is shown live. The windows are still shared. Type g to go on.' : 'Agents may go on.')
+  }
+  const deaf = onStopKey(() => pause(true))
+  /** In words; '' when it is not added, undefined where there is none. */
+  let keys = await stopKey.state()
 
   let lost = false
   let asking = false
@@ -179,7 +201,9 @@ async function run() {
     const to = connection
     // The driver takes nothing else while GNOME's question is open.
     if (asking) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked to allow keys and the mouse right now. Try again in 10 seconds.' })
+    if (live.asking()) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked which window to show right now. Try again in 10 seconds.' })
     let answer
+    active += 1
     // What an action opens or closes is seen sooner.
     const often = setInterval(() => void look(), 250)
     try {
@@ -189,16 +213,20 @@ async function run() {
       answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }
     } finally {
       clearInterval(often)
+      active -= 1
     }
     to?.say({ type: 'done', ask: id, ...answer })
   }
 
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
   }
   function stopAll(why) {
     acting.stop()
+    acting.pause(false)
+    paused = false
     shares.stop()
+    live.pause(false)
     note(why)
   }
   function heard(m) {
@@ -206,8 +234,10 @@ async function run() {
       stops = 0
       sayWindows()
     } else if (m.type === 'act') void act(m)
-    // There is no video yet: the page says that there is no picture.
-    else if (m.type === 'watch') connection.say({ type: 'gone', window: m.window })
+    // At once, not after a new look at the windows: an `unwatch` that follows must not come first.
+    else if (m.type === 'watch') { if (shares.list().some((w) => w.id === m.window)) live.watch(m.window) }
+    else if (m.type === 'whole') live.whole(m.window)
+    else if (m.type === 'unwatch') live.unwatch(m.window)
     else if (m.type === 'stop') {
       stops = Number(m.stops) || 0
       stopAll('Stopped from the page. Nothing is shared.')
@@ -224,16 +254,22 @@ async function run() {
   }
   function list() {
     const shared = new Set(shares.list().map((w) => w.handle))
-    shown = desktop.list().filter((w) => w.title && !isTerminal(w.app))
-    say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No windows are open.']), '',
+    shown = desktop.list().filter((w) => w.title && !isTerminal(w.app) && !NOT_SHARED.test(w.app))
+    const several = desktop.several?.() ?? []
+    say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No window to share. Terminals are never in this list.']),
+      ...(several.length > 0 ? [`Not in the list, because more than one window is open: ${several.join(', ')}. Close all but one.`] : []), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
-      `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`)
+      `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
+      ...(paused ? ['g: let agents go on (they are stopped now)'] : []),
+      ...(live.refused() ? ['v: let GNOME ask again which window to show live'] : []),
+      ...(keys ? [`${keys} stops agents at once, in any program.`] : keys === '' ? [`e: add the shortcut ${STOP_KEY}, which stops agents at once`] : []))
     lines.prompt()
   }
   /** Makes GNOME ask now, while the person is here, and not in the middle of an agent's work. */
   async function allowKeys() {
     if (asking) return
     if (allowed()) return note('Keys and the mouse are allowed already.')
+    if (live.asking()) return note('Answer the question about the window first, then type k.')
     await look()
     const mine = desktop.list().find((w) => w.focused)
     if (!mine) return note('Click this terminal first, then type k again.')
@@ -249,7 +285,14 @@ async function run() {
     const typed = line.trim().toLowerCase()
     if (typed === 'q') return end()
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
+    if (typed === 'g') return pause(false)
+    if (typed === 'v') return live.retry()
     if (typed === 'k' && !limited) return allowKeys()
+    if (typed === 'e' && keys === '') {
+      await stopKey.add().catch(() => {})
+      keys = await stopKey.state()
+      return note(keys ? `Added. ${keys} stops agents at once, in any program.` : 'GNOME did not take the shortcut.')
+    }
     if (typed === 'p') {
       keep.set({ paste: !keep.settings().paste })
       return note(keep.settings().paste ? 'Agents may paste what you copied. It could be a password.' : 'Agents cannot paste.')
@@ -269,6 +312,8 @@ async function run() {
   function end() {
     if (over) return
     over = true
+    deaf()
+    live.clear()
     acting.stop()
     connection?.close()
     lines.close()
@@ -285,6 +330,8 @@ async function run() {
     onState(next) {
       if (next === 'connected' || (next === 'connecting' && state === 'connected')) note(next === 'connected' ? `Connected to ${connected.origin}.` : 'The connection is lost. Trying again.')
       state = next
+      // Whoever watched has to ask again.
+      if (next !== 'connected') live.clear()
       if (next !== 'removed') return
       keep.forget()
       say('This computer was removed on the page. Connect it again with a new code: agentry-link connect')
@@ -303,9 +350,9 @@ else if (command === 'stop') {
   const pid = running()
   if (pid) process.kill(pid, 'SIGUSR1')
   say(pid ? 'Stopped. Nothing is shared.' : 'Agentry Link does not run.')
-} else if (command === 'remove') remove()
+} else if (command === 'remove') await remove()
 else say('agentry-link            choose windows and start',
-  'agentry-link setup      once: adds the helper to GNOME',
+  'agentry-link setup      once: adds the helper and the shortcut to GNOME',
   'agentry-link connect    connects this computer to your Agentry Sandbox',
   'agentry-link stop       stops sharing, from another terminal or a keyboard shortcut',
-  'agentry-link remove     removes the helper, the permission and the connection')
+  'agentry-link remove     removes the helper, the shortcut, the permission and the connection')

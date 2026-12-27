@@ -41,6 +41,56 @@ paths:
                   max_cpus: { type: number }
                   max_memory_mb: { type: integer }
                   chat_helper: { enum: [ready, missing], description: "Whether Agentry's chats can run in a new sandbox here: `missing` when `AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none`, or on a default place without containers." }
+  /v1/me:
+    get:
+      summary: What the key is
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200":
+          description: "`service` names its owner in each request; `access` belongs to one owner, whatever X-Agentry-Owner says."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: key }
+                  kind: { enum: [service, access] }
+                  owner: { type: [string, "null"], description: "Of an access key; null for a service key." }
+                  may: { oneOf: [{ $ref: "#/components/schemas/KeyLimits" }, { type: "null" }] }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/keys:
+    get:
+      summary: The owner's access keys (service key only)
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200": { description: "The keys, never with the key itself.", content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make an access key for the owner (service key only)
+      description: "The key is in this response only. `address` is the public address of this service, or null when none is set."
+      parameters: [{ $ref: "#/components/parameters/Owner" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                may: { $ref: "#/components/schemas/KeyLimits" }
+      responses:
+        "201": { description: The key record with `key` and `address`., content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/keys/{id}:
+    delete:
+      summary: Revoke one of the owner's access keys (service key only)
+      parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+      responses:
+        "200": { description: Revoked. }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/backends:
     get:
       summary: Places (enabled ones, default first) and their availability
@@ -107,6 +157,36 @@ paths:
       summary: Delete a sandbox and its workspace
       responses:
         "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/brain:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    post:
+      summary: Have an agent ready for a sandbox
+      description: >-
+        Downloads an agent such as Claude Code once for the machine the sandbox is on, and shares it read-only with its
+        sandboxes. The first call waits for the download. `path` is null where that is not possible (a full VM, a hosted
+        place); a sandbox made before 0.7.0 does not have the shared folder, so look whether the file is there.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, version]
+              properties:
+                id: { type: string, enum: [claude-code] }
+                version: { type: string, example: 2.1.332 }
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { enum: [brain] }
+                  path: { type: [string, "null"], description: The program inside the sandbox. }
+        "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/network-log:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
@@ -358,6 +438,7 @@ paths:
                   object: { const: computer.code }
                   code: { type: string }
                   expires_at: { type: integer }
+                  address: { type: [string, "null"], description: Where the app connects to (`AGENTRY_SANDBOX_PUBLIC_URL`). Null when it is not set. }
   /v1/computers/link:
     post:
       summary: Trade a code for the key of one computer (the app does this). Needs no key
@@ -418,7 +499,7 @@ paths:
       - { name: window, in: path, required: true, schema: { type: string } }
     get:
       summary: A WebSocket with the live video of one shared window
-      description: "Messages in JSON: `{type: video, codec, width, height}` before the first picture and after each change, and `{type: state, state: waiting | minimized | closed}`. Binary messages are pictures for a WebCodecs `VideoDecoder`: 1 for a whole picture or 0 (one byte), the time in microseconds (float64, big-endian), the data."
+      description: "Messages in JSON: `{type: video, codec, width, height}` before the first picture and after each change, and `{type: state, state: waiting | minimized | closed | none}`; `none` means that the computer has no live picture of it. Binary messages are pictures for a WebCodecs `VideoDecoder`: 1 for a whole picture or 0 (one byte), the time in microseconds (float64, big-endian), the data."
       responses:
         "101": { description: Connected. }
         "404": { description: No such computer, or the window is not shared. }
@@ -428,11 +509,11 @@ paths:
       - { $ref: "#/components/parameters/Owner" }
       - { name: window, in: path, required: true, schema: { type: string } }
     get:
-      summary: A WebSocket for control of a window by hand, for the page only
-      description: "Takes the session cookie of the page, not a key. Its messages are sealed between the browser and the app (`link/sealed.mjs`): the service passes them on and cannot read them. The person at that computer allows each browser once."
+      summary: A WebSocket for control of a window by hand, for a person at a page
+      description: "Takes the session cookie of the page, or the service key with `X-Agentry-Owner` for an app with a page of its own, such as Agentry. An access key is refused. Its messages are sealed between the browser and the app (`link/sealed.mjs`): the service passes them on and cannot read them. The person at that computer allows each browser once."
       responses:
         "101": { description: Connected. }
-        "403": { description: "Not from the page, or the key may not use windows." }
+        "403": { description: "An access key, or the key may not use windows." }
         "404": { description: "No such computer, or the window is not shared." }
         "409": { description: The app on that computer is too old. }
   /v1/computers/{id}/windows/{window}/act:

@@ -33,6 +33,12 @@ if ! up Xvnc; then
   i=0
   while [ ! -S /tmp/.X11-unix/X99 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 fi
+# The session bus over which apps tell the names of their buttons and fields (apps.mjs). Not for the browsers: their launchers drop it.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/agentry-bus GTK_MODULES=gail:atk-bridge
+if ! pgrep -f '[a]gentry-bus' >/dev/null 2>&1; then
+  rm -f /tmp/agentry-bus
+  dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork --nopidfile >/dev/null 2>&1
+fi
 up openbox || { openbox >/dev/null 2>&1 & sleep 0.5; }
 if up tint2 && [ -f /tmp/agentry-tint2rc.used ] && ! cmp -s "$tint2cfg" /tmp/agentry-tint2rc.used; then pkill -x tint2; sleep 0.3; fi
 up tint2 || { cp "$tint2cfg" /tmp/agentry-tint2rc.used; tint2 -c "$tint2cfg" >/dev/null 2>&1 & }

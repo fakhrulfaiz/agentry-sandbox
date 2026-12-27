@@ -5,12 +5,14 @@ const LONGEST_MS = 30_000
 const SILENT_MS = 50_000
 
 /**
- * @param {{ WebSocket: any, origin: string, key: string, onMessage(m: any): void, onState(s: 'connecting' | 'connected' | 'removed'): void }} o
+ * @param {{ WebSocket: any, origin: string, key: string, path?: string, headers?: Record<string, string>, before?(): Promise<string | undefined>, onMessage(m: any): void,
+ *   onState(s: 'connecting' | 'connected' | 'removed', why?: string): void }} o `before` runs before each try, and the key is not sent when it answers why not. `why`: the reason there is no connection.
  */
-export function createConnection({ WebSocket, origin, key, onMessage, onState }) {
+export function createConnection({ WebSocket, origin, key, path = '/v1/computers/socket', headers = {}, before, onMessage, onState }) {
   let socket, timer, silence
   let wait = FIRST_MS
   let over = false
+  let why
   const heard = () => {
     clearTimeout(silence)
     silence = setTimeout(() => socket?.terminate(), SILENT_MS)
@@ -21,12 +23,23 @@ export function createConnection({ WebSocket, origin, key, onMessage, onState })
     clearTimeout(silence)
     if (state) onState(state)
   }
-  function open() {
-    onState('connecting')
-    const ws = new WebSocket(`${origin.replace(/^http/, 'ws')}/v1/computers/socket`, { headers: { authorization: `Bearer ${key}` }, perMessageDeflate: false, handshakeTimeout: 10_000 })
+  const later = () => {
+    onState('connecting', why)
+    timer = setTimeout(open, wait)
+    wait = Math.min(wait * 2, LONGEST_MS)
+  }
+  async function open() {
+    onState('connecting', why)
+    if (before) {
+      why = await before().catch(() => 'It does not answer.')
+      if (over) return
+      if (why) return later()
+    }
+    const ws = new WebSocket(`${origin.replace(/^http/, 'ws')}${path}`, { headers: { ...headers, authorization: `Bearer ${key}` }, perMessageDeflate: false, handshakeTimeout: 10_000 })
     socket = ws
     ws.on('open', () => {
       wait = FIRST_MS
+      why = undefined
       heard()
       onState('connected')
     })
@@ -40,20 +53,28 @@ export function createConnection({ WebSocket, origin, key, onMessage, onState })
     })
     ws.on('unexpected-response', (_req, res) => {
       // The key is not good any more. Everything else may pass.
-      if (res.statusCode === 401) end('removed')
-      ws.terminate()
+      if (res.statusCode === 401) {
+        end('removed')
+        return ws.terminate()
+      }
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (part) => { if (text.length < 10_000) text += part })
+      res.on('error', () => {})
+      res.on('close', () => {
+        try { why = String(JSON.parse(text).error.message).slice(0, 300) } catch { why = undefined }
+        ws.terminate()
+      })
     })
     ws.on('error', () => {})
     ws.on('close', (code) => {
       clearTimeout(silence)
       if (over) return
       if (code === 4001) return end('removed')
-      onState('connecting')
-      timer = setTimeout(open, wait)
-      wait = Math.min(wait * 2, LONGEST_MS)
+      later()
     })
   }
-  open()
+  void open()
   const ready = () => socket?.readyState === 1
   return {
     say(m) { if (ready()) socket.send(JSON.stringify(m)) },

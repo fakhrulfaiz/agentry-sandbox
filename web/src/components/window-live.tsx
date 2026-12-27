@@ -18,7 +18,7 @@ import {
   type Why,
 } from "@/lib/control"
 
-type Now = "connecting" | "live" | "minimized" | "closed" | "unable"
+type Now = "connecting" | "live" | "minimized" | "closed" | "unable" | "none"
 const AGAIN_MS = 1_500
 /** One byte that says if it is a whole picture, and the time. */
 const HEAD_BYTES = 9
@@ -28,7 +28,7 @@ interface Told {
   codec: string
   width: number
   height: number
-  state: "waiting" | "minimized" | "closed"
+  state: "waiting" | "minimized" | "closed" | "none"
 }
 
 /** Draws the video of one shared window on `canvas`, and says how it goes. Returns how to end it. */
@@ -304,6 +304,8 @@ export function WindowLive(props: {
               "This browser shows video only on an https address, or on the computer of the service itself."
             ) : now === "unable" ? (
               "This browser cannot show this video. Try Chrome or Edge."
+            ) : now === "none" ? (
+              "No live picture of this window. On Linux, GNOME asks first on that computer. Agents can still use the window."
             ) : now === "minimized" ? (
               "This window is minimized. Open it on that computer to see it."
             ) : now === "closed" ? (

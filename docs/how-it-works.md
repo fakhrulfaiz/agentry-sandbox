@@ -46,6 +46,12 @@ DSH normally runs its tools on the machine it lives on. To run them somewhere el
 
 That helper is why a chat on a sandbox runs *entirely inside it*: DSH on the host asks the helper to read a file, start bash or open a terminal, and the helper does it in the sandbox. Without it (`AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE=none`) a sandbox still takes commands and files, but the API's DSH tools cannot run there.
 
+### Agents shared by sandboxes
+
+An agent such as Claude Code is about 400 MB. It is downloaded once for each Docker machine, when somebody first needs it, into the volume `agentry-brains`. Every new sandbox there sees that volume read-only at `/opt/agentry/brains/<agent>/<version>/`, so nothing is copied and no sandbox can change what the others run. The two newest versions stay.
+
+We do not put Claude Code in an image of ours: it is not ours to hand out. Full VMs, Kubernetes, E2B, Daytona and Proxmox do not have the volume; there Agentry installs the agent in the sandbox, as before.
+
 ## Inside a full virtual machine
 
 [Full VM](using.md#a-full-virtual-machine) is a real virtual machine. Two things run it together:

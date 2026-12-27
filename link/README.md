@@ -46,7 +46,9 @@ Installed apps accept only updates signed by the publisher they were built with.
 
 | | |
 |---|---|
-| `main.mjs` | Puts the parts together: window, tray, capture |
+| `share.mjs` | Puts the parts together: the window with the list, the connection, the capture. Agentry's desktop app uses it too, with a connection of its own |
+| `windows-side.mjs`, `linux/side.mjs` | What `share.mjs` needs from each system |
+| `main.mjs` | The program for Windows: the code, the tray, updates |
 | `shares.mjs` | Which windows are ticked. It is the wall: nothing else is ever shown |
 | `acting.mjs` | What an agent may do in a ticked window: each request is checked here |
 | `quiet.mjs` | Waits until the person has not used mouse and keyboard for a second, before something is done with a window in front |

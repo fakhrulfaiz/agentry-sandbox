@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createActing, parseKey, Refused, tidy } from '../acting.mjs'
+import { createTwice, createUse, readInput } from '../person.mjs'
 import { createQuiet } from '../quiet.mjs'
 import { createShares } from '../shares.mjs'
 
 const PNG = Buffer.from('png').toString('base64')
 /** A driver that notes what it is told. `answer` may give another answer, or a promise. */
-function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
+function setUp({ answer = () => undefined, front = true, paste = false, deaf = false, keys } = {}) {
   const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false, width: 2000, height: 1000 }]])
   const calls = []
+  const parts = []
   let broken = 0
+  let typed = 0
   let owned = []
   const shares = createShares({ look: (h) => (windows.has(h) ? { open: true, ...windows.get(h) } : { open: false, pid: 0, exe: null, title: '', minimized: false }), dialogsOf: () => owned, onChange() {} })
   shares.tick(11, 's')
@@ -21,16 +24,18 @@ function setUp({ answer = () => undefined, front = true, paste = false } = {}) {
     driver: {
       async call(name, args) {
         calls.push([name, args])
-        return (await answer(name, args)) ?? { structuredContent: { snapshot_id: 's7', tree_markdown: '- [3] Edit "Name"' }, content: [{ type: 'image', data: PNG }] }
+        if (name === 'type_text' && (!deaf || args.delivery_mode)) typed++
+        return (await answer(name, args)) ?? { structuredContent: { snapshot_id: 's7', tree_markdown: '- [3] Edit "Name"' }, content: [{ type: 'image', data: typed ? Buffer.from(`png${typed}`).toString('base64') : PNG }] }
       },
       stop: () => { broken++ },
     },
     target: shares.target, mayFront: () => front, mayPaste: () => paste, clipboard: () => board.n, wait: async (ms) => { time += ms }, clock: () => time,
-    toPicture: () => ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }),
+    toPicture: (_png, _largest, part) => { parts.push(part); return ({ data: PNG, width: 1000, height: 500, from: { width: 2000, height: 1000 } }) },
+    ...(keys ? { keys } : {}),
     dialogs: () => { shares.refresh(); return shares.list().filter((w) => w.parent) },
     onAct: (_busy, what) => { if (what) did.push(what) },
   })
-  return { time: () => time, board, acting, shares, windows, calls, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
+  return { time: () => time, board, acting, shares, windows, calls, parts, id, did, broken: () => broken, own: (list) => { owned = list; for (const { handle } of list) windows.set(handle, { pid: 1, exe: 'EXCEL.EXE', title: 'Save as', minimized: false, width: 300, height: 200 }) } }
 }
 const acts = (calls) => calls.filter(([name]) => name !== 'get_window_state')
 
@@ -52,6 +57,17 @@ test('only the known actions, and nothing the agent adds, reach the driver', asy
   assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, x: 200, y: 100 }], ['click', { pid: 1, window_id: 11, element_token: 's7:3' }]])
 })
 
+test('zoom cuts the part out of the whole picture, and positions stay those of the picture before', async () => {
+  const { acting, calls, parts, id } = setUp()
+  await assert.rejects(acting.act(id, { do: 'zoom', x: 0, y: 0, width: 100, height: 100 }), /Look at the window first/)
+  await acting.act(id, { do: 'read' })
+  for (const a of [{ x: 950, y: 0, width: 100, height: 50 }, { x: 0, y: 0, width: 5, height: 50 }, { x: 0, y: 0 }]) await assert.rejects(acting.act(id, { do: 'zoom', ...a }), Refused)
+  assert.ok((await acting.act(id, { do: 'zoom', x: 100, y: 50, width: 300, height: 100 })).picture)
+  assert.deepEqual(parts.at(-1), { x: 200, y: 100, width: 600, height: 200 })
+  await acting.act(id, { do: 'click', x: 900, y: 50 })
+  assert.deepEqual(acts(calls), [['click', { pid: 1, window_id: 11, x: 1800, y: 100 }]])
+})
+
 test('keys that leave the window are refused', () => {
   for (const key of ['win+r', 'super', 'meta+e', 'alt+Tab', 'alt+shift+tab', 'alt+Escape', 'ctrl+Escape', 'ctrl+shift+Escape', 'ctrl+alt+Delete', 'ctrl+alt+s', 'ctrl+', '', undefined, 'printscreen']) assert.throws(() => parseKey(key), Refused, String(key))
   assert.deepEqual(parseKey('ctrl+shift+Tab'), { key: 'tab', modifiers: ['ctrl', 'shift'] })
@@ -66,6 +82,25 @@ test('a window comes to the front only when it has to, and the person allows it'
   const no = setUp({ answer, front: false })
   await assert.rejects(no.acting.act(no.id, { do: 'key', key: 'Tab' }), /does not allow/)
   assert.equal(acts(no.calls).length, 1)
+})
+
+test('a program that drops letters in the background gets them in front, all of them and once', async () => {
+  const table = 'Month\tSales\nJan\t5'
+  const heard = setUp()
+  await heard.acting.act(heard.id, { do: 'type', text: table })
+  assert.deepEqual(acts(heard.calls).map(([, a]) => [a.text, a.delivery_mode]), [['Month', undefined], ['\tSales\nJan\t5', undefined]])
+  const { acting, calls, id } = setUp({ deaf: true })
+  await acting.act(id, { do: 'type', text: table })
+  await acting.act(id, { do: 'type', text: 'more' })
+  assert.deepEqual(acts(calls).map(([, a]) => [a.text, a.delivery_mode]), [['Month', undefined], [table, 'foreground'], ['more', 'foreground']])
+  const wrote = []
+  const real = setUp({ deaf: true, keys: async (w, text, check) => { check(); wrote.push([w.handle, text]); return true } })
+  await real.acting.act(real.id, { do: 'type', text: table })
+  assert.deepEqual([acts(real.calls).length, wrote], [1, [[11, table]]])
+  const gone = setUp({ deaf: true, keys: async () => false })
+  await assert.rejects(gone.acting.act(gone.id, { do: 'type', text: table }), /only a part was typed/)
+  const kept = setUp({ deaf: true, front: false })
+  await assert.rejects(kept.acting.act(kept.id, { do: 'type', text: table }), /Nothing was typed/)
 })
 
 test('Stop breaks off what runs, and what waits is never done', async () => {
@@ -167,7 +202,7 @@ function excel(loses = []) {
   x.answer = (name, a) => {
     const [c, r] = [x.at[0], Number(x.at.slice(1))]
     if (name === 'get_window_state') return { structuredContent: { snapshot_id: 't', tree_markdown: sheet(x.top, x.values, x.at) }, content: [{ type: 'image', data: PNG }] }
-    if (name === 'click') { x.at = `${'AB'[a.element_token.split(':')[1] % 2]}${x.top + Math.floor((a.element_token.split(':')[1] - 2) / 2)}`; start = x.at[0] }
+    if (name === 'click' && a.element_token && !x.misses) { x.at = `${'AB'[a.element_token.split(':')[1] % 2]}${x.top + Math.floor((a.element_token.split(':')[1] - 2) / 2)}`; start = x.at[0] }
     if (name === 'type_text') { x.typed.push(`${x.at}=${a.text}`); if (loses.includes(a.text)) loses.splice(loses.indexOf(a.text), 1); else x.values[x.at] = a.text }
     if (a.key === 'tab') x.at = `${String.fromCharCode(c.charCodeAt(0) + 1)}${r}`
     if (a.key === 'return') x.at = `${start}${r + 1}`
@@ -194,6 +229,30 @@ test('a table goes cell by cell, and what Excel lost is typed again or told', as
   const { note } = await acting.act(id, { do: 'type', part: 2, text: '1\t2\na\tb\nlast' })
   assert.deepEqual(x.values, { A1: '1', B1: '2', A2: 'a', A3: 'last' })
   assert.match(note, /did not change, check them: B2\. Not checked, because not in view: A3\./)
+  // Nothing lost: read before, once the cell is selected, and after.
+  const y = excel([])
+  const well = setUp({ answer: y.answer })
+  await well.acting.act(well.id, { do: 'read' })
+  well.calls.length = 0
+  await well.acting.act(well.id, { do: 'type', part: 2, text: '1\t2', picture: false })
+  assert.equal(well.calls.filter(([n, a]) => n === 'get_window_state' && a.include_accessibility_tree !== false).length, 3)
+  // The driver takes a position only after a look with a picture.
+  well.calls.length = 0
+  await well.acting.act(well.id, { do: 'click', x: 9, y: 9 })
+  assert.deepEqual(well.calls.slice(0, 2).map(([n, a]) => [n, a.include_accessibility_tree]), [['get_window_state', false], ['click', undefined]])
+})
+
+test('nothing is typed when the click does not select the cell, such as one cut off at the edge', async () => {
+  const x = excel()
+  x.misses = true
+  const { acting, id } = setUp({ answer: x.answer })
+  await acting.act(id, { do: 'read' })
+  for (const a of [{ do: 'type', part: 5, text: '1\t2' }, { do: 'type', part: 5, text: 'x' }, { do: 'click', part: 5 }]) await assert.rejects(acting.act(id, a), /B2 could not be selected/)
+  assert.deepEqual(x.typed, [])
+  // Going there with the arrow keys works.
+  x.at = 'B2'
+  await acting.act(id, { do: 'type', text: '7\n' })
+  assert.deepEqual(x.values, { B2: '7' })
 })
 
 test('the list an agent reads is short, and keeps names, values and numbers', () => {
@@ -261,4 +320,51 @@ test('an agent waits while the person uses mouse and keyboard, and its own input
   assert.equal(did, after)
   await createQuiet({ idle: () => undefined }).run(async () => { did = -1 })
   assert.equal(did, -1)
+})
+
+test('Escape twice stops agents in the middle of steps, until the person allows them again', async () => {
+  const x = setUp({ answer: (name) => { if (name === 'press_key') x.acting.pause(true, [x.id]) } })
+  const { acting, shares, calls, id, broken } = x
+  await acting.act(id, { do: 'read' })
+  const running = acting.act(id, { do: 'steps', steps: [{ do: 'key', key: 'Tab' }, { do: 'type', text: 'a' }] })
+  const waiting = acting.act(id, { do: 'type', text: 'b' })
+  await assert.rejects(running, /The person stopped agents/)
+  await assert.rejects(waiting, /The person stopped agents/)
+  await assert.rejects(acting.act(id, { do: 'read' }), /The person stopped agents/)
+  assert.deepEqual([broken(), acts(calls).map(([n]) => n), shares.list().length], [1, ['press_key'], 1])
+  acting.pause(false)
+  await assert.rejects(acting.act(id, { do: 'type', text: 'c' }), /computer_read first/)
+  await acting.act(id, { do: 'read' })
+  await acting.act(id, { do: 'type', text: 'c' })
+})
+
+test('only two presses of Escape by a real keyboard count, close together', () => {
+  let time = 0, ran = 0
+  const twice = createTwice({ run: () => { ran++ }, clock: () => time })
+  const press = (key, after = 100) => { time += after; twice({ key, up: false }); twice({ key, up: true }) }
+  press(0x1b, 1000); press(0x1b, 900); press(0x41); press(0x1b)
+  time += 1000
+  for (let i = 0; i < 5; i++) twice({ key: 0x1b, up: false })
+  assert.equal(ran, 0)
+  twice({ key: 0x1b, up: true })
+  press(0x1b, 1000); press(0x1b); press(0x1b)
+  assert.equal(ran, 1)
+  const raw = (device) => { const b = Buffer.alloc(40); b.writeUInt32LE(1, 0); b.writeBigUInt64LE(device, 8); b.writeUInt16LE(1, 26); b.writeUInt16LE(0x1b, 30); return b }
+  assert.deepEqual([readInput(raw(0n)), readInput(raw(65_599n))], [{ real: false, key: 0x1b, up: true }, { real: true, key: 0x1b, up: true }])
+})
+
+test('a mouse that trembles by itself is not the person; keys, buttons and moving it are', () => {
+  let time = 0
+  const use = createUse({ clock: () => time })
+  const move = (dy, more = {}) => use.heard({ real: true, placed: false, buttons: 0, dx: 0, dy, ...more })
+  for (; time < 5000; time += 1000) { move(1); move(-1); move(1) }
+  assert.deepEqual([use.idle(), use.since(0)], [Infinity, false])
+  for (let i = 0; i < 5; i++) { time += 10; move(1) }
+  assert.deepEqual([use.idle(), use.since(5000)], [0, true])
+  for (const input of [{ real: true, key: 65, up: false }, { real: true, buttons: 1, dx: 0, dy: 0 }]) { time += 2000; use.heard(input); assert.equal(use.idle(), 0) }
+  const before = time
+  time += 2000
+  // Somebody who controls this computer from another one, or an agent.
+  use.heard({ real: false, placed: true, buttons: 0, dx: 9, dy: 9 })
+  assert.deepEqual([use.idle(), use.since(before)], [0, false])
 })
