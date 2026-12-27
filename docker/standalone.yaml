@@ -28,7 +28,7 @@ services:
       # Delete stopped sandboxes, with their files, after this many days without use (0: never).
       AGENTRY_SANDBOX_DELETE_STOPPED_DAYS: ${AGENTRY_SANDBOX_DELETE_STOPPED_DAYS:-0}
       # The helper that Agentry's chats need inside a sandbox. `none` skips its download (180 MB) when only other agents use it.
-      AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: ${AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE:-ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4}
+      AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE: ${AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE:-ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.4.0-rc.1}
       # Here "this computer" would be this container, which holds the Docker socket.
       AGENTRY_SANDBOX_THIS_COMPUTER: "off"
     volumes:

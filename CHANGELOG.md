@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-28: The helper for Agentry in new sandboxes is DeepSeek Harness 0.4 (`agentry-dsh-runtime:0.4.0-rc.1`). It needs an Agentry API with the same version; that API also works with sandboxes made before.
+
 ## 0.8.0 - 2026-12-27
 
 - 2026-12-27: **See and control your whole screen on Linux too** (Agentry Link 0.3.0 for GNOME 45 and newer, also 50). Type `w`; GNOME asks which screen and if the mouse and keys may be used. Only for you: the number to compare, the seal and the time limits are those of Windows.
