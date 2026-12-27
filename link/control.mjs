@@ -105,7 +105,8 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
   }
   function blockedByPerson() {
     if (hands.person()) {
-      if (now.blocked <= clock()) tell(now.view, { k: 'wait', ms: PERSON_MS })
+      // Told each time, so the page knows how long it goes on.
+      tell(now.view, { k: 'wait', ms: PERSON_MS })
       now.blocked = clock() + PERSON_MS
       now.down = false
       hands.letGo()

@@ -22,6 +22,7 @@ import { createPartsOnly } from './limited.mjs'
 import { createLive } from './live.mjs'
 import { toPicture } from './picture.mjs'
 import { programs } from './programs.mjs'
+import { createScreen } from './screen.mjs'
 import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
 
@@ -143,14 +144,17 @@ async function run() {
   const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows(); live.update(shares.list()) } })
   const mayApps = () => keep.settings().apps
   const apps = createApps({ side: programs(() => desktop), shares, on: mayApps, stopped: () => paused, refresh: look })
-  /** Asked here when an agent comes without Agentry. */
+  /** One question at a time, which the person answers here with y or n. */
   let wished
-  const askApp = (name) => new Promise((done) => {
+  const question = (text, signal) => new Promise((done) => {
     if (wished) return done(false)
-    const timer = setTimeout(() => { note('Not answered, so refused.'); wished?.(false) }, 50_000)
-    wished = (yes) => { clearTimeout(timer); wished = undefined; done(yes) }
-    note(`An agent wants to use ${plain(name)}: it opens, and the agent can read, click and type in all its windows. Allow it? (y/n)`)
+    const late = () => { note('Not answered, so refused.'); wished?.(false) }
+    wished = (yes) => { signal.removeEventListener('abort', late); wished = undefined; done(yes) }
+    signal.addEventListener('abort', late)
+    note(text)
   })
+  /** Asked here when an agent comes without Agentry. */
+  const askApp = (name) => question(`An agent wants to use ${plain(name)}: it opens, and the agent can read, click and type in all its windows. Allow it? (y/n)`, AbortSignal.timeout(50_000))
   const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
@@ -179,7 +183,15 @@ async function run() {
     picture: (data) => connection?.picture(data),
     note: (text) => note(plain(text)),
     // Keys of an agent must never reach a question of GNOME, so there is one only between actions.
-    busy: () => asking || active > 0,
+    busy: () => gnomeAsks() || active > 0,
+  })
+
+  const screen = createScreen({
+    say: (m) => connection?.say(m),
+    picture: (data) => connection?.picture(data),
+    note, onChange: () => sayWindows(),
+    ask: ({ number, signal }) => question(`A browser wants to see your whole screen. Its page shows a number. Allow it only if that is ${number}. (y/n)`, signal),
+    hold: (on) => acting.hold(on, shares.list().map((w) => w.id)),
   })
 
   /** The stop key was pressed: the windows stay shared, but no agent uses them. */
@@ -191,12 +203,17 @@ async function run() {
     live.pause(on)
     if (on || shares.list().length > 0) note(on ? 'Agents are stopped, and nothing is shown live. The windows are still shared. Type g to go on.' : 'Agents may go on.')
   }
-  const deaf = onStopKey(() => pause(true))
+  const deaf = onStopKey(() => {
+    pause(true)
+    if (screen.stop()) note('Your screen is not shared any more.')
+  })
   /** In words; '' when it is not added, undefined where there is none. */
   let keys = await stopKey.state()
 
   let lost = false
   let asking = false
+  /** A question of GNOME is open, which a key of an agent could answer. */
+  const gnomeAsks = () => asking || screen.asking()
   async function look() {
     try {
       await desktop.refresh()
@@ -212,7 +229,7 @@ async function run() {
   async function act({ ask: id, window, action }) {
     const to = connection
     // The driver takes nothing else while GNOME's question is open.
-    if (asking) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked to allow keys and the mouse right now. Try again in 10 seconds.' })
+    if (gnomeAsks()) return to?.say({ type: 'done', ask: id, problem: 'The person is answering a question of GNOME right now. Try again in 10 seconds.' })
     if (live.asking()) return to?.say({ type: 'done', ask: id, problem: 'The person is being asked which window to show right now. Try again in 10 seconds.' })
     let answer
     active += 1
@@ -232,7 +249,7 @@ async function run() {
   }
 
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, apps: mayApps(), windows: shares.list().map(({ id, title, app, minimized, of }) => ({ id, title, app, minimized, ...(of ? { asked: apps.nameOf(of) } : {}) })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, apps: mayApps(), ...(screen.hands() === undefined ? {} : { control: screen.hands() }), screens: screen.list(), windows: shares.list().map(({ id, title, app, minimized, of }) => ({ id, title, app, minimized, ...(of ? { asked: apps.nameOf(of) } : {}) })) })
   }
   function stopAll(why) {
     acting.stop()
@@ -240,6 +257,7 @@ async function run() {
     paused = false
     apps.stop()
     shares.stop()
+    screen.stop()
     live.pause(false)
     note(why)
   }
@@ -253,6 +271,9 @@ async function run() {
       void answerWish(m, { apps, paused: () => paused, ask: askApp, onUse: (app) => note(`An agent asked for ${plain(app.name)}. Its windows are shared.`) }).then((answer) => to?.say({ type: 'answer', ask: m.ask, ...answer }))
     }
     // At once, not after a new look at the windows: an `unwatch` that follows must not come first.
+    else if (m.type === 'control') void screen.heard(m.view, m.window, m.data)
+    else if (m.type === 'control-gone') screen.gone(m.view)
+    else if (screen.has(m.window) && ['watch', 'whole', 'unwatch'].includes(m.type)) screen[m.type](m.window)
     else if (m.type === 'watch') { if (shares.list().some((w) => w.id === m.window)) live.watch(m.window) }
     else if (m.type === 'whole') live.whole(m.window)
     else if (m.type === 'unwatch') live.unwatch(m.window)
@@ -278,6 +299,7 @@ async function run() {
       ...(several.length > 0 ? [`Not in the list, because more than one window is open: ${several.join(', ')}. Close all but one.`] : []), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
       `a: agents asking for programs is ${mayApps() ? 'on' : 'off'}`,
+      `w: your whole screen, for you alone, is ${screen.hands() === undefined ? 'off' : screen.hands() ? 'shared, with mouse and keys' : 'shared, only to look at'}`,
       `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
       ...(paused ? ['g: let agents go on (they are stopped now)'] : []),
       ...(live.refused() ? ['v: let GNOME ask again which window to show live'] : []),
@@ -300,6 +322,15 @@ async function run() {
     if (!allowed()) plainDriver.stop()
     note(allowed() ? 'Allowed. GNOME will not ask again.' : 'Not allowed yet. Type k to be asked again.')
   }
+  /** Shares the whole screen, or stops it. GNOME asks while the person is here. */
+  async function wholeScreen() {
+    if (screen.stop()) return note('Your screen is not shared any more.')
+    if (gnomeAsks() || live.asking() || active > 0) return note('Something else is going on. Type w again in a moment.')
+    note('GNOME asks you now which screen. To use it from the browser too, turn on "Allow Remote Interaction". Then press Share.')
+    const why = await screen.share()
+    if (screen.hands() === undefined) return note(`Your screen is not shared. ${why}`)
+    note(`Shared, for you alone: agents never see it. Open this computer in Agentry, under Sandboxes. You are asked here before a browser sees it.${screen.hands() ? '' : ' Mouse and keys are not allowed: type w twice to be asked again.'}`)
+  }
   lines.on('line', async (line) => {
     const typed = line.trim().toLowerCase()
     if (typed === 'q') return end()
@@ -311,6 +342,7 @@ async function run() {
       return note(mayApps() ? 'Agents may ask for programs. You are asked about each one. Known terminals and password programs are refused.' : 'Agents cannot ask for programs.')
     }
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
+    if (typed === 'w') return wholeScreen()
     if (typed === 'g') return pause(false)
     if (typed === 'v') return live.retry()
     if (typed === 'k' && !limited) return allowKeys()
@@ -340,6 +372,7 @@ async function run() {
     over = true
     deaf()
     live.clear()
+    screen.stop()
     acting.stop()
     connection?.close()
     lines.close()
@@ -357,14 +390,17 @@ async function run() {
       if (next === 'connected' || (next === 'connecting' && state === 'connected')) note(next === 'connected' ? `Connected to ${connected.origin}.` : 'The connection is lost. Trying again.')
       state = next
       // Whoever watched has to ask again.
-      if (next !== 'connected') live.clear()
+      if (next !== 'connected') {
+        live.clear()
+        screen.clear()
+      }
       if (next !== 'removed') return
       keep.forget()
       say('This computer was removed on the page. Connect it again with a new code: agentry-link connect')
       end()
     },
   })
-  setInterval(() => void look().then(() => apps.tend()), LOOK_MS)
+  setInterval(() => void look().then(() => { apps.tend(); screen.tend() }), LOOK_MS)
   list()
 }
 
