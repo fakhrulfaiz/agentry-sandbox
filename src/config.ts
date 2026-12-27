@@ -211,7 +211,7 @@ export function loadConfig(env: Env): SandboxConfig {
     templateCache: oneOf(env, 'AGENTRY_SANDBOX_TEMPLATE_CACHE', ['on', 'off'] as const, 'on') === 'on',
     templateCacheMax: integer(env, 'AGENTRY_SANDBOX_TEMPLATE_CACHE_MAX', 10),
     limits: {
-      maxPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_PER_OWNER', 5, 0),
+      maxPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_PER_OWNER', 20, 0),
       maxRunningPerOwner: integer(env, 'AGENTRY_SANDBOX_MAX_RUNNING_PER_OWNER', 2, 0),
       maxTotal: integer(env, 'AGENTRY_SANDBOX_MAX_TOTAL', 50, 0),
       maxRunningTotal: integer(env, 'AGENTRY_SANDBOX_MAX_RUNNING_TOTAL', 10, 0),

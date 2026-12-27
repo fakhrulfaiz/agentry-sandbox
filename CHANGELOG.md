@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-27: **20 sandboxes for each owner instead of 5** (`AGENTRY_SANDBOX_MAX_PER_OWNER`). Stopped ones count here and only take disk space; how many run at once stays 2 (`AGENTRY_SANDBOX_MAX_RUNNING_PER_OWNER`).
+- 2026-12-27: Agentry Link: the screen stays on while somebody watches.
 - 2026-12-27: Setting up a sandbox no longer waits for ever for a package server that does not answer (20 seconds, three tries), and a step that takes longer than 10 minutes says which one it was.
 - 2026-12-27: **See and control your whole Windows screen from Agentry** (Agentry Link 0.3.0). Tick a display; each browser is allowed on the computer first. Only for you: agents cannot find it. The picture is encrypted up to your browser, a border shows while somebody watches, and it ends when the computer locks, after an hour without a viewer, or when Agentry Link closes. `GET /v1/computers` has `screens`, only for the service key.
 - 2026-12-27: **An agent can ask for a program on your own computer**, such as Excel, and you no longer have to open and tick its window first. Turn it on once in Agentry Link (**Agents may ask for programs**, off at first; `a` on Linux). You are asked about each program: in the chat of Agentry, or on the computer for other agents. New tool `computer_app`, new routes `GET` and `POST /v1/computers/{id}/apps`. Browsers and mail are asked about in each chat; known terminals, code editors, system tools and password managers are refused. Agentry Link 0.3.0, for Linux 0.2.0.

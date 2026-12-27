@@ -50,7 +50,7 @@ export async function createSharing({
   electron, WebSocket, brand = 'Agentry Link', removedNote, driver: { path, home }, keep, ownConnection = false,
   connect = async () => 'Not here.', onLeave = () => {}, onRemoved = () => {}, onChange = () => {}, update = () => undefined, install = () => {}, side: given,
 }) {
-  const { BrowserWindow, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session } = electron
+  const { BrowserWindow, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, session } = electron
   const newDriver = (options) => createDriver({ path, home, ...options })
   const side = given ?? (process.platform === 'win32'
     ? await (await import('./windows-side.mjs')).windowsSide({ electron, newDriver })
@@ -92,8 +92,15 @@ export async function createSharing({
     end: (id) => capture.webContents.send('end', id),
     whole: (id) => capture.webContents.send('whole', id),
     gone: (window) => connection?.say({ type: 'gone', window }),
-    onChange: () => { mark(); tell() },
+    onChange: () => { stayAwake(); mark(); tell() },
   })
+  /** Nobody touches the mouse of a computer that is watched from elsewhere, so Windows would turn its screen off, and lock. */
+  let awake
+  function stayAwake() {
+    const watched = watching.ids().length > 0
+    if (watched && awake === undefined) awake = powerSaveBlocker.start('prevent-display-sleep')
+    else if (!watched && awake !== undefined) { powerSaveBlocker.stop(awake); awake = undefined }
+  }
 
   // ---- what an agent does ---------------------------------------------------
   const driver = side.driver(() => acting.forget())
