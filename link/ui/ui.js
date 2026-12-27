@@ -31,6 +31,7 @@ function row(w) {
   if (w.controlled) label.append(Object.assign(document.createElement('em'), { textContent: 'Controlled from the page' }))
   else if (w.used) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent is using it' }))
   else if (w.watched) label.append(Object.assign(document.createElement('em'), { textContent: 'Being watched' }))
+  else if (w.asked && !w.parent) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent asked for it' }))
   li.append(label)
   return li
 }
@@ -43,7 +44,7 @@ function draw() {
   at('limited').hidden = !state.limited
   at('keys').hidden = state.keys !== false
   // What this system does not have is not shown.
-  for (const id of ['front', 'control']) at(id).closest('label').hidden = state[id] === undefined
+  for (const id of ['front', 'control', 'apps']) at(id).closest('label').hidden = state[id] === undefined
   at('linked').hidden = !at('connect').hidden
   at('update').hidden = !state.update
   at('version').textContent = state.update ? `Version ${state.update} is ready` : ''
@@ -63,6 +64,7 @@ function draw() {
   at('stop').disabled = state.shared.length === 0
   at('front').checked = state.front === true
   at('paste').checked = state.paste
+  at('apps').checked = state.apps === true
   at('control').checked = state.control === true
   const lines = JSON.stringify(state.did)
   if (lines !== logged) {
@@ -108,6 +110,7 @@ at('stop-key').onclick = () => void link.stopKey()
 at('resume').onclick = () => void link.resume()
 at('front').onchange = () => void link.front(at('front').checked)
 at('control').onchange = () => void link.control(at('control').checked)
+at('apps').onchange = () => void link.apps(at('apps').checked)
 at('paste').onchange = () => void link.paste(at('paste').checked)
 link.onState((next) => {
   state = next

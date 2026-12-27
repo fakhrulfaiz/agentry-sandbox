@@ -22,6 +22,7 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 | Tool | Does |
 |---|---|
 | `computer_list` | Your computers and the ticked windows |
+| `computer_app` | Asks for a program, or lists those there. See [below](#let-agents-ask-for-programs) |
 | `computer_read` | One window: its parts as text, and a picture |
 | `computer_zoom` | A part of the window at full size, for small text. Needs Agentry Link 0.2.2 (0.1.2 on Linux) |
 | `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
@@ -34,6 +35,21 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 - An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
 - **What was done** in the app lists each action, without the typed text. **Activity** on the page also says with which key.
 - Programs that run as administrator cannot be used.
+
+## Let agents ask for programs
+
+You are not at the laptop, or do not want to open and tick each window? Turn on **Agents may ask for programs** in the app, once. It is off at first. Then say, for example:
+
+> Open Excel on my laptop and make a table of my costs.
+
+- You are asked about each program. In Agentry the question is in the chat, with **Allow** for this chat or **Always allow**. An agent that comes another way, such as Claude Code with an access key, is asked about on the laptop.
+- The program opens if it is not open yet, and **all its windows** are shared, also those with your own work, and new ones that open later. Nothing else is.
+- Browsers, mail and chat programs have no "Always allow": they are asked about in each chat, because they are signed in as you.
+- Known terminals, code editors, system tools, remote control programs and password managers are refused. A list cannot know every such program, so read the name before you allow one.
+- Sharing ends when you untick one of its windows, press **Stop sharing**, restart the app, or when no agent used the program for an hour.
+- Some programs of the Microsoft Store, such as Calculator and Settings, cannot be asked for.
+
+It needs Agentry Link 0.3.0 (0.2.0 on Linux, where you type `a`).
 
 ## Control a window yourself
 

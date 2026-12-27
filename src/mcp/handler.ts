@@ -136,14 +136,14 @@ export async function handleMcp(req: http.IncomingMessage, res: http.ServerRespo
   const { id, method, params = {} } = message
   if (id === undefined) return reply(res, 202) // a notification (notifications/initialized, ...)
   if (method === 'initialize') {
-    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Two different machines. (1) A sandbox: a separate Linux machine with nothing of the person on it. sandbox_* runs commands and files; desktop_* is a sandbox with a screen that the person can watch. Delete one when done. (2) computer_*: windows of the person\'s own real computer. When they say "my computer", "my laptop", "my desktop", "my PC", "my screen" or "my window", they mean their own: call computer_list, also when they call this service "agentry sandbox" in the same sentence. "A desktop" or no such words: a sandbox. Never use one in place of the other: when the window they need is not shared, say so. Unclear? Ask. Before the first action, say in a few words which of the two you use.' } })
+    return reply(res, 200, { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'agentry-sandbox', version: '1' }, instructions: 'Two different machines. (1) A sandbox: a separate Linux machine with nothing of the person on it. sandbox_* runs commands and files; desktop_* is a sandbox with a screen that the person can watch. Delete one when done. (2) computer_*: windows of the person\'s own real computer. When they say "my computer", "my laptop", "my desktop", "my PC", "my screen" or "my window", they mean their own: call computer_list, also when they call this service "agentry sandbox" in the same sentence. "A desktop" or no such words: a sandbox. Never use one in place of the other: when the window they need is not shared, ask for its program with computer_app, or say so. Unclear? Ask. Before the first action, say in a few words which of the two you use.' } })
   }
   if (method === 'ping') return reply(res, 200, { jsonrpc: '2.0', id, result: {} })
   if (method === 'tools/list') return reply(res, 200, { jsonrpc: '2.0', id, result: { tools: TOOLS.filter((t) => mayTool(who.may, t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } })
   if (method === 'tools/call') {
     const tool = TOOLS.find((t) => t.name === params.name && mayTool(who.may, t.name))
     if (!tool) return reply(res, 200, rpcError(id, -32602, `unknown tool "${String(params.name)}"`))
-    const api = createSandboxApi({ url: selfUrl(req), key: who.key, owner: who.owner, timeoutMs: 660_000, headers: { 'x-agentry-inner': who.inner } })
+    const api = createSandboxApi({ url: selfUrl(req), key: who.key, owner: who.owner, timeoutMs: 660_000, headers: { 'x-agentry-inner': who.inner, ...(req.headers['x-agentry-asked'] === 'yes' ? { 'x-agentry-asked': 'yes' } : {}) } })
     const args = (params.arguments ?? {}) as Args
     try {
       const answer = content(await tool.run(api, args, { page: pageUrl(publicUrl, req.headers.host, selfUrl(req)) }))

@@ -19,6 +19,7 @@ const WRONG_TRIES = 5
 const WRONG_MS = 60_000
 const MAX_PER_OWNER = 10
 const MAX_WINDOWS = 50
+const MAX_APPS = 300
 const ALIVE_MS = 20_000
 /** The longest an action may take: the app gives up before. */
 const ACT_MS = 60_000
@@ -35,7 +36,9 @@ const HEAD_BYTES = ID_BYTES + 1 + 8
 
 export interface ComputerRecord { id: string; owner: string; name: string; hash: string; createdAt: number }
 /** `parent` is the window this one belongs to: a dialog comes with the window that opened it. */
-export interface SharedWindow { id: string; title: string; app: string; minimized: boolean; parent?: string }
+export interface SharedWindow { id: string; title: string; app: string; minimized: boolean; parent?: string; /** The program it came with, when an agent asked for that and the person said yes. */ asked?: string }
+/** A program an agent may ask for. `each`: the person is asked in each chat. */
+export interface ComputerApp { name: string; app: string; each: boolean }
 /** What an agent can do in a window. The app checks all of it again, and is the one that decides. */
 export const ACTIONS = ['read', 'click', 'type', 'key', 'scroll', 'steps', 'zoom'] as const
 export type Action = (typeof ACTIONS)[number]
@@ -43,13 +46,15 @@ export type Action = (typeof ACTIONS)[number]
 export const ONLY_LOOKS: ReadonlySet<unknown> = new Set(['read', 'zoom'])
 /** `text` is what the window says (only for `read`), `note` what the agent should know, such as a dialog that opened. Without `picture` the window is gone. */
 export interface Acted { title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
-interface Ask { done(answer: Acted): void; fail(error: Error): void }
+interface Ask { done(answer: unknown): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
 /** `dark`: windows the app said it has no live picture of. */
 interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; dark: Set<string>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
   /** Only an app that knows control by hand says if it is on. */
-  control?: boolean; controllers: Map<string, WebSocket> }
+  control?: boolean
+  /** Whether agents may ask for programs; an older app does not say. */
+  apps?: boolean; controllers: Map<string, WebSocket> }
 
 export class ComputerNotFound extends Error {}
 export class CodeRefused extends Error {
@@ -144,12 +149,13 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (m.stops !== l.stops) return
       l.windows = m.windows.map((w: Record<string, unknown>) => {
         if (typeof w?.id !== 'string' || !WINDOW_ID.test(w.id)) throw new Error('window id')
-        return { id: w.id, title: words(w.title, 300), app: words(w.app, 100), minimized: w.minimized === true, ...(typeof w.parent === 'string' && WINDOW_ID.test(w.parent) ? { parent: w.parent } : {}) }
+        return { id: w.id, title: words(w.title, 300), app: words(w.app, 100), minimized: w.minimized === true, ...(typeof w.parent === 'string' && WINDOW_ID.test(w.parent) ? { parent: w.parent } : {}), ...(words(w.asked, 100) ? { asked: words(w.asked, 100) } : {}) }
       })
       l.acts = m.acts === true
       l.steps = m.steps === true
       l.zoom = m.zoom === true
       if (typeof m.control === 'boolean') l.control = m.control
+      if (typeof m.apps === 'boolean') l.apps = m.apps
       letGo(l, (window) => l.windows.some((w) => w.id === window))
       for (const [window, viewers] of l.viewers) if (state(l, window) === 'minimized') for (const v of viewers) say(v.socket, { type: 'state', state: 'minimized' })
       return
@@ -163,6 +169,14 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       const size = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 8192
       if (m.picture !== undefined && (typeof p.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.data) || !size(p.width) || !size(p.height))) throw new Error('done')
       return ask.done({ title: words(m.title, 300), app: words(m.app, 100), ...(typeof m.text === 'string' ? { text: m.text.slice(0, MAX_TEXT) } : {}), ...(typeof m.note === 'string' ? { note: words(m.note, 1000) } : {}), ...(m.picture !== undefined ? { picture: { data: p.data as string, mime_type: 'image/jpeg', width: p.width as number, height: p.height as number } } : {}) })
+    }
+    if (m.type === 'answer') {
+      const ask = l.asks.get(String(m.ask))
+      if (!ask) return
+      if (typeof m.problem === 'string') return ask.fail(new NotDone(words(m.problem, 500) || 'It did not work.'))
+      if (Array.isArray(m.apps)) return ask.done(m.apps.slice(0, MAX_APPS).flatMap((a: Record<string, unknown>) => (words(a?.name, 100) && words(a?.app, 100) ? [{ name: words(a.name, 100), app: words(a.app, 100), each: a.each === true }] : [])))
+      if (!Array.isArray(m.windows)) throw new Error('answer')
+      return ask.done(m.windows)
     }
     // Sealed between the page and the app: it is passed on, and cannot be read here.
     if (m.type === 'control' || m.type === 'control-end') {
@@ -219,6 +233,29 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     if (ask) say(l.socket, { type: 'whole', window })
   }
 
+  /** Asks the app for something, and waits for its answer. */
+  function request<T>(l: Live, message: Record<string, unknown>): Promise<T> {
+    if (l.asks.size >= MAX_ASKS) throw new NotDone('Too much at once for this computer. Do one thing after the other.')
+    const ask = randomBytes(8).toString('hex')
+    return new Promise<T>((resolve, reject) => {
+      const end = () => {
+        clearTimeout(timer)
+        l.asks.delete(ask)
+      }
+      const timer = setTimeout(() => l.asks.get(ask)?.fail(new NotDone('That computer did not answer in time. Read the window again before you repeat anything.')), ACT_MS)
+      l.asks.set(ask, { done: (answer) => { end(); resolve(answer as T) }, fail: (error) => { end(); reject(error) } })
+      say(l.socket, { ...message, ask })
+    })
+  }
+  const withApps = async (owner: string, id: string): Promise<Live> => {
+    const { name } = await mine(owner, id)
+    const l = live.get(id)
+    if (!l) throw new NotDone(`${name} is not connected.`)
+    if (l.apps === undefined) throw new NotDone('Agentry Link on that computer is too old for this. Ask the person to install the new one.')
+    if (!l.apps) throw new NotDone(`Programs may not be asked for on ${name}. The person can turn it on there ("Agents may ask for programs"), or tick a window.`)
+    return l
+  }
+
   return {
     /** A code that connects one computer to `owner`, for 10 minutes. */
     newCode(owner: string): { code: string; expiresAt: number } {
@@ -249,7 +286,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     async list(owner: string) {
       return (await load()).filter((c) => c.owner === owner).map((c) => {
         const l = live.get(c.id)
-        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], ...(l?.control === undefined ? {} : { control: l.control }), created_at: c.createdAt }
+        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], ...(l?.control === undefined ? {} : { control: l.control }), ...(l?.apps === undefined ? {} : { apps: l.apps }), created_at: c.createdAt }
       })
     },
     /** The program of a shared window; of a dialog, that of the window it came from. */
@@ -288,17 +325,15 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!l.acts) throw new NotDone('Agentry Link on that computer is too old for this. Ask the person to install the new one.')
       if (action.do === 'steps' && !l.steps) throw new NotDone('Agentry Link on that computer is too old for several steps at once. Do them one by one with the other computer_ tools.')
       if (action.do === 'zoom' && !l.zoom) throw new NotDone('Agentry Link on that computer is too old to look closer. Ask the person to install the new one.')
-      if (l.asks.size >= MAX_ASKS) throw new NotDone('Too much at once for this computer. Do one thing after the other.')
-      const ask = randomBytes(8).toString('hex')
-      return new Promise<Acted>((resolve, reject) => {
-        const end = () => {
-          clearTimeout(timer)
-          l.asks.delete(ask)
-        }
-        const timer = setTimeout(() => l.asks.get(ask)?.fail(new NotDone('That computer did not answer in time. Read the window again before you repeat anything.')), ACT_MS)
-        l.asks.set(ask, { done: (answer) => { end(); resolve(answer) }, fail: (error) => { end(); reject(error) } })
-        say(l.socket, { type: 'act', ask, window, action })
-      })
+      return request<Acted>(l, { type: 'act', window, action })
+    },
+    /** The programs an agent may ask for there. */
+    apps: async (owner: string, id: string): Promise<ComputerApp[]> => request(await withApps(owner, id), { type: 'app' }),
+    /** Opens a program and shares its windows. `asked`: the caller asked the person; without it the app does, on that computer. */
+    async openApp(owner: string, id: string, app: string, asked: boolean): Promise<SharedWindow[]> {
+      const l = await withApps(owner, id)
+      const windows = await request<unknown[]>(l, { type: 'app', app, ...(asked ? { asked: true } : {}) })
+      return l.windows.filter((w) => windows.includes(w.id))
     },
     /** The app's connection. False when the key is not that of a computer. */
     async accept(key: string | undefined, req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<boolean> {

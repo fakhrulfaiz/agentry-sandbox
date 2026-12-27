@@ -13,6 +13,8 @@ import { createDesktop, isTerminal, unquote } from '../desktop.mjs'
 import { translate } from '../parts.mjs'
 import { toPicture } from '../picture.mjs'
 
+import { belongs, entry } from '../programs.mjs'
+
 test('parts read as on Windows', () => {
   const tree = ['- [0] window "note.txt" [actions=[page.save,window.close]]', '                - [1] generic "" [actions=[]]', '                       - [2] text box "one" value="one" [actions=[clipboard.cut]]',
     '          - [3] toggle button "Open" (description "Recent") [actions=[click]]', '                     - label = "Open"', '- [4] combo box "Size" [actions=[]]'].join('\n')
@@ -116,4 +118,15 @@ test('the command of the stop key reaches every program that watches, once for e
   assert.deepEqual(heard, [2, 2])
   for (const end of ends) end()
   rmSync(runtime, { recursive: true })
+})
+
+test('the menu gives programs with their windows, and no terminals or hidden entries', () => {
+  const of = (body, name = 'x.desktop') => entry(`/a/${name}`, `[Desktop Entry]\nType=Application\n${body}\n[Desktop Action new]\nName=Other\nExec=other\n`, { find: () => undefined })
+  assert.deepEqual(of('Name=Calc\nExec=env A=1 libreoffice --calc %U'), { name: 'Calc', exe: 'libreoffice', dir: '', from: '/a/x.desktop' })
+  const zen = of('Name=Zen\nExec=/usr/bin/flatpak run --branch=stable --command=zen app.zen_browser.zen @@u %u @@')
+  assert.deepEqual([zen.exe, zen.flatpak], ['zen', 'app.zen_browser.zen'])
+  for (const body of ['Name=T\nExec=ptyxis', 'Name=H\nExec=h\nNoDisplay=true', 'Name=V\nExec=vim\nTerminal=true', 'Exec=x']) assert.equal(of(body), undefined, body)
+  const from = (path) => ({ '/proc/5/environ': 'A=1\0GIO_LAUNCHED_DESKTOP_FILE=/usr/share/applications/x.desktop\0', '/proc/6/cgroup': '0::/app.slice/app-flatpak-app.zen_browser.zen-99.scope' })[path] ?? ''
+  const calc = of('Name=Calc\nExec=libreoffice --calc')
+  assert.deepEqual([belongs(calc, 5, 'soffice.bin', from), belongs(calc, 7, 'soffice.bin', from), belongs(zen, 6, 'zen-bin', from)], [true, false, true])
 })

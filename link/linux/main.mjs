@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import { createActing, Refused } from '../acting.mjs'
 import { serviceAddress } from '../address.mjs'
+import { answerWish, createApps } from '../apps.mjs'
 import { createConnection, link } from '../connection.mjs'
 import { createDriver } from '../driver.mjs'
 import { createQuiet } from '../quiet.mjs'
@@ -20,6 +21,7 @@ import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
 import { createPartsOnly } from './limited.mjs'
 import { createLive } from './live.mjs'
 import { toPicture } from './picture.mjs'
+import { programs } from './programs.mjs'
 import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { ALLOWED, CONFIG, DRIVER_ARGS, findDesktop, leaves, NEWEST_GNOME, otherWindows } from './side.mjs'
 
@@ -139,6 +141,16 @@ async function run() {
   let shown = []
   let connection
   const shares = createShares({ look: desktop.look, onChange: () => { if (paused && shares.list().length === 0) pause(false); sayWindows(); live.update(shares.list()) } })
+  const mayApps = () => keep.settings().apps
+  const apps = createApps({ side: programs(() => desktop), shares, on: mayApps, stopped: () => paused, refresh: look })
+  /** Asked here when an agent comes without Agentry. */
+  let wished
+  const askApp = (name) => new Promise((done) => {
+    if (wished) return done(false)
+    const timer = setTimeout(() => { note('Not answered, so refused.'); wished?.(false) }, 50_000)
+    wished = (yes) => { clearTimeout(timer); wished = undefined; done(yes) }
+    note(`An agent wants to use ${plain(name)}: it opens, and the agent can read, click and type in all its windows. Allow it? (y/n)`)
+  })
   const plainDriver = newDriver(() => acting.forget())
   const allowed = () => existsSync(ALLOWED)
   const acting = createActing({
@@ -208,6 +220,7 @@ async function run() {
     const often = setInterval(() => void look(), 250)
     try {
       await look()
+      apps.used(window)
       answer = await acting.act(window, action ?? {})
     } catch (error) {
       answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }
@@ -219,12 +232,13 @@ async function run() {
   }
 
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, windows: shares.list().map(({ id, title, app, minimized }) => ({ id, title, app, minimized })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: !limited, apps: mayApps(), windows: shares.list().map(({ id, title, app, minimized, of }) => ({ id, title, app, minimized, ...(of ? { asked: apps.nameOf(of) } : {}) })) })
   }
   function stopAll(why) {
     acting.stop()
     acting.pause(false)
     paused = false
+    apps.stop()
     shares.stop()
     live.pause(false)
     note(why)
@@ -234,6 +248,10 @@ async function run() {
       stops = 0
       sayWindows()
     } else if (m.type === 'act') void act(m)
+    else if (m.type === 'app') {
+      const to = connection
+      void answerWish(m, { apps, paused: () => paused, ask: askApp, onUse: (app) => note(`An agent asked for ${plain(app.name)}. Its windows are shared.`) }).then((answer) => to?.say({ type: 'answer', ask: m.ask, ...answer }))
+    }
     // At once, not after a new look at the windows: an `unwatch` that follows must not come first.
     else if (m.type === 'watch') { if (shares.list().some((w) => w.id === m.window)) live.watch(m.window) }
     else if (m.type === 'whole') live.whole(m.window)
@@ -259,6 +277,7 @@ async function run() {
     say('', ...(shown.length > 0 ? shown.map((w, i) => `${shared.has(w.handle) ? ' [shared]' : '         '} ${String(i + 1).padStart(2)}  ${w.title.slice(0, 80)}  (${w.app})`) : ['No window to share. Terminals are never in this list.']),
       ...(several.length > 0 ? [`Not in the list, because more than one window is open: ${several.join(', ')}. Close all but one.`] : []), '',
       `number: share it, or stop sharing it   s: stop sharing all${limited ? '' : `   k: ${allowed() ? 'keys and mouse are allowed' : 'allow keys and the mouse'}`}`,
+      `a: agents asking for programs is ${mayApps() ? 'on' : 'off'}`,
       `p: pasting what you copied is ${keep.settings().paste ? 'on' : 'off'}   Enter: this list again   q: quit`,
       ...(paused ? ['g: let agents go on (they are stopped now)'] : []),
       ...(live.refused() ? ['v: let GNOME ask again which window to show live'] : []),
@@ -284,6 +303,13 @@ async function run() {
   lines.on('line', async (line) => {
     const typed = line.trim().toLowerCase()
     if (typed === 'q') return end()
+    if (wished && /^(y|yes|n|no)$/.test(typed)) return wished(yes(typed))
+    if (typed === 'a') {
+      keep.set({ apps: !mayApps() })
+      if (!mayApps()) apps.stop()
+      sayWindows()
+      return note(mayApps() ? 'Agents may ask for programs. You are asked about each one. Known terminals and password programs are refused.' : 'Agents cannot ask for programs.')
+    }
     if (typed === 's') return stopAll('Stopped. Nothing is shared.')
     if (typed === 'g') return pause(false)
     if (typed === 'v') return live.retry()
@@ -302,7 +328,7 @@ async function run() {
       const w = /^\d+$/.test(typed) ? shown[Number(typed) - 1] : undefined
       if (!w) return note('Type a number from the list, or one of the letters below it.')
       const s = shares.list().find((x) => x.handle === w.handle)
-      if (s) shares.untick(s.id)
+      if (s) { if (!apps.letGo(s.id)) shares.untick(s.id) }
       else if (!shares.tick(w.handle, '')) return note('That window is closed now.')
       if (!s && !limited && !allowed()) say('Shared. Agents can read it, press its buttons and fill its fields. Type k to allow keys and the mouse too.')
     }
@@ -338,7 +364,7 @@ async function run() {
       end()
     },
   })
-  setInterval(() => void look(), LOOK_MS)
+  setInterval(() => void look().then(() => apps.tend()), LOOK_MS)
   list()
 }
 

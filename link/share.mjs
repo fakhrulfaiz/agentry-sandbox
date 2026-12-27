@@ -7,6 +7,7 @@ import { appendFile } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createActing, Refused } from './acting.mjs'
+import { answerWish, createApps } from './apps.mjs'
 import { createConnection } from './connection.mjs'
 import { createControl } from './control.mjs'
 import { createDriver } from './driver.mjs'
@@ -32,7 +33,7 @@ export class CannotShare extends Error {}
  * @param {{
  *   electron: typeof import('electron'), WebSocket: any, brand?: string, removedNote: string,
  *   driver: { path: string, home: string },
- *   keep: { settings(): { front: boolean, paste: boolean }, set(change: object): void },
+ *   keep: { settings(): { front: boolean, paste: boolean, apps: boolean }, set(change: object): void },
  *   ownConnection?: boolean,
  *   connect?(address: string, code: string): Promise<string | undefined>,
  *   onLeave?(): void, onRemoved?(): void,
@@ -76,6 +77,8 @@ export async function createSharing({
 
   const shares = createShares({ look: side.look, dialogsOf: side.dialogsOf, onChange: changed })
   const capture = side.video ? hidden() : undefined
+  const mayApps = () => side.apps !== undefined && keep.settings().apps
+  const apps = side.apps && createApps({ side: side.apps, shares, on: mayApps, stopped: () => paused, refresh: look })
   const watching = createWatching({
     source: shares.source,
     start: (id, source) => capture.webContents.send('start', id, source, powerMonitor.isOnBatteryPower() ? 15 : 30),
@@ -131,6 +134,7 @@ export async function createSharing({
     const often = side.refresh && setInterval(() => void look(), 250)
     try {
       await look()
+      apps?.used(window)
       answer = await acting.act(window, action ?? {})
     } catch (error) {
       if (!(error instanceof Refused)) console.error('an action failed:', error?.message)
@@ -139,6 +143,18 @@ export async function createSharing({
       clearInterval(often)
     }
     to?.say({ type: 'done', ask, ...answer })
+  }
+
+  // ---- a program an agent asks for ------------------------------------------
+  async function wish(m) {
+    const to = connection
+    to?.say({ type: 'answer', ask: m.ask, ...await answerWish(m, {
+      apps, paused: () => paused, ask: askApp,
+      onUse(app) {
+        did = [{ at: Date.now(), title: app.name, app: app.exe, did: 'was asked for, and is shared' }, ...did].slice(0, MOST_LOGGED)
+        tell()
+      },
+    }) })
   }
 
   // ---- control by hand from the page ----------------------------------------
@@ -167,10 +183,14 @@ export async function createSharing({
     void w.loadFile(join(HERE, 'ui', file), options.query ? { query: options.query } : {})
     return w
   }
+  const ask = ({ number, title, app: program, signal }) => question('ask.html', { number, what: title || program }, signal)
+  /** One question at a time: a second agent has to wait, not cover the first question. */
+  let asking = Promise.resolve()
+  const askApp = (what) => (asking = asking.then(() => question('ask-app.html', { what }, AbortSignal.timeout(50_000))))
   /** Asks the person at this computer. Its window can be shared with nobody, so neither an agent nor the page can answer. */
-  function ask({ number, title, app: program, signal }) {
+  function question(file, query, signal) {
     return new Promise((done) => {
-      const w = small('ask.html', { width: 440, height: 300, frame: true, title: brand, backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161c' : '#ffffff', query: { number, what: title || program } })
+      const w = small(file, { width: 440, height: 300, frame: true, title: brand, backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161c' : '#ffffff', query })
       const end = (yes) => {
         done(yes)
         if (!w.isDestroyed()) w.destroy()
@@ -214,7 +234,7 @@ export async function createSharing({
 
   // ---- the service ----------------------------------------------------------
   function sayWindows() {
-    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: true, ...(hands ? { control: mayControl } : {}), windows: shares.list().map(({ id, title, app: program, minimized, parent }) => ({ id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
+    connection?.say({ type: 'windows', stops, acts: true, steps: true, zoom: true, ...(hands ? { control: mayControl } : {}), ...(apps ? { apps: mayApps() } : {}), windows: shares.list().map(({ id, title, app: program, minimized, parent, of }) => ({ ...(of ? { asked: apps.nameOf(of) } : {}), id, title, app: program, minimized, ...(parent ? { parent } : {}) })) })
   }
   function heard(m) {
     if (m.type === 'hello') {
@@ -223,6 +243,7 @@ export async function createSharing({
     } else if (!side.video && m.type === 'watch') connection.say({ type: 'gone', window: m.window })
     else if (m.type === 'watch' && shares.list().some((w) => w.id === m.window)) watching.watch(m.window)
     else if (m.type === 'act') void act(m)
+    else if (m.type === 'app') void wish(m)
     else if (m.type === 'control') void control.heard(m.view, m.window, m.data)
     else if (m.type === 'control-gone') control.gone(m.view)
     else if (m.type === 'whole') watching.whole(m.window)
@@ -231,6 +252,7 @@ export async function createSharing({
       stops = Number(m.stops) || 0
       control.stop()
       acting.stop()
+      apps?.stop()
       shares.stop()
       note = 'Stopped from the page.'
       sayWindows()
@@ -255,6 +277,7 @@ export async function createSharing({
           connected = undefined
           connection = undefined
           acting.stop()
+          apps?.stop()
           shares.stop()
           note = removedNote
           onRemoved()
@@ -272,6 +295,7 @@ export async function createSharing({
     note = problem = ''
     watching.clear()
     acting.stop()
+    apps?.stop()
     shares.stop()
     tell()
   }
@@ -296,6 +320,7 @@ export async function createSharing({
   function stop() {
     control.stop()
     acting.stop()
+    apps?.stop()
     shares.stop()
     note = 'Stopped. Nothing is shared.'
     tell()
@@ -305,7 +330,7 @@ export async function createSharing({
     if (side.refresh) await side.refresh()
     shares.refresh()
   }
-  const looking = setInterval(() => void look(), LOOK_MS)
+  const looking = setInterval(() => void look().then(() => apps?.tend()), LOOK_MS)
 
   // ---- the capture ----------------------------------------------------------
   function hidden() {
@@ -365,8 +390,8 @@ export async function createSharing({
   const view = () => ({
     paused, escape: side.escape === true, stopKey, stopKeys: side.stopKey?.keys,
     state, note: note || problem, brand, own: ownConnection, update: update(), address: connected?.label ?? connected?.origin, watched: watching.ids(), busyWith, did, controlled: controlled?.window, ...keep.settings(),
-    ...(hands ? { control: mayControl } : {}), front: side.mayFront === undefined ? keep.settings().front : undefined, keys: side.keys?.(), limited: side.limited === true,
-    shared: shares.list().map(({ id, handle, title, app: program, minimized, parent }) => ({ id, handle, title, app: program, minimized, parent })),
+    ...(hands ? { control: mayControl } : {}), front: side.mayFront === undefined ? keep.settings().front : undefined, keys: side.keys?.(), limited: side.limited === true, apps: apps ? mayApps() : undefined,
+    shared: shares.list().map(({ id, handle, title, app: program, minimized, parent, of }) => ({ id, handle, title, app: program, minimized, parent, asked: of !== undefined })),
   })
   function tell() {
     if (ui && !ui.isDestroyed()) ui.webContents.send('state', view())
@@ -396,7 +421,7 @@ export async function createSharing({
     note = w && shares.tick(handle, w.source) ? '' : 'That window cannot be shared.'
     tell()
   })
-  answers('untick', (id) => shares.untick(id))
+  answers('untick', (id) => { if (!apps?.letGo(id)) shares.untick(id) })
   answers('stop', stop)
   answers('resume', () => pause(false))
   answers('stop-key', async () => {
@@ -409,6 +434,12 @@ export async function createSharing({
   answers('control', (on) => {
     mayControl = on === true
     if (!mayControl) control.stop()
+    sayWindows()
+    tell()
+  })
+  answers('apps', (on) => {
+    keep.set({ apps: on === true })
+    if (on !== true) apps?.stop()
     sayWindows()
     tell()
   })
@@ -427,6 +458,7 @@ export async function createSharing({
       acting.stop()
       connection?.close()
       connection = undefined
+      apps?.stop()
       shares.stop()
       globalShortcut.unregister(STOP_KEYS)
       for (const channel of channels) ipcMain.removeHandler(channel)

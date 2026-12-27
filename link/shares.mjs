@@ -1,6 +1,6 @@
 // Which windows are shared. This list is the wall: whatever the service asks, only a window in it is ever shown.
-// It lives in memory only, so nothing is shared after a restart, and only the person's click adds to it. The dialogs of a
-// shared window come and go with it.
+// It lives in memory only, so nothing is shared after a restart. The person's click adds to it, and a program they said yes
+// to (apps.mjs; `of` names it). The dialogs of a shared window come and go with it.
 import { randomBytes } from 'node:crypto'
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789'
@@ -11,7 +11,7 @@ const newId = () => `win_${Array.from(randomBytes(8), (b) => LETTERS[b % LETTERS
  * @param {{ look(handle: number): Look, dialogsOf?(handles: number[]): { handle: number, of: number }[], onChange(): void }} deps `look` asks the system about a window as it is now.
  */
 export function createShares({ look, dialogsOf = () => [], onChange }) {
-  /** @type {Map<string, { id: string, handle: number, source: string, pid: number, exe: string, title: string, minimized: boolean, parent?: string }>} */
+  /** @type {Map<string, { id: string, handle: number, source: string, pid: number, exe: string, title: string, minimized: boolean, parent?: string, of?: string }>} */
   const shared = new Map()
   /** The window of a share, or undefined when it is closed, or its number belongs to another program by now. */
   const now = (s) => {
@@ -23,19 +23,19 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
     return shared.delete(id)
   }
   const drop = (id) => { if (remove(id)) onChange() }
-  function add(handle, source, parent) {
+  function add(handle, source, parent, of) {
     const w = look(handle)
     if (!w.open || !w.exe) return false
     const id = newId()
-    shared.set(id, { id, handle, source, pid: w.pid, exe: w.exe, title: w.title, minimized: w.minimized, ...(parent ? { parent } : {}) })
+    shared.set(id, { id, handle, source, pid: w.pid, exe: w.exe, title: w.title, minimized: w.minimized, ...(parent ? { parent } : {}), ...(of ? { of } : {}) })
     return true
   }
   return {
-    list: () => [...shared.values()].map(({ id, handle, title, exe, minimized, parent }) => ({ id, handle, title, app: exe, minimized, ...(parent ? { parent } : {}) })),
+    list: () => [...shared.values()].map(({ id, handle, title, exe, minimized, parent, of }) => ({ id, handle, title, app: exe, minimized, ...(parent ? { parent } : {}), ...(of ? { of } : {}) })),
     /** Shares the window with this number. False when it cannot be. */
-    tick(handle, source) {
+    tick(handle, source, of) {
       if ([...shared.values()].some((s) => s.handle === handle)) return true
-      if (!add(handle, source)) return false
+      if (!add(handle, source, undefined, of)) return false
       onChange()
       return true
     },
@@ -56,7 +56,7 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
       const roots = new Map([...shared.values()].filter((s) => !s.parent).map((s) => [s.handle, s.id]))
       const open = roots.size > 0 ? dialogsOf([...roots.keys()]) : []
       for (const s of [...shared.values()]) if (s.parent && !open.some((d) => d.handle === s.handle)) changed = remove(s.id) || changed
-      for (const d of open) if (![...shared.values()].some((s) => s.handle === d.handle)) changed = add(d.handle, `window:${d.handle}:0`, roots.get(d.of)) || changed
+      for (const d of open) if (![...shared.values()].some((s) => s.handle === d.handle)) changed = add(d.handle, `window:${d.handle}:0`, roots.get(d.of), shared.get(roots.get(d.of))?.of) || changed
       if (changed) onChange()
     },
     /** A shared window as it is now, for an action in it. */

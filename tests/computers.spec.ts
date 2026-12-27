@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { createComputers } from '../src/computers.ts'
@@ -261,5 +261,49 @@ describe('an agent in a shared window', () => {
     await asked(app.told)
     app.ws.terminate()
     expect((await waiting).body.error.message).toMatch(/not connected/)
+  })
+})
+
+describe('a program an agent asks for', () => {
+  const EXCEL = { name: 'Excel', app: 'EXCEL.EXE', each: false }
+  const ADMIN = randomBytes(16).toString('hex')
+  const mint = async (may?: unknown) => (await ask('/admin/keys', 'POST', { name: 'mine', owner: 'alice', ...(may ? { may } : {}) }, { authorization: `Bearer ${ADMIN}` })).body.key as string
+  async function withApps(on = true) {
+    svc = await startTestService({ AGENTRY_SANDBOX_ADMIN_KEYS: `sha256:${createHash('sha256').update(ADMIN).digest('hex')}` })
+    const pc = await linked()
+    pc.app.say({ type: 'windows', stops: 0, apps: on, windows: [] })
+    await until(async () => (await ask('/computers')).body.data[0]?.apps === on)
+    const wishes: any[] = []
+    pc.app.ws.on('message', (data) => {
+      const m = JSON.parse(String(data))
+      if (m.type !== 'app') return
+      wishes.push(m)
+      if (m.app === undefined) return pc.app.say({ type: 'answer', ask: m.ask, apps: [EXCEL, { name: 'Paint', app: 'mspaint.exe' }] })
+      pc.app.say({ type: 'windows', stops: 0, apps: true, windows: [{ ...WINDOW, asked: 'Excel' }] })
+      pc.app.say({ type: 'answer', ask: m.ask, windows: [WINDOW.id] })
+    })
+    return { ...pc, wishes }
+  }
+
+  it('is asked about on the computer, unless Agentry says that it asked', async () => {
+    const { id, wishes } = await withApps()
+    expect((await ask(`/computers/${id}/apps`)).body.data).toMatchObject([EXCEL, { name: 'Paint', each: false }])
+    expect((await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' })).body.data).toMatchObject([{ id: WINDOW.id, asked: 'Excel' }])
+    await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' }, { 'x-agentry-asked': 'yes' })
+    const key = await mint()
+    await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' }, { authorization: `Bearer ${key}`, 'x-agentry-asked': 'yes' })
+    expect(wishes.filter((w) => w.app).map((w) => w.asked)).toEqual([undefined, true, undefined])
+  })
+
+  it('stays closed while the person has not turned it on, and to a key for looking or for other programs', async () => {
+    const { id } = await withApps(false)
+    expect((await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' })).status).toBe(409)
+    await svc!.close()
+    const on = await withApps()
+    for (const may of [{ sandboxes: false, computers: 'look' }, { sandboxes: false, computers: 'use', apps: ['mspaint.exe'] }]) {
+      const key = await mint(may)
+      expect((await ask(`/computers/${on.id}/apps`, 'POST', { app: 'Excel' }, { authorization: `Bearer ${key}` })).status).toBe(403)
+    }
+    expect(on.wishes.some((w) => w.app)).toBe(false)
   })
 })

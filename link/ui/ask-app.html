@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Allow this program?</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="ask">
+    <h1>May an agent use <b id="what"></b>?</h1>
+    <p>It opens, and the agent can read, click and type in all its windows, until you stop sharing.</p>
+    <p>Allow it only if you asked an agent for this.</p>
+    <div class="bar"><button id="no" autofocus>Refuse</button><button id="yes" disabled>Allow</button></div>
+    <script src="ask.js"></script>
+  </body>
+</html>

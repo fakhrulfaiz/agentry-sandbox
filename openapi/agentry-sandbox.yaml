@@ -492,6 +492,28 @@ paths:
       responses:
         "204": { description: Stopped. }
         "404": { description: Not found. }
+  /v1/computers/{id}/apps:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { $ref: "#/components/parameters/Owner" }
+    get:
+      summary: The programs an agent may ask for on this computer
+      responses:
+        "200": { description: "A list of `{name, app, each}`; `each`: the person is asked in each chat." }
+        "404": { description: Not found. }
+        "409": { description: "Not connected, too old, or the person has not turned this on there." }
+    post:
+      summary: Open a program and share its windows
+      description: "The person is asked on that computer. A request with the service key and `X-Agentry-Asked: yes` says that they were asked already."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [app], properties: { app: { type: string, maxLength: 100 } } }
+      responses:
+        "200": { description: The windows of the program that are shared now. }
+        "404": { description: Not found. }
+        "409": { description: "It was not allowed, or it did not open." }
   /v1/computers/{id}/windows/{window}/live:
     parameters:
       - { $ref: "#/components/parameters/Id" }
@@ -959,6 +981,8 @@ components:
               title: { type: string }
               app: { type: string }
               minimized: { type: boolean, description: There is no picture of it now. }
+              asked: { type: string, description: "The program an agent asked for, which brought it." }
+        apps: { type: boolean, description: Whether agents may ask for programs there. }
     LimitUsage:
       type: object
       properties:

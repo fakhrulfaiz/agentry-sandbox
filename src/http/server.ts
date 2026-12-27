@@ -298,6 +298,8 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/computers/socket' },
   { method: 'DELETE', openapi: '/v1/computers/{id}' },
   { method: 'POST', openapi: '/v1/computers/{id}/stop' },
+  { method: 'GET', openapi: '/v1/computers/{id}/apps' },
+  { method: 'POST', openapi: '/v1/computers/{id}/apps' },
   { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/live' },
   { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/control' },
   { method: 'POST', openapi: '/v1/computers/{id}/windows/{window}/act' },
@@ -818,6 +820,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (id && action === 'stop' && rest.length === 0 && method === 'POST') {
         await computers.stop(ctx.owner, id)
         return { status: 204 }
+      }
+      if (id && action === 'apps' && rest.length === 0 && (method === 'GET' || method === 'POST')) {
+        const apps = (await computers.apps(ctx.owner, id)).filter((x) => mayWindow(ctx.may, x.app))
+        if (method === 'GET') return { status: 200, body: list(apps.map((x) => ({ object: 'computer.app', ...x }))) }
+        const { app } = await ctx.body()
+        if (typeof app !== 'string' || !app.trim() || app.length > 100) throw new HttpError(400, 'invalid_request', 'app must be the name of a program')
+        if (ctx.may?.apps && !apps.some((x) => x.name.toLowerCase() === app.trim().toLowerCase())) throw new HttpError(403, 'forbidden', 'This key is not for that program.')
+        // Only Agentry, with the service's own key, may say that it asked; everybody else is asked about on that computer.
+        return { status: 200, body: list(await computers.openApp(ctx.owner, id, app.trim(), ctx.service && ctx.req.headers['x-agentry-asked'] === 'yes')) }
       }
       if (id && action === 'windows' && rest.length === 2 && rest[1] === 'act' && method === 'POST') {
         const { do: what, ...given } = await ctx.body()
