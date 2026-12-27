@@ -808,7 +808,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       return { status: 200, body: list(found.map(({ owner: _o, at, ...e }) => ({ ...e, object: 'activity', at: sec(at) }))) }
     }
     if (a === 'computers') {
-      if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map((c) => ({ ...c, windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
+      if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map(({ screens, ...c }) => ({ ...c, ...(screens && ctx.service ? { screens } : {}), windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
       if (id === 'codes' && !action && method === 'POST') {
         const { code, expiresAt } = computers.newCode(ctx.owner)
         return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt), address: config.publicUrl } }
@@ -1163,7 +1163,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
           if (!mayWindow(may, computers.programOf(view[1]!, view[2]!) ?? '')) throw new ComputerNotFound('window not found')
           guests.add(socket, by)
-          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, req, socket, head))
+          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, cookie || whole === true, req, socket, head))
           const on = computers.nameOf(owner, view[1]!, view[2]!)
           await computers.control(owner, view[1]!, view[2]!, req, socket, head)
           activity.add({ owner, by: name, via: cookie ? 'page' : 'api', did: 'Asked for control by hand', ...(on ? { on } : {}) })

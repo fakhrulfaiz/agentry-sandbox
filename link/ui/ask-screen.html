@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Show your whole screen?</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="ask">
+    <h1>Show your whole screen to this browser?</h1>
+    <p>It sees everything on <b id="what"></b>: every window, message and notification. It can use the mouse and keyboard only while “May be controlled from the page” is on.</p>
+    <p>Allow it only if you asked for it, and the page shows this number:</p>
+    <output id="number"></output>
+    <div class="bar"><button id="no" autofocus>Refuse</button><button id="yes" disabled>Allow</button></div>
+    <script src="ask.js"></script>
+  </body>
+</html>

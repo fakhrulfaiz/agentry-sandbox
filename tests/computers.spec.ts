@@ -307,3 +307,23 @@ describe('a program an agent asks for', () => {
     expect(on.wishes.some((w) => w.app)).toBe(false)
   })
 })
+
+describe('a whole screen', () => {
+  it('is for the person at a page alone: agents neither find it nor reach it', async () => {
+    const ADMIN = randomBytes(16).toString('hex')
+    svc = await startTestService({ AGENTRY_SANDBOX_ADMIN_KEYS: `sha256:${createHash('sha256').update(ADMIN).digest('hex')}` })
+    const { id, app } = await linked()
+    const SCREEN = { id: 'win_screen00', title: 'Whole screen' }
+    app.say({ type: 'windows', stops: 0, acts: true, control: true, windows: [], screens: [SCREEN] })
+    await until(async () => (await ask('/computers')).body.data[0]?.screens?.length === 1)
+    const { key } = (await ask('/admin/keys', 'POST', { name: 'agent', owner: 'alice' }, { authorization: `Bearer ${ADMIN}` })).body
+    const mine = { authorization: `Bearer ${key}` }
+    expect((await ask('/computers', 'GET', undefined, mine)).body.data[0].screens).toBeUndefined()
+    for (const kind of ['live', 'control']) expect(await connect(`/computers/${id}/windows/${SCREEN.id}/${kind}`, mine).status).toBeGreaterThanOrEqual(403)
+    expect((await ask(`/computers/${id}/windows/${SCREEN.id}/act`, 'POST', { do: 'read' })).status).toBe(404)
+    const list = await fetch(`${svc.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${svc.key}`, 'x-agentry-owner': 'alice', 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'computer_list', arguments: {} } }) })
+    expect(await list.text()).not.toContain('win_screen00')
+    expect(await connect(`/computers/${id}/windows/${SCREEN.id}/live`, { authorization: `Bearer ${svc.key}`, 'x-agentry-owner': 'alice' }).status).toBe(101)
+    await until(() => app.told.some((m) => m.type === 'watch' && m.window === SCREEN.id))
+  })
+})

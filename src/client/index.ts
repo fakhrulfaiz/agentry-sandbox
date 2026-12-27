@@ -146,7 +146,7 @@ export interface WireLimits {
   chat_helper?: 'ready' | 'missing'
 }
 
-export interface WireComputer { id: string; name: string; connected: boolean; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string; /** The program an agent asked for, which brought it. */ asked?: string }[]; /** Whether agents may ask for programs there; absent: too old for it. */ apps?: boolean; created_at: number }
+export interface WireComputer { id: string; name: string; connected: boolean; /** Whole screens the person shares, for them alone: no action reaches one. */ screens?: { id: string; title: string }[]; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string; /** The program an agent asked for, which brought it. */ asked?: string }[]; /** Whether agents may ask for programs there; absent: too old for it. */ apps?: boolean; created_at: number }
 /** `each`: the person is asked in each chat. */
 export interface WireComputerApp { name: string; app: string; each: boolean }
 export interface WireActed { id: string; title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }

@@ -36,6 +36,31 @@ function row(w) {
   return li
 }
 
+let screensDrawn = ''
+function drawDisplays() {
+  const all = (state.displays ?? []).map((d) => ({ ...d, watched: state.watched.includes(d.id), controlled: d.id !== undefined && state.controlled === d.id }))
+  at('displays').hidden = all.length === 0
+  const next = JSON.stringify(all)
+  if (next === screensDrawn) return
+  screensDrawn = next
+  const focused = document.activeElement?.dataset?.display
+  at('screens').replaceChildren(...all.map((d) => {
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: d.id !== undefined })
+    box.dataset.display = d.display
+    box.onchange = () => void link.display(d.display, box.checked)
+    const words = document.createElement('span')
+    words.append(Object.assign(document.createElement('b'), { textContent: d.title }), Object.assign(document.createElement('small'), { textContent: d.detail }))
+    const label = document.createElement('label')
+    label.append(box, document.createElement('i'), words)
+    const now = d.controlled ? 'Controlled from the page' : d.watched ? 'Being watched' : ''
+    if (now) label.append(Object.assign(document.createElement('em'), { textContent: now }))
+    const li = document.createElement('li')
+    li.append(label)
+    return li
+  }))
+  if (focused) document.querySelector(`[data-display="${focused}"]`)?.focus()
+}
+
 function draw() {
   if (!state) return
   document.title = state.brand
@@ -61,9 +86,10 @@ function draw() {
   at('stop-key').textContent = `Add the shortcut ${state.stopKeys} to stop agents`
   // On Linux a program cannot take a key for itself.
   if (state.stopKeys) at('stop').removeAttribute('title')
-  at('stop').disabled = state.shared.length === 0
+  at('stop').disabled = state.shared.length === 0 && !state.displays?.some((d) => d.id)
   at('front').checked = state.front === true
   at('paste').checked = state.paste
+  drawDisplays()
   at('apps').checked = state.apps === true
   at('control').checked = state.control === true
   const lines = JSON.stringify(state.did)
@@ -87,6 +113,7 @@ function draw() {
 
 async function look() {
   if (!document.hidden && !at('linked').hidden) {
+    void link.displays()
     open = (await link.windows().catch(() => open)).sort((a, b) => a.app.localeCompare(b.app) || a.handle - b.handle)
     draw()
   }

@@ -983,6 +983,7 @@ components:
               minimized: { type: boolean, description: There is no picture of it now. }
               asked: { type: string, description: "The program an agent asked for, which brought it." }
         apps: { type: boolean, description: Whether agents may ask for programs there. }
+        screens: { type: array, description: "Whole screens, for the person alone: only the page and the service key see them, and no action reaches one. Their video is sealed for a browser the person allowed.", items: { type: object, properties: { id: { type: string }, title: { type: string } } } }
     LimitUsage:
       type: object
       properties:

@@ -67,6 +67,19 @@ Your mouse and keyboard now work in that window, with the real mouse of the lapt
 - The Windows key, Alt+Tab, Ctrl+Esc and Ctrl+Alt with another key are refused. The browser keeps some keys for itself, such as Ctrl+W.
 - The page must be open at an `https` address, or at `http://127.0.0.1` on the service's own computer.
 
+## See your whole screen
+
+Only for you, never for agents. In Agentry Link on Windows, tick a display under **Your whole screen**. In Agentry, open **Sandboxes**, your computer, and pick the display.
+
+- The first time, a question on the computer shows a number. Allow it only when your browser shows the same one. A browser is remembered for 12 hours, or until Agentry Link closes.
+- A border is around the display while you watch it.
+- **Take control** also needs "May be controlled from the page". The windows of Agentry Link itself take no clicks from the page.
+- It ends when you untick it, press **Stop sharing**, lock the computer, close Agentry Link, or after an hour in which nobody watched.
+- The picture is encrypted between that computer and your browser. The service in between passes it on and cannot see it. A shared window has no such seal: the service can see that one.
+- Agents cannot find it, read it, or act on it.
+
+It needs Agentry Link 0.3.0, and Agentry of the same day. The page of the sandbox service itself does not show it.
+
 ## Stop
 
 - **Press Esc twice** (Windows) to stop agents within a second, in any program. Your windows stay ticked. Press **Let agents go on** in the app or its tray menu when you want them back. Only your own keyboard counts: agents press Escape too, and that stops nothing.

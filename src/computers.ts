@@ -20,6 +20,7 @@ const WRONG_MS = 60_000
 const MAX_PER_OWNER = 10
 const MAX_WINDOWS = 50
 const MAX_APPS = 300
+const MAX_SCREENS = 16
 const ALIVE_MS = 20_000
 /** The longest an action may take: the app gives up before. */
 const ACT_MS = 60_000
@@ -50,7 +51,7 @@ interface Ask { done(answer: unknown): void; fail(error: Error): void }
 interface Viewer { socket: WebSocket; whole: boolean }
 interface Video { codec: string; width: number; height: number }
 /** `dark`: windows the app said it has no live picture of. */
-interface Live { socket: WebSocket; windows: SharedWindow[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; dark: Set<string>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
+interface Live { socket: WebSocket; windows: SharedWindow[]; screens: { id: string; title: string }[]; viewers: Map<string, Set<Viewer>>; video: Map<string, Video>; dark: Set<string>; stops: number; acts: boolean; steps: boolean; zoom: boolean; asks: Map<string, Ask>
   /** Only an app that knows control by hand says if it is on. */
   control?: boolean
   /** Whether agents may ask for programs; an older app does not say. */
@@ -122,8 +123,12 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     socket.on('error', () => {})
   }
 
+  /** Whole screens are in a list of their own, so that nothing for agents finds them. `personal`: a person at a page asks. */
+  const shared = (l: Live | undefined, window: string, personal: boolean): l is Live => l !== undefined && (l.windows.some((w) => w.id === window) || (personal && l.screens.some((s) => s.id === window)))
+
   const state = (l: Live | undefined, window: string) => {
     const w = l?.windows.find((x) => x.id === window)
+    if (l?.screens.some((s) => s.id === window)) return l.dark.has(window) ? 'none' : 'waiting'
     return !w ? 'closed' : w.minimized ? 'minimized' : l?.dark.has(window) ? 'none' : 'waiting'
   }
 
@@ -151,12 +156,15 @@ export function createComputers(store: Store, now: () => number = Date.now) {
         if (typeof w?.id !== 'string' || !WINDOW_ID.test(w.id)) throw new Error('window id')
         return { id: w.id, title: words(w.title, 300), app: words(w.app, 100), minimized: w.minimized === true, ...(typeof w.parent === 'string' && WINDOW_ID.test(w.parent) ? { parent: w.parent } : {}), ...(words(w.asked, 100) ? { asked: words(w.asked, 100) } : {}) }
       })
+      const screens = m.screens ?? []
+      if (!Array.isArray(screens) || screens.length > MAX_SCREENS || screens.some((s) => !WINDOW_ID.test(String(s?.id)))) throw new Error('screens')
+      l.screens = screens.map((s: Record<string, unknown>) => ({ id: String(s.id), title: words(s.title, 100) || 'Whole screen' }))
       l.acts = m.acts === true
       l.steps = m.steps === true
       l.zoom = m.zoom === true
       if (typeof m.control === 'boolean') l.control = m.control
       if (typeof m.apps === 'boolean') l.apps = m.apps
-      letGo(l, (window) => l.windows.some((w) => w.id === window))
+      letGo(l, (window) => shared(l, window, true))
       for (const [window, viewers] of l.viewers) if (state(l, window) === 'minimized') for (const v of viewers) say(v.socket, { type: 'state', state: 'minimized' })
       return
     }
@@ -286,7 +294,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     async list(owner: string) {
       return (await load()).filter((c) => c.owner === owner).map((c) => {
         const l = live.get(c.id)
-        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], ...(l?.control === undefined ? {} : { control: l.control }), ...(l?.apps === undefined ? {} : { apps: l.apps }), created_at: c.createdAt }
+        return { id: c.id, object: 'computer', name: c.name, connected: l !== undefined, windows: l?.windows ?? [], ...(l?.screens.length ? { screens: l.screens } : {}), ...(l?.control === undefined ? {} : { control: l.control }), ...(l?.apps === undefined ? {} : { apps: l.apps }), created_at: c.createdAt }
       })
     },
     /** The program of a shared window; of a dialog, that of the window it came from. */
@@ -313,6 +321,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!l) return
       l.stops += 1
       l.windows = []
+      l.screens = []
       letGo(l, () => false)
       giveUp(l, STOPPED)
       say(l.socket, { type: 'stop', stops: l.stops })
@@ -342,7 +351,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       if (!record) return false
       sockets.handleUpgrade(req, socket, head, (ws) => {
         live.get(record.id)?.socket.close(4002, 'connected again')
-        const l: Live = { socket: ws, windows: [], viewers: new Map(), video: new Map(), dark: new Set(), stops: 0, acts: false, steps: false, zoom: false, asks: new Map(), controllers: new Map() }
+        const l: Live = { socket: ws, windows: [], screens: [], viewers: new Map(), video: new Map(), dark: new Set(), stops: 0, acts: false, steps: false, zoom: false, asks: new Map(), controllers: new Map() }
         live.set(record.id, l)
         alive(ws)
         ws.on('close', () => {
@@ -364,11 +373,11 @@ export function createComputers(store: Store, now: () => number = Date.now) {
       })
       return true
     },
-    /** One window, live. */
-    async watch(owner: string, id: string, window: string, req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    /** One window, live. A whole screen only for a person (`personal`); its picture is sealed for a browser they allowed there. */
+    async watch(owner: string, id: string, window: string, personal: boolean, req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
       await mine(owner, id)
       const l = live.get(id)
-      if (!l?.windows.some((w) => w.id === window)) throw new ComputerNotFound('window not found')
+      if (!shared(l, window, personal)) throw new ComputerNotFound('window not found')
       viewerSockets.handleUpgrade(req, socket, head, (ws) => {
         alive(ws)
         const viewer: Viewer = { socket: ws, whole: false }
@@ -391,7 +400,7 @@ export function createComputers(store: Store, now: () => number = Date.now) {
     async control(owner: string, id: string, window: string, req: http.IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
       await mine(owner, id)
       const l = live.get(id)
-      if (!l?.windows.some((w) => w.id === window)) throw new ComputerNotFound('window not found')
+      if (!shared(l, window, true)) throw new ComputerNotFound('window not found')
       if (l.control === undefined) throw new NotDone('Agentry Link on that computer is too old for this. Install the new one.')
       if (l.controllers.size >= MAX_CONTROLLERS) throw new NotDone('Too many pages want to control this computer.')
       controlSockets.handleUpgrade(req, socket, head, (ws) => {

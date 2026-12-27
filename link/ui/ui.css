@@ -60,3 +60,6 @@ li small.warning { color: var(--bad); }
 .controlled { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 0 6px 0 14px; background: #b43c14; color: #fff; font-weight: 600; user-select: none; overflow: hidden; }
 .controlled button { background: #fff; color: #7d2408; border: 0; padding: 4px 14px; font-weight: 600; }
 .controlled button:hover:not(:disabled) { background: #ffe6dc; }
+h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+#screens { flex: none; min-height: 0; }
+#displays .small { margin: 6px 0 0; }
