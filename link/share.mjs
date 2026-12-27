@@ -170,7 +170,7 @@ export async function createSharing({
   let controlled
   const hands = side.hands
   const control = !hands ? NO_CONTROL : createControl({
-    key: makeKey(), on: () => mayControl, target: (id) => displays.target(id) ?? shares.target(id), ask, hands, keyOf: displays.keyOf,
+    key: makeKey(), on: () => mayControl, target: (id) => displays.target(id) ?? shares.target(id), ask: (q) => ask(q), hands, keyOf: displays.keyOf,
     // The picture begins when a browser is allowed, and ends with it.
     onSee(id) { if (control.sees(id)) watching.watch(id); else watching.unwatch(id) },
     hold: (on) => acting.hold(on, shares.list().map((w) => w.id)),
