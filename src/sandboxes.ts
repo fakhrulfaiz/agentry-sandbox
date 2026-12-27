@@ -208,6 +208,8 @@ export interface SandboxService {
   snapshotOwnerOf(snapId: string): Promise<string | undefined>
   /** What a sandbox reached through the egress proxy, newest first; `group: 'host'` sums it up per host. `logged` is false unless the sandbox is on "only these sites". Times are ISO strings. */
   networkLog(owner: string, id: string, opts: { limit: number; since?: number; group?: 'host' }): Promise<{ logged: boolean; data: Record<string, unknown>[] }>
+  /** Has an agent ready for this sandbox on its place's machine; `undefined` where a place shares none. */
+  prepareBrain(owner: string, id: string, brain: { id: string; version: string }): Promise<string | undefined>
   /** Changes a sandbox's network mode / allowed sites and reapplies it to a running sandbox. */
   setNetwork(owner: string, id: string, input: { network?: NetworkMode; allowedSites?: string[] }): Promise<SandboxRecord>
   /** A template's list of allowed sites changed: sandboxes made from it that are on "only these sites" take the new list now. */
@@ -1130,6 +1132,12 @@ export function createSandboxService(deps: {
         else hosts.set(e.host, { host: e.host, count: 1, last_at: new Date(e.at).toISOString(), allowed: e.allowed })
       }
       return { logged, data: [...hosts.values()].slice(0, limit) }
+    },
+
+    async prepareBrain(owner, id, brain) {
+      const r = await load(owner, id)
+      // A full VM has disks of its own and none of the machine's volumes.
+      return r.template.isolation === 'vm' ? undefined : placeOf(r).driver.prepareBrain?.(brain.id, brain.version)
     },
 
     async setNetwork(owner, id, input) {

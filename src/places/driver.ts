@@ -94,6 +94,8 @@ export interface Driver {
    * tar rooted at `dsh/`. With `layer`, `tar` is that layer of the runtime image as the registry has it (packed, rooted at `/`).
    */
   dshRuntime?(): Promise<{ arch: string; tar: () => Promise<Buffer>; layer?: () => Promise<Layer> } | null>
+  /** Has an agent (`brains.ts`) ready on this place's machine for all its sandboxes; answers with its path in a sandbox. Absent: the place shares none. */
+  prepareBrain?(id: string, version: string): Promise<string>
   /** What an image ships, when the driver can tell (`undefined` for an unknown or unlabelled image). Never throws. */
   describeImage?(image: string): Promise<ImageInfo | undefined>
   /** Machine made AND envd reachable; not provisioned. Cleans up after itself when it fails. */

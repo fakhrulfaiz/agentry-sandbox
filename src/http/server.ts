@@ -21,6 +21,7 @@ import { networkModeOf } from '../backends/network-mode.ts'
 import type { GpuInfo, PlaceRecord, Progress, SandboxRecord, SnapshotLevel, SnapshotRecord, Store, TemplateRecord, TemplateSpec } from '../store/types.ts'
 import { createActivity, DID, described, describedTool } from '../activity.ts'
 import { handleMcp } from '../mcp/handler.ts'
+import { isBrain } from '../places/brains.ts'
 import { createOwnerKeys, keyToWire, LOOKS, mayWindow, refused as refusedBy, type KeyLimits } from './owner-keys.ts'
 import { createPage } from './page.ts'
 import { createPictures } from './picture.ts'
@@ -305,6 +306,7 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/sandboxes/{id}' },
   { method: 'DELETE', openapi: '/v1/sandboxes/{id}' },
   { method: 'GET', openapi: '/v1/sandboxes/{id}/network-log' },
+  { method: 'POST', openapi: '/v1/sandboxes/{id}/brain' },
   { method: 'PUT', openapi: '/v1/sandboxes/{id}/network' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/start' },
   { method: 'POST', openapi: '/v1/sandboxes/{id}/stop' },
@@ -875,6 +877,10 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
         const { on } = await ctx.body()
         if (typeof on !== 'boolean') throw invalid('on must be true or false')
         return { status: 200, body: wire(await service.keepRunning(ctx.owner, id, on)) }
+      } else if (method === 'POST' && action === 'brain' && rest.length === 0) {
+        const b = await ctx.body()
+        if (!isBrain(b.id, b.version)) throw invalid('send id (claude-code) and version (such as 2.1.332)')
+        return { status: 200, body: { object: 'brain', path: await service.prepareBrain(ctx.owner, id, { id: b.id as string, version: b.version as string }) ?? null } }
       } else if (method === 'PUT' && action === 'desktop-browser' && rest.length === 0) {
         const b = await ctx.body()
         if (b.browser !== undefined && (typeof b.browser !== 'string' || !(DESKTOP_BROWSERS as readonly string[]).includes(b.browser))) throw invalid(`browser must be one of ${DESKTOP_BROWSERS.join(', ')}`)

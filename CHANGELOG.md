@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-27: **Claude Code is downloaded once for a machine, not in every sandbox.** `POST /v1/sandboxes/{id}/brain` gets it from its maker at first use into the volume `agentry-brains`, which new Docker sandboxes see read-only at `/opt/agentry/brains`. The two newest versions stay. A full VM, a hosted place and a sandbox made before this still download their own. See [`docs/how-it-works.md`](docs/how-it-works.md#agents-shared-by-sandboxes).
 - 2026-12-27: **Fix: Agentry Link 0.2.4 types into programs built with winit, such as GridCraft.** They drop letters that come without a real key press, so nothing was typed and Link said "Done". Now it looks after the first word; when nothing changed, it brings the window to the front and presses real keys, or says that it may not. 125 cells in GridCraft: all right, in about 10 seconds. Typing by hand from the page uses real keys too.
 - 2026-12-27: **Linux: live video of a shared window**, on GNOME 45 and newer, also 50 (Agentry Link 0.1.5). GNOME asks the person which window, through its screen sharing question; nothing is captured while nobody watches, and a Cancel is not asked again. Control by hand from the page is still only on Windows. The `.rpm` needs GStreamer's PipeWire part and `python3-gobject`, which Fedora's desktop has. See [`docs/computers.md`](docs/computers.md#live-video-on-linux).
 - 2026-12-26: Fix: a window of a Linux computer said "Connecting" for ever. The page says now that there is no live picture of it.

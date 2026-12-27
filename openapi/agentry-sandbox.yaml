@@ -158,6 +158,36 @@ paths:
       responses:
         "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/sandboxes/{id}/brain:
+    parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
+    post:
+      summary: Have an agent ready for a sandbox
+      description: >-
+        Downloads an agent such as Claude Code once for the machine the sandbox is on, and shares it read-only with its
+        sandboxes. The first call waits for the download. `path` is null where that is not possible (a full VM, a hosted
+        place); a sandbox made before 0.7.0 does not have the shared folder, so look whether the file is there.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, version]
+              properties:
+                id: { type: string, enum: [claude-code] }
+                version: { type: string, example: 2.1.332 }
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { enum: [brain] }
+                  path: { type: [string, "null"], description: The program inside the sandbox. }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/sandboxes/{id}/network-log:
     parameters: [{ $ref: "#/components/parameters/Id" }, { $ref: "#/components/parameters/Owner" }]
     get:

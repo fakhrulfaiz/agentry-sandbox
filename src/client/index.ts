@@ -173,6 +173,8 @@ export interface SandboxApi {
   restore(id: string, snapId: string): Promise<WireSandbox>
   /** What a "only these sites" sandbox reached, newest first (`group: 'host'` sums it up per host). */
   networkLog(id: string, opts?: { limit?: number; since?: number; group?: 'host' }): Promise<WireNetworkLog>
+  /** Has an agent (`claude-code`) in this version ready for the sandbox, downloaded once for its machine; `path` is null where that is not possible. */
+  prepareBrain(id: string, brain: { id: string; version: string }): Promise<{ path: string | null }>
   /** Records the desktop's own choice: `browser` (`chromium`, `chrome`, `edge` or `brave`) and/or the extra `firefox` app; it applies at the next start, and only what the admin allows. */
   desktopBrowser(id: string, choice: { browser?: 'chromium' | 'chrome' | 'edge' | 'brave'; firefox?: boolean }): Promise<WireSandbox>
   /** The person's own computers, and the windows they share from each. */
@@ -234,6 +236,7 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     deleteSnapshot: (snapId) => call('DELETE', `/v1/snapshots/${seg(snapId)}`),
     restore: (id, snapId) => call('POST', `/v1/sandboxes/${seg(id)}/restore`, { snapshot: snapId }),
     networkLog: (id, o = {}) => call('GET', `/v1/sandboxes/${seg(id)}/network-log${o.limit !== undefined || o.since !== undefined || o.group ? `?${new URLSearchParams({ ...(o.limit !== undefined ? { limit: String(o.limit) } : {}), ...(o.since !== undefined ? { since: String(o.since) } : {}), ...(o.group ? { group: o.group } : {}) }).toString()}` : ''}`),
+    prepareBrain: (id, brain) => call('POST', `/v1/sandboxes/${seg(id)}/brain`, brain),
     desktopBrowser: (id, choice) => call('PUT', `/v1/sandboxes/${seg(id)}/desktop-browser`, choice),
     computers: async () => (await call<{ data: WireComputer[] }>('GET', '/v1/computers')).data,
     act: (computer, window, action) => call('POST', `/v1/computers/${seg(computer)}/windows/${seg(window)}/act`, action),

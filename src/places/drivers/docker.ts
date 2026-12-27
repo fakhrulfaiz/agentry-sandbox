@@ -16,6 +16,7 @@ import { networkModeOf, NO_KVM_MESSAGE, runtimeFor } from '../../backends/networ
 import { parseNvidiaSmi } from '../gpus.ts'
 import { createEnsureImage, type EnsureImage } from '../images.ts'
 import type { Driver, Handle, ImageInfo, NetworkGuard, StartContext } from '../driver.ts'
+import { BRAINS_PATH, BRAINS_VOLUME, createBrains } from '../brains.ts'
 import { createVmParts } from './docker-vm.ts'
 import { cacheKey, cacheTag, CACHE_REPO, LABEL_BASE, LABEL_KEY, pruneList, type CacheImage } from '../template-cache.ts'
 
@@ -347,6 +348,8 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
     }
   }
 
+  const brains = createBrains({ client, image: config.defaultImage, ensure: ensureImage, logs: demux })
+
   const labels = (id: string, owner: string) => ({ 'agentry.managed': 'true', 'agentry.sandbox.id': id, 'agentry.sandbox.owner': owner })
 
   /** Creates and boots the container on `volume`. A failure removes the container (and the volume when `ownsVolume`). */
@@ -390,7 +393,7 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
         Memory: memory,
         Runtime: runtimeFor(spec, config.runtime),
         NetworkMode: net,
-        Mounts: [{ Type: 'volume', Source: volume, Target: workspaceOf(spec) }, ...(profileVolume ? [{ Type: 'volume' as const, Source: profileVolume, Target: PROFILES_PATH }] : [])],
+        Mounts: [{ Type: 'volume', Source: volume, Target: workspaceOf(spec) }, ...(profileVolume ? [{ Type: 'volume' as const, Source: profileVolume, Target: PROFILES_PATH }] : []), { Type: 'volume' as const, Source: BRAINS_VOLUME, Target: BRAINS_PATH, ReadOnly: true }],
         ...(gpuIds.length > 0 ? { DeviceRequests: [{ Driver: 'nvidia', DeviceIDs: gpuIds, Capabilities: [['gpu', 'utility', 'compute']] }] } : {}),
         ...published,
       },
@@ -508,6 +511,8 @@ export function createDockerDriver(config: SandboxConfig, network: NetworkGuard,
       const arch = ((await client.version()) as { Arch?: string }).Arch ?? ''
       return { arch, tar: () => treeArchive(client, image, '/opt/agentry/dsh', ensureImage) }
     },
+
+    prepareBrain: (id, version) => brains.prepare(id, version),
 
     async describeImage(image) {
       try {
