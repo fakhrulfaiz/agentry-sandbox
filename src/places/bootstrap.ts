@@ -40,12 +40,17 @@ export interface BootstrapOptions {
   progress?: (p: ProgressUpdate) => void
 }
 
+/** A package server that says nothing for 20 seconds is given up, after two more tries. */
+const APT = 'apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=2'
+/** One step of the setup, such as all packages or one setup command. */
+const STEP_MS = 600_000
+
 /** The script that makes `agent` (uid 1000) with passwordless sudo, on Debian-like or Alpine images, and owns the workspace. */
 const ensureAgent = (WORKSPACE: string) => `
 set -e
 if command -v apt-get >/dev/null 2>&1; then PM=apt; elif command -v apk >/dev/null 2>&1; then PM=apk; else PM=none; fi
 if ! command -v sudo >/dev/null 2>&1; then
-  if [ "$PM" = apt ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo >/dev/null
+  if [ "$PM" = apt ]; then ${APT} update -qq && DEBIAN_FRONTEND=noninteractive ${APT} install -y -qq sudo >/dev/null
   elif [ "$PM" = apk ]; then apk add --no-cache -q sudo
   fi
 fi
@@ -64,7 +69,7 @@ chown ${AGENT}: ${sq(WORKSPACE)}
 function installScript(packages: string[]): string {
   const list = packages.map(sq).join(' ')
   return `set -e
-if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${list} >/dev/null
+if command -v apt-get >/dev/null 2>&1; then ${APT} update -qq && DEBIAN_FRONTEND=noninteractive ${APT} install -y -qq ${list} >/dev/null
 elif command -v apk >/dev/null 2>&1; then apk add --no-cache -q ${list}
 else echo "no supported package manager (apt-get or apk) in this image" >&2; exit 1; fi`
 }
@@ -115,7 +120,11 @@ export async function bootstrap(driver: Driver, id: string, handle: Handle, spec
     const must = async (user: string, script: string, what: string, cwd?: string) => {
       // The workspace, where commands start otherwise, may not be there before root's first step made it.
       const at = cwd ?? (user === 'root' ? '/' : undefined)
-      const r = await runInEnvd(envd, user, script, { ...(at ? { cwd: at } : {}), ...(spec.env ? { env: spec.env } : {}) })
+      const began = Date.now()
+      const r = await runInEnvd(envd, user, script, { ...(at ? { cwd: at } : {}), ...(spec.env ? { env: spec.env } : {}), timeoutMs: STEP_MS }).catch((e: unknown) => {
+        if (Date.now() - began < STEP_MS) throw e
+        throw new Error(`${what} took longer than ${String(STEP_MS / 60_000)} minutes and was stopped. Is the network slow, or does the command wait for something?`)
+      })
       if (r.code !== 0) throw new Error(`${what} failed (exit ${String(r.code)}): ${(r.stderr || r.stdout).trim().slice(-500)}`)
     }
     const report = opts.progress ?? (() => {})

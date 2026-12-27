@@ -97,6 +97,8 @@ const classOf = (handle) => {
 /** Is this window the shared one, or something that it opened, such as its menu or a list? */
 function belongs(handle, w) {
   const root = Number(GetAncestor(handle, ROOT)) || handle
+  // On a whole screen all windows count, but never those of this app: there the person at the computer decides.
+  if (w.screen) return pidOf(root) !== process.pid
   let up = root
   for (let i = 0; up && i < 10; i++) {
     if (up === w.handle) return true
@@ -162,6 +164,7 @@ export function createHands({ usedSince = () => undefined } = {}) {
     /** Brings the window to the front. False when Windows does not let us. */
     front(w) {
       if (belongs(Number(GetForegroundWindow()), w)) return true
+      if (w.screen) return false
       SetForegroundWindow(w.handle)
       if (belongs(Number(GetForegroundWindow()), w)) return true
       // Windows allows it to the program that sent the last input, also when that did nothing.

@@ -298,6 +298,8 @@ export const ROUTES: Route[] = [
   { method: 'GET', openapi: '/v1/computers/socket' },
   { method: 'DELETE', openapi: '/v1/computers/{id}' },
   { method: 'POST', openapi: '/v1/computers/{id}/stop' },
+  { method: 'GET', openapi: '/v1/computers/{id}/apps' },
+  { method: 'POST', openapi: '/v1/computers/{id}/apps' },
   { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/live' },
   { method: 'GET', openapi: '/v1/computers/{id}/windows/{window}/control' },
   { method: 'POST', openapi: '/v1/computers/{id}/windows/{window}/act' },
@@ -806,7 +808,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       return { status: 200, body: list(found.map(({ owner: _o, at, ...e }) => ({ ...e, object: 'activity', at: sec(at) }))) }
     }
     if (a === 'computers') {
-      if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map((c) => ({ ...c, windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
+      if (!id && method === 'GET') return { status: 200, body: list((await computers.list(ctx.owner)).map(({ screens, ...c }) => ({ ...c, ...(screens && ctx.service ? { screens } : {}), windows: c.windows.filter((w) => mayWindow(ctx.may, computers.programOf(c.id, w.id) ?? w.app)) }))) }
       if (id === 'codes' && !action && method === 'POST') {
         const { code, expiresAt } = computers.newCode(ctx.owner)
         return { status: 201, body: { object: 'computer.code', code, expires_at: sec(expiresAt), address: config.publicUrl } }
@@ -818,6 +820,15 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
       if (id && action === 'stop' && rest.length === 0 && method === 'POST') {
         await computers.stop(ctx.owner, id)
         return { status: 204 }
+      }
+      if (id && action === 'apps' && rest.length === 0 && (method === 'GET' || method === 'POST')) {
+        const apps = (await computers.apps(ctx.owner, id)).filter((x) => mayWindow(ctx.may, x.app))
+        if (method === 'GET') return { status: 200, body: list(apps.map((x) => ({ object: 'computer.app', ...x }))) }
+        const { app } = await ctx.body()
+        if (typeof app !== 'string' || !app.trim() || app.length > 100) throw new HttpError(400, 'invalid_request', 'app must be the name of a program')
+        if (ctx.may?.apps && !apps.some((x) => x.name.toLowerCase() === app.trim().toLowerCase())) throw new HttpError(403, 'forbidden', 'This key is not for that program.')
+        // Only Agentry, with the service's own key, may say that it asked; everybody else is asked about on that computer.
+        return { status: 200, body: list(await computers.openApp(ctx.owner, id, app.trim(), ctx.service && ctx.req.headers['x-agentry-asked'] === 'yes')) }
       }
       if (id && action === 'windows' && rest.length === 2 && rest[1] === 'act' && method === 'POST') {
         const { do: what, ...given } = await ctx.body()
@@ -1152,7 +1163,7 @@ export function createServer(deps: { config: SandboxConfig; service: SandboxServ
           if (no) return rejectUpgrade(socket, 403, 'forbidden', no)
           if (!mayWindow(may, computers.programOf(view[1]!, view[2]!) ?? '')) throw new ComputerNotFound('window not found')
           guests.add(socket, by)
-          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, req, socket, head))
+          if (!hands) return void (await computers.watch(owner, view[1]!, view[2]!, cookie || whole === true, req, socket, head))
           const on = computers.nameOf(owner, view[1]!, view[2]!)
           await computers.control(owner, view[1]!, view[2]!, req, socket, head)
           activity.add({ owner, by: name, via: cookie ? 'page' : 'api', did: 'Asked for control by hand', ...(on ? { on } : {}) })

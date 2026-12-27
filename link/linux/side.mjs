@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createAllowed } from './allowed.mjs'
 import { createDesktop, idleFor, isTerminal } from './desktop.mjs'
+import { programs } from './programs.mjs'
 import { createStopKey, onStopKey, STOP_KEY } from './stop-key.mjs'
 import { createLimitedDesktop, createPartsOnly, windowsOf } from './limited.mjs'
 
@@ -64,6 +65,7 @@ export async function linuxSide({ newDriver, home }) {
   const refresh = () => desktop.refresh().catch(() => { desktop.lost() })
   return {
     look: desktop.look, refresh, idleFor, leaves, limited, pictures: !limited, mayFront: !limited,
+    apps: programs(() => desktop),
     // Linux does not say when the clipboard changes, so what an agent copied cannot be told from what the person did.
     clipboard: () => undefined,
     dialogs: (shared, id) => otherWindows(desktop, shared, id),

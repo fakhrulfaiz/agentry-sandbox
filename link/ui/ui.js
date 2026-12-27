@@ -31,8 +31,34 @@ function row(w) {
   if (w.controlled) label.append(Object.assign(document.createElement('em'), { textContent: 'Controlled from the page' }))
   else if (w.used) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent is using it' }))
   else if (w.watched) label.append(Object.assign(document.createElement('em'), { textContent: 'Being watched' }))
+  else if (w.asked && !w.parent) label.append(Object.assign(document.createElement('em'), { textContent: 'An agent asked for it' }))
   li.append(label)
   return li
+}
+
+let screensDrawn = ''
+function drawDisplays() {
+  const all = (state.displays ?? []).map((d) => ({ ...d, watched: state.watched.includes(d.id), controlled: d.id !== undefined && state.controlled === d.id }))
+  at('displays').hidden = all.length === 0
+  const next = JSON.stringify(all)
+  if (next === screensDrawn) return
+  screensDrawn = next
+  const focused = document.activeElement?.dataset?.display
+  at('screens').replaceChildren(...all.map((d) => {
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: d.id !== undefined })
+    box.dataset.display = d.display
+    box.onchange = () => void link.display(d.display, box.checked)
+    const words = document.createElement('span')
+    words.append(Object.assign(document.createElement('b'), { textContent: d.title }), Object.assign(document.createElement('small'), { textContent: d.detail }))
+    const label = document.createElement('label')
+    label.append(box, document.createElement('i'), words)
+    const now = d.controlled ? 'Controlled from the page' : d.watched ? 'Being watched' : ''
+    if (now) label.append(Object.assign(document.createElement('em'), { textContent: now }))
+    const li = document.createElement('li')
+    li.append(label)
+    return li
+  }))
+  if (focused) document.querySelector(`[data-display="${focused}"]`)?.focus()
 }
 
 function draw() {
@@ -43,7 +69,7 @@ function draw() {
   at('limited').hidden = !state.limited
   at('keys').hidden = state.keys !== false
   // What this system does not have is not shown.
-  for (const id of ['front', 'control']) at(id).closest('label').hidden = state[id] === undefined
+  for (const id of ['front', 'control', 'apps']) at(id).closest('label').hidden = state[id] === undefined
   at('linked').hidden = !at('connect').hidden
   at('update').hidden = !state.update
   at('version').textContent = state.update ? `Version ${state.update} is ready` : ''
@@ -60,9 +86,11 @@ function draw() {
   at('stop-key').textContent = `Add the shortcut ${state.stopKeys} to stop agents`
   // On Linux a program cannot take a key for itself.
   if (state.stopKeys) at('stop').removeAttribute('title')
-  at('stop').disabled = state.shared.length === 0
+  at('stop').disabled = state.shared.length === 0 && !state.displays?.some((d) => d.id)
   at('front').checked = state.front === true
   at('paste').checked = state.paste
+  drawDisplays()
+  at('apps').checked = state.apps === true
   at('control').checked = state.control === true
   const lines = JSON.stringify(state.did)
   if (lines !== logged) {
@@ -85,6 +113,7 @@ function draw() {
 
 async function look() {
   if (!document.hidden && !at('linked').hidden) {
+    void link.displays()
     open = (await link.windows().catch(() => open)).sort((a, b) => a.app.localeCompare(b.app) || a.handle - b.handle)
     draw()
   }
@@ -108,6 +137,7 @@ at('stop-key').onclick = () => void link.stopKey()
 at('resume').onclick = () => void link.resume()
 at('front').onchange = () => void link.front(at('front').checked)
 at('control').onchange = () => void link.control(at('control').checked)
+at('apps').onchange = () => void link.apps(at('apps').checked)
 at('paste').onchange = () => void link.paste(at('paste').checked)
 link.onState((next) => {
   state = next

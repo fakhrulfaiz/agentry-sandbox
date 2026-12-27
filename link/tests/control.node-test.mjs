@@ -6,10 +6,10 @@ import { makeKey, pageSide } from '../sealed.mjs'
 const tick = () => new Promise((r) => setTimeout(r, 15))
 /** The app with a window W of 1000x500 at 100,100, hands that note what they do, and a page that speaks to it. */
 function setUp() {
-  const s = { on: true, time: 1_000_000, open: true, under: true, front: true, person: false, yes: true, asked: [], did: [], said: new Map(), ended: [], held: [], states: [], looks: [] }
+  const s = { on: true, time: 1_000_000, open: true, under: true, front: true, person: false, yes: true, asked: [], did: [], said: new Map(), ended: [], held: [], states: [], looks: [], seen: [] }
   const note = (name) => (...a) => { s.did.push([name, ...a]) }
   s.control = createControl({
-    key: makeKey(), on: () => s.on, target: (w) => (s.open && /^W/.test(w) ? { handle: 1, pid: 2, title: 'budget', app: 'EXCEL.EXE', minimized: false } : undefined),
+    key: makeKey(), on: () => s.on, target: (w) => (s.open && /^W/.test(w) ? { handle: 1, pid: 2, title: 'budget', app: 'EXCEL.EXE', minimized: false } : s.open && w === 'S' ? { handle: 0, pid: 0, title: 'Whole screen', app: '', minimized: false, screen: { x: 0, y: 0, width: 2000, height: 1000 } } : undefined), keyOf: () => 'the key', onSee: (w) => s.seen.push([w, s.control.sees(w)]),
     ask: async (q) => { s.asked.push(q); return typeof s.yes === 'function' ? s.yes(q) : s.yes }, hold: async (on) => { s.held.push(on) },
     hands: { start() {}, person: () => s.person, frame: () => ({ x: 100, y: 100, width: 1000, height: 500 }), under: () => s.under, front: () => s.front, move: note('move'), down: note('down'), wheel: note('wheel'), text: note('text'), key: note('key'), letGo: note('letGo') },
     say: (view, data) => s.said.set(view, [...(s.said.get(view) ?? []), data]), end: (view) => s.ended.push(view), onChange: (now, why) => s.states.push(now ? now.window : why),
@@ -168,4 +168,34 @@ test('one person at a time, and every way to end lets go of all', async () => {
   // And after a refusal nobody can go on asking.
   await s.page('e', key)
   assert.equal(s.asked.length, 2)
+})
+
+test('a whole screen is seen only by a browser the person allowed for that, and controlled only with the switch', async () => {
+  const s = setUp()
+  const key = await makeKey()
+  await s.page('w', key)
+  s.control.gone('w')
+  s.on = false
+  s.yes = false
+  const no = await s.page('no', key, 'S')
+  assert.deepEqual([s.asked.length, s.asked[1].screen, no.last(), s.control.sees('S')], [2, true, { t: 'no', why: 'refused' }, false])
+  s.time += 120_000
+  s.yes = true
+  const a = await s.page('a', key, 'S')
+  assert.deepEqual([await a.open(a.last()), s.control.sees('S'), s.seen.at(-1)], [{ k: 'see', key: 'the key' }, true, ['S', true]])
+  await a.does(click)
+  assert.deepEqual(s.did.filter(([what]) => what === 'down'), [])
+  await a.does({ k: 'take' })
+  await tick()
+  assert.deepEqual(await a.open(a.last()), { k: 'off', why: 'off' })
+  s.on = true
+  await a.does({ k: 'take' })
+  await tick()
+  assert.deepEqual(await a.open(a.last()), { k: 'on' })
+  await a.does({ ...click, w: 2000, h: 1000 })
+  assert.deepEqual(s.did.at(-2), ['move', { x: 1000, y: 500 }])
+  await a.does({ k: 'back' })
+  assert.equal(s.control.sees('S'), true)
+  s.control.close('S')
+  assert.deepEqual([s.control.sees('S'), s.seen.at(-1), s.ended.at(-1), a.last()], [false, ['S', false], 'a', { t: 'no', why: 'closed' }])
 })

@@ -2,15 +2,23 @@
  * Windows of the person's own computer, for agents that come in through `/mcp`. The person ticks them in the app
  * Agentry Link; the app does each action and refuses what is not ticked (`src/computers.ts` only passes it on).
  */
-import type { SandboxApi } from '../client/index.ts'
+import type { SandboxApi, WireComputer } from '../client/index.ts'
 import type { Action } from '../computers.ts'
 import { schema, Shown, str, type Args, type Tool } from './tool.ts'
 
-const NONE = 'There is no such shared window. Call computer_list. Only the person can share one, in Agentry Link on their computer.'
+const NONE = 'There is no such shared window. Call computer_list. Ask for its program with computer_app, or ask the person to tick it in Agentry Link.'
 const WINDOW = { window: { type: 'string', description: 'The id of the window (win_...), from computer_list.' } }
 const PART = { type: 'integer', minimum: 0, description: 'The number of a part, from the last computer_read of this window. Better than a position.' }
 const PICTURE = { picture: { type: 'boolean', description: 'false: only words, which is faster. Use it for each action in the middle of a job, and look at the picture of the last one.' } }
 const px = (description: string) => ({ type: 'integer', minimum: 0, description })
+
+/** The computer an agent means: by its name, or the only one there is. */
+function computerFor(all: WireComputer[], name: string | undefined): WireComputer {
+  const there = all.filter((c) => c.connected)
+  const found = name ? there.filter((c) => c.name.toLowerCase() === name.toLowerCase()) : there.length > 1 ? there.filter((c) => c.apps) : there
+  if (found.length === 1) return found[0]!
+  throw new Error(there.length === 0 ? 'No computer is connected.' : `Say which computer: ${there.map((c) => c.name).join(', ')}.`)
+}
 
 async function act(api: SandboxApi, { window, ...args }: Args, what: Action): Promise<Shown | string> {
   const id = str(window)
@@ -37,10 +45,21 @@ export const COMPUTER_TOOLS: Tool[] = [
     description: "List the person's own computers and the windows they share from each. Call this first when they say \"my computer\", \"my laptop\", \"my desktop\", \"my PC\", \"my screen\", \"my window\" or \"my Excel\". This is their real computer, not a sandbox: without such words use a sandbox desktop. A window with `belongs_to` is a dialog of that window.",
     inputSchema: schema({}),
     run: async (api) => {
-      const computers = (await api.computers()).map((c) => ({ name: c.name, connected: c.connected, windows: c.windows.map(({ parent, minimized, ...w }) => ({ ...w, ...(minimized ? { minimized } : {}), ...(parent ? { belongs_to: parent } : {}) })) }))
+      const computers = (await api.computers()).map((c) => ({ name: c.name, connected: c.connected, ...(c.apps ? { may_ask_for_programs: true } : {}), windows: c.windows.map(({ parent, minimized, ...w }) => ({ ...w, ...(minimized ? { minimized } : {}), ...(parent ? { belongs_to: parent } : {}) })) }))
       if (computers.length === 0) return { computers, note: 'No computer is connected. The person connects one on the page, under Computers, with the app Agentry Link.' }
-      if (computers.every((c) => c.windows.length === 0)) return { computers, note: 'No window is shared. Ask the person to tick one in Agentry Link.' }
+      if (computers.every((c) => c.windows.length === 0)) return { computers, note: computers.some((c) => c.may_ask_for_programs) ? 'No window is shared. Ask for the program you need with computer_app.' : 'No window is shared. Ask the person to tick one in Agentry Link.' }
       return { computers }
+    },
+  },
+  {
+    name: 'computer_app',
+    description: "Ask for a program on the person's own computer, such as Excel, when none of its windows is shared: the person is asked, then it opens and its windows are shared. Without app: the names of the programs there. Only where computer_list says may_ask_for_programs.",
+    inputSchema: schema({ app: { type: 'string', maxLength: 100, description: 'Its name, as in the list of programs' }, computer: { type: 'string', maxLength: 100, description: 'The name of the computer, when there is more than one' } }),
+    run: async (api, { app, computer }) => {
+      const c = computerFor(await api.computers(), str(computer))
+      if (!str(app)) return { computer: c.name, programs: (await api.computerApps(c.id)).map((a) => a.name) }
+      const windows = await api.openApp(c.id, str(app)!)
+      return { computer: c.name, windows: windows.map(({ id, title }) => ({ id, title })), note: 'Read a window with computer_read before you use it.' }
     },
   },
   tool('read', "Read a window of the person's own computer: its parts as text, each with a number in brackets, and a picture. Do this first, and again when the window has changed a lot.", { find: { type: 'string', maxLength: 200, description: 'Give only the parts with these words. For a window with very many parts.' } }),

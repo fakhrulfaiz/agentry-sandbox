@@ -36,6 +36,7 @@ export function described(method: string, path: string): { did: string; on?: str
   if (a === 'snapshots' && id && method === 'DELETE') return { did: 'Deleted a snapshot' }
   if (a === 'computers' && id === 'codes') return { did: 'Made a code to connect a computer' }
   if (a === 'computers' && id && method === 'DELETE') return { did: 'Removed a computer' }
+  if (a === 'computers' && action === 'apps' && method === 'POST') return { did: 'Asked for a program on a computer' }
   if (a === 'computers' && action === 'stop') return { did: 'Stopped sharing of a computer' }
   return undefined
 }
@@ -65,6 +66,7 @@ export function describedTool(name: string, args: Record<string, unknown>): { di
     return { did: program ? `Ran ${program}` : 'Ran a command', ...on }
   }
   const did = TOOLS[name] ?? (name.startsWith('desktop_') ? DID[name.slice('desktop_'.length)] : undefined)
+  if (name === 'computer_app') return args.app ? { did: 'Asked for a program on a computer' } : undefined
   return did ? { did, ...on } : undefined
 }
 

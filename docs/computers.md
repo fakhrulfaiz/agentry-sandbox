@@ -22,6 +22,7 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 | Tool | Does |
 |---|---|
 | `computer_list` | Your computers and the ticked windows |
+| `computer_app` | Asks for a program, or lists those there. See [below](#let-agents-ask-for-programs) |
 | `computer_read` | One window: its parts as text, and a picture |
 | `computer_zoom` | A part of the window at full size, for small text. Needs Agentry Link 0.2.2 (0.1.2 on Linux) |
 | `computer_click`, `computer_type`, `computer_key`, `computer_scroll` | One action, then a new picture |
@@ -34,6 +35,21 @@ Claude Code needs the `/mcp` of the service, as for sandboxes ([how to connect i
 - An agent cannot paste what you copied, only what it copied itself. **May paste what you copied** allows it; it could then read a password you copied. [What this does not stop](security.md#your-own-computers).
 - **What was done** in the app lists each action, without the typed text. **Activity** on the page also says with which key.
 - Programs that run as administrator cannot be used.
+
+## Let agents ask for programs
+
+You are not at the laptop, or do not want to open and tick each window? Turn on **Agents may ask for programs** in the app, once. It is off at first. Then say, for example:
+
+> Open Excel on my laptop and make a table of my costs.
+
+- You are asked about each program. In Agentry the question is in the chat, with **Allow** for this chat or **Always allow**. An agent that comes another way, such as Claude Code with an access key, is asked about on the laptop.
+- The program opens if it is not open yet, and **all its windows** are shared, also those with your own work, and new ones that open later. Nothing else is.
+- Browsers, mail and chat programs have no "Always allow": they are asked about in each chat, because they are signed in as you.
+- Known terminals, code editors, system tools, remote control programs and password managers are refused. A list cannot know every such program, so read the name before you allow one.
+- Sharing ends when you untick one of its windows, press **Stop sharing**, restart the app, or when no agent used the program for an hour.
+- Some programs of the Microsoft Store, such as Calculator and Settings, cannot be asked for.
+
+It needs Agentry Link 0.3.0 (0.2.0 on Linux, where you type `a`).
 
 ## Control a window yourself
 
@@ -50,6 +66,19 @@ Your mouse and keyboard now work in that window, with the real mouse of the lapt
 - A dialog, such as "Save as", is a window of its own. Its button appears at the top; press it to go on there.
 - The Windows key, Alt+Tab, Ctrl+Esc and Ctrl+Alt with another key are refused. The browser keeps some keys for itself, such as Ctrl+W.
 - The page must be open at an `https` address, or at `http://127.0.0.1` on the service's own computer.
+
+## See your whole screen
+
+Only for you, never for agents. In Agentry Link on Windows, tick a display under **Your whole screen**. In Agentry, open **Sandboxes**, your computer, and pick the display.
+
+- The first time, a question on the computer shows a number. Allow it only when your browser shows the same one. A browser is remembered for 12 hours, or until Agentry Link closes.
+- A border is around the display while you watch it.
+- **Take control** also needs "May be controlled from the page". The windows of Agentry Link itself take no clicks from the page.
+- It ends when you untick it, press **Stop sharing**, lock the computer, close Agentry Link, or after an hour in which nobody watched.
+- The picture is encrypted between that computer and your browser. The service in between passes it on and cannot see it. A shared window has no such seal: the service can see that one.
+- Agents cannot find it, read it, or act on it.
+
+It needs Agentry Link 0.3.0, and Agentry of the same day. The page of the sandbox service itself does not show it.
 
 ## Stop
 

@@ -39,6 +39,7 @@ export function refused(may: KeyLimits | undefined, method: string, path: string
   if (a !== 'computers') return undefined
   if (may.computers === 'no') return 'This key is not for your own computers.'
   if (id === 'codes' || (id && !action && method === 'DELETE')) return 'This key cannot connect or remove computers.'
+  if (action === 'apps' && may.computers !== 'use') return 'This key may only look at windows, not open programs.'
   if (action === 'windows' && !looks && may.computers !== 'use') return 'This key may only look at windows, not use them.'
   return undefined
 }

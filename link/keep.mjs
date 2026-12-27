@@ -8,12 +8,12 @@ export function createKeep({ dir, safeStorage }) {
   const other = join(dir, 'settings.json')
   /**
    * `front`: a window may come to the front for a moment when it takes a click or key only there.
-   * `paste`: an agent may paste what the person copied.
+   * `paste`: an agent may paste what the person copied. `apps`: an agent may ask for a program.
    */
-  let settings = { front: true, paste: false }
+  let settings = { front: true, paste: false, apps: false }
   try {
-    const { front, paste } = JSON.parse(readFileSync(other, 'utf8'))
-    settings = { front: front !== false, paste: paste === true }
+    const { front, paste, apps } = JSON.parse(readFileSync(other, 'utf8'))
+    settings = { front: front !== false, paste: paste === true, apps: apps === true }
   } catch { /* none yet */ }
   return {
     settings: () => settings,
