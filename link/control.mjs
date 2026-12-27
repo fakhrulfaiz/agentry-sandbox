@@ -31,15 +31,17 @@ const size = (n) => Number.isInteger(n) && n > 0 && n <= 8192
 /**
  * @param {{
  *   key: Promise<CryptoKeyPair>, on(): boolean,
- *   target(window: string): { handle: number, pid: number, title: string, app: string, minimized: boolean } | undefined,
- *   ask(question: { number: string, title: string, app: string, signal: AbortSignal }): Promise<boolean>,
+ *   target(window: string): { handle: number, pid: number, title: string, app: string, minimized: boolean, screen?: { x: number, y: number, width: number, height: number } } | undefined,
+ *   ask(question: { screen: boolean, number: string, title: string, app: string, signal: AbortSignal }): Promise<boolean>,
  *   hold(on: boolean): Promise<void>, hands: ReturnType<typeof import('./hands.mjs').createHands>,
  *   say(view: string, data: object): void, end(view: string): void,
  *   onChange(now: { window: string, handle: number, title: string, app: string } | undefined, why?: string): void,
  *   clock?: () => number, every?: (run: () => void, ms: number) => () => void,
- * }} o `hold` makes agents wait.
+ *   keyOf?(window: string): string | undefined, onSee?(window: string): void,
+ * }} o `hold` makes agents wait. `keyOf`: opens the picture of a whole screen, for a browser that is allowed; `onSee` says that one
+ *   came or went. A whole screen is seen first, and controlled only when the page asks for that.
  */
-export function createControl({ key, on, target, ask, hold, hands, say, end, onChange, clock = Date.now, every = (run, ms) => { const t = setInterval(run, ms); return () => clearInterval(t) } }) {
+export function createControl({ key, on, target, ask, hold, hands, say, end, onChange, keyOf = () => undefined, onSee = () => {}, clock = Date.now, every = (run, ms) => { const t = setInterval(run, ms); return () => clearInterval(t) } }) {
   /** Browsers the person allowed, by their public key. In memory only: a restart forgets them. */
   let allowed = new Map()
   const views = new Map()
@@ -66,26 +68,32 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
     if (asking?.view === v) asking.cancel.abort()
     if (views.get(v.id) !== v) return
     views.delete(v.id)
+    // Whoever saw a whole screen is told why it went.
+    if (v.screen && v.step === 'on' && why !== 'gone') say(v.id, { t: 'no', why })
     end(v.id)
+    if (v.screen) onSee(v.window)
   }
   const refuse = (v, why) => { say(v.id, { t: 'no', why }); drop(v) }
-  /** Why this window cannot be controlled at this moment. */
-  function not(window) {
-    if (!on()) return 'off'
+  /** Why this window cannot be controlled at this moment; `seeing`: or this screen not be seen. */
+  function not(window, seeing = false) {
+    if (!seeing && !on()) return 'off'
     const w = target(window)
     return !w ? 'closed' : w.minimized ? 'minimized' : undefined
   }
 
   async function take(v) {
     if (now?.view === v) return
-    if (now || taking) return refuse(v, 'busy')
+    // Whoever sees a whole screen goes on seeing it.
+    const no = (why) => (v.screen ? tell(v, { k: 'off', why }) : refuse(v, why))
+    if (now || taking) return no('busy')
+    if (v.screen && not(v.window)) return no(not(v.window))
     taking = true
     await hold(true).finally(() => { taking = false })
     // Agents had a second to end; much may have changed.
     const why = views.get(v.id) !== v ? 'gone' : not(v.window)
     if (why) {
       void hold(false)
-      if (why !== 'gone') refuse(v, why)
+      if (why !== 'gone') no(why)
       return
     }
     const w = target(v.window)
@@ -97,7 +105,8 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
   }
   function blockedByPerson() {
     if (hands.person()) {
-      if (now.blocked <= clock()) tell(now.view, { k: 'wait', ms: PERSON_MS })
+      // Told each time, so the page knows how long it goes on.
+      tell(now.view, { k: 'wait', ms: PERSON_MS })
       now.blocked = clock() + PERSON_MS
       now.down = false
       hands.letGo()
@@ -119,7 +128,7 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
 
   function pointer(w, e) {
     if (!part(e.x) || !part(e.y) || !size(e.w) || !size(e.h)) throw new Error('position')
-    const f = hands.frame(w.handle)
+    const f = w.screen ?? hands.frame(w.handle)
     // The window has another size than in the picture that was clicked.
     if (Math.abs(f.width * e.h - f.height * e.w) > 0.02 * f.height * e.w) return undefined
     const at = { x: Math.round(f.x + e.x * (f.width - 1)), y: Math.round(f.y + e.y * (f.height - 1)) }
@@ -173,9 +182,18 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
     throw new Error('event')
   }
 
+  /** The person allowed this browser. */
+  async function allow(v) {
+    v.step = 'on'
+    if (!v.screen) return take(v)
+    tell(v, { k: 'see', key: keyOf(v.window) })
+    onSee(v.window)
+  }
+
   async function step(v, message) {
     if (v.step === 'hi') {
-      const why = not(v.window)
+      v.screen = target(v.window)?.screen !== undefined
+      const why = not(v.window, v.screen)
       if (why) return refuse(v, why)
       if (message.t !== 'hi') throw new Error('hi')
       tries = tries.filter((t) => t.at > clock() - TRY_MS)
@@ -189,38 +207,38 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
       if (message.t !== 'me') throw new Error('me')
       v.channel = await v.side.check(message)
       v.step = 'asked'
-      const until = allowed.get(v.channel.who) ?? 0
+      // To control a window and to see everything are two questions.
+      const who = `${v.channel.who}${v.screen ? ' screen' : ''}`
+      const until = allowed.get(who) ?? 0
       if (until <= clock()) {
-        if (now || asking || refusedUntil > clock()) return refuse(v, 'busy')
+        if ((now && !v.screen) || asking || refusedUntil > clock()) return refuse(v, 'busy')
         const w = target(v.window)
-        const why = not(v.window)
+        const why = not(v.window, v.screen)
         if (why) return refuse(v, why)
         const mine = asking = { view: v, cancel: new AbortController() }
         const timer = setTimeout(() => mine.cancel.abort(), ASK_MS)
         say(v.id, { t: 'ask' })
         // Not waited for here, so that a page that leaves takes the question with it.
-        void ask({ number: v.channel.number, title: w.title, app: w.app, signal: mine.cancel.signal }).catch(() => false).then(async (yes) => {
+        void ask({ screen: v.screen, number: v.channel.number, title: w.title, app: w.app, signal: mine.cancel.signal }).catch(() => false).then(async (yes) => {
           clearTimeout(timer)
           if (asking === mine) asking = undefined
           if (views.get(v.id) !== v) {
             refusedUntil = Math.max(refusedUntil, clock() + LEFT_MS)
             return
           }
-          if (!yes || mine.cancel.signal.aborted || !on()) {
+          if (!yes || mine.cancel.signal.aborted || not(v.window, v.screen)) {
             refusedUntil = clock() + REFUSED_MS
             return refuse(v, 'refused')
           }
           tries = tries.filter((t) => t !== v.mine)
-          allowed.set(v.channel.who, clock() + ALLOWED_MS)
-          v.step = 'on'
-          await take(v)
+          allowed.set(who, clock() + ALLOWED_MS)
+          await allow(v)
         })
         return
       }
       // Only a browser that is allowed gets its try back.
       tries = tries.filter((t) => t !== v.mine)
-      v.step = 'on'
-      return take(v)
+      return allow(v)
     }
     if (v.step !== 'on') throw new Error('too early')
     const e = await v.channel.open(message)
@@ -258,5 +276,9 @@ export function createControl({ key, on, target, ask, hold, hands, say, end, onC
     /** The connection is gone, and all views with it. */
     clear() { for (const v of [...views.values()]) drop(v, 'gone') },
     now: () => now?.view.window,
+    /** Whether a browser the person allowed has this screen open. */
+    sees: (window) => [...views.values()].some((v) => v.window === window && v.screen && v.step === 'on'),
+    /** Something is not shared any more. */
+    close(window) { for (const v of [...views.values()]) if (v.window === window) drop(v, 'closed') },
   }
 }

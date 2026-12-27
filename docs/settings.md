@@ -58,7 +58,7 @@ Going over one answers 429 `quota_exceeded` with the reason, or 400 for the CPUs
 
 | Variable | Default | |
 |---|---|---|
-| `AGENTRY_SANDBOX_MAX_PER_OWNER` | `5` | sandboxes an owner may have (running or stopped) |
+| `AGENTRY_SANDBOX_MAX_PER_OWNER` | `20` | sandboxes an owner may have (running or stopped; a stopped one only takes disk space) |
 | `AGENTRY_SANDBOX_MAX_RUNNING_PER_OWNER` | `2` | running at once per owner |
 | `AGENTRY_SANDBOX_MAX_TOTAL` | `50` | sandboxes on the whole service |
 | `AGENTRY_SANDBOX_MAX_RUNNING_TOTAL` | `10` | running at once across everyone |

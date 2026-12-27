@@ -6,16 +6,18 @@ const WHOLE_MS = 10_000
 const STILL_MS = 250
 const running = new Map()
 
-async function choose(width, height, fps) {
+async function choose(width, height, fps, bitrate) {
   const large = (width / 16) * (height / 16) > 8192
   for (const codec of [large ? 'avc1.42E033' : 'avc1.42E028', 'vp8']) {
-    const config = { codec, width, height, bitrate: 5_000_000, framerate: fps, latencyMode: 'realtime', ...(codec.startsWith('avc1') ? { avc: { format: 'annexb' } } : {}) }
+    const config = { codec, width, height, bitrate, framerate: fps, latencyMode: 'realtime', ...(codec.startsWith('avc1') ? { avc: { format: 'annexb' } } : {}) }
     if ((await VideoEncoder.isConfigSupported(config).catch(() => undefined))?.supported) return config
   }
   throw new Error('no video format works here')
 }
 
 async function start(id, source, fps) {
+  // A whole screen has small text, and is looked at large.
+  const [largest, bitrate] = source.startsWith('screen:') ? [2560, 8_000_000] : [LARGEST, 5_000_000]
   const me = { over: false, whole: true, last: undefined, track: undefined, encoder: undefined }
   running.get(id)?.stop()
   let still
@@ -37,7 +39,7 @@ async function start(id, source, fps) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source, maxWidth: LARGEST, maxHeight: LARGEST, maxFrameRate: fps } },
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source, maxWidth: largest, maxHeight: largest, maxFrameRate: fps } },
     })
     me.track = stream.getVideoTracks()[0]
     if (me.over) return me.track.stop()
@@ -76,7 +78,7 @@ async function start(id, source, fps) {
       raw.close()
       if (size !== `${width}x${height}`) {
         size = `${width}x${height}`
-        const config = await choose(width, height, fps)
+        const config = await choose(width, height, fps, bitrate)
         if (me.over) return frame.close()
         if (me.encoder) me.encoder.close()
         me.encoder = new VideoEncoder({

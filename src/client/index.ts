@@ -146,7 +146,9 @@ export interface WireLimits {
   chat_helper?: 'ready' | 'missing'
 }
 
-export interface WireComputer { id: string; name: string; connected: boolean; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string }[]; created_at: number }
+export interface WireComputer { id: string; name: string; connected: boolean; /** Whole screens the person shares, for them alone: no action reaches one. */ screens?: { id: string; title: string }[]; windows: { id: string; title: string; app: string; minimized: boolean; parent?: string; /** The program an agent asked for, which brought it. */ asked?: string }[]; /** Whether agents may ask for programs there; absent: too old for it. */ apps?: boolean; created_at: number }
+/** `each`: the person is asked in each chat. */
+export interface WireComputerApp { name: string; app: string; each: boolean }
 export interface WireActed { id: string; title: string; app: string; text?: string; note?: string; picture?: { data: string; mime_type: string; width: number; height: number } }
 
 export interface SandboxApi {
@@ -179,6 +181,10 @@ export interface SandboxApi {
   desktopBrowser(id: string, choice: { browser?: 'chromium' | 'chrome' | 'edge' | 'brave'; firefox?: boolean }): Promise<WireSandbox>
   /** The person's own computers, and the windows they share from each. */
   computers(): Promise<WireComputer[]>
+  /** The programs an agent may ask for on a computer. */
+  computerApps(computer: string): Promise<WireComputerApp[]>
+  /** Opens one and shares its windows. */
+  openApp(computer: string, app: string): Promise<WireComputer['windows']>
   /** One action in one shared window of a computer. */
   act(computer: string, window: string, action: { do: 'read' | 'click' | 'type' | 'key' | 'scroll' | 'steps' | 'zoom' } & Record<string, unknown>): Promise<WireActed>
   /** envd for one sandbox, through the relay; calls choose their user with `userHeaders(user)`. */
@@ -239,6 +245,8 @@ export function createSandboxApi(opts: { url: string; key: string; owner: string
     prepareBrain: (id, brain) => call('POST', `/v1/sandboxes/${seg(id)}/brain`, brain),
     desktopBrowser: (id, choice) => call('PUT', `/v1/sandboxes/${seg(id)}/desktop-browser`, choice),
     computers: async () => (await call<{ data: WireComputer[] }>('GET', '/v1/computers')).data,
+    computerApps: async (computer) => (await call<{ data: WireComputerApp[] }>('GET', `/v1/computers/${seg(computer)}/apps`)).data,
+    openApp: async (computer, app) => (await call<{ data: WireComputer['windows'] }>('POST', `/v1/computers/${seg(computer)}/apps`, { app })).data,
     act: (computer, window, action) => call('POST', `/v1/computers/${seg(computer)}/windows/${seg(window)}/act`, action),
     envd: (id) => createEnvdClient({ baseUrl: `${base}/v1/sandboxes/${seg(id)}/envd`, accessToken: '', headers: auth, userVia: 'header', fetch: doFetch }),
   }

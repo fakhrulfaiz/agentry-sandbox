@@ -21,16 +21,22 @@ const QUERY_LIMITED = 0x1000
 const OWNER = 4
 const MOST_WINDOWS = 5_000
 
-function program(pid) {
+/** The whole path of a program. */
+function pathOf(pid) {
   const process = OpenProcess(QUERY_LIMITED, false, pid)
   if (!process) return null
   try {
     const path = Buffer.alloc(65_536)
     const size = [32_767]
-    return QueryFullProcessImageNameW(process, 0, path, size) ? win32.basename(path.toString('utf16le', 0, size[0] * 2)) : null
+    return QueryFullProcessImageNameW(process, 0, path, size) ? path.toString('utf16le', 0, size[0] * 2) : null
   } finally {
     CloseHandle(process)
   }
+}
+
+const program = (pid) => {
+  const path = pathOf(pid)
+  return path && win32.basename(path)
 }
 
 /** Another number after each change of the clipboard. It says nothing about what is in it. */
@@ -69,6 +75,30 @@ export function dialogsOf(handles) {
     if (!of || !roots.has(of)) continue
     const { width, height } = size(handle)
     if (width > 1 && height > 1 && (GetWindowTextW(handle, Buffer.alloc(8), 4) > 0 || !IsWindowEnabled(owner))) found.push({ handle, of })
+  }
+  return found
+}
+
+/** The own windows of a program, also minimized ones: `exe` in `dir` or in a folder of it. Their dialogs come by `dialogsOf`. */
+export function windowsOf(dir, exe) {
+  const found = []
+  const known = new Map()
+  const root = `${dir.replace(/\\+$/, '')}\\`.toLowerCase()
+  const isIt = (pid) => {
+    if (!known.has(pid)) {
+      const path = pathOf(pid)?.toLowerCase()
+      known.set(pid, !!path && path.startsWith(root) && win32.basename(path) === exe.toLowerCase())
+    }
+    return known.get(pid)
+  }
+  let handle = 0
+  for (let i = 0; i < MOST_WINDOWS && (handle = Number(FindWindowExW(0, handle, null, null))); i++) {
+    if (!IsWindowVisible(handle) || Number(GetWindow(handle, OWNER)) || GetWindowTextW(handle, Buffer.alloc(8), 4) === 0) continue
+    const pid = [0]
+    GetWindowThreadProcessId(handle, pid)
+    if (!isIt(pid[0])) continue
+    const { width, height } = size(handle)
+    if (IsIconic(handle) || (width > 1 && height > 1)) found.push(handle)
   }
   return found
 }
