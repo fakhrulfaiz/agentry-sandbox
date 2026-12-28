@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-28
+
 - 2026-12-28: **Programs that another program opens** (Agentry Link 0.4.0, Windows). A game opened from its launcher is not shared by that; the agent hears its name and can ask you for it. Link remembers what opens it, so the next time the agent knows to open the launcher first. `computer_app` names them in `opened_from`.
 - 2026-12-28: Fix: programs set up by Windows Installer (`.msi`) were missing in the list an agent can ask from: their shortcut names only an icon.
 - 2026-12-28: Fix: a window that closed to the icons by the clock is not listed as shared any more.
