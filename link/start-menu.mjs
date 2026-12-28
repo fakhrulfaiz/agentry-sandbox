@@ -62,12 +62,16 @@ export async function open(shell, { from, id }) {
   })
 }
 
-/** @param {Pick<typeof import('electron').shell, 'readShortcutLink'>} shell */
-export async function installed(shell, folders = [process.env.ProgramData, process.env.APPDATA].filter(Boolean).map((root) => join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs'))) {
+/** @param {Pick<typeof import('electron').shell, 'readShortcutLink'>} shell @param {(shortcut: string) => string} installerTarget the program of a shortcut that Windows Installer made */
+export async function installed(shell, installerTarget = () => '', folders = [process.env.ProgramData, process.env.APPDATA].filter(Boolean).map((root) => join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs'))) {
   if (Date.now() - last.at < KEEP_MS) return last.apps
   const [found, more] = await Promise.all([Promise.all(folders.map((dir) => links(dir))), ofStore()])
   const apps = found.flat().flatMap((path) => {
-    try { return appOf(win32.basename(path, '.lnk'), path, shell.readShortcutLink(path)) ?? [] } catch { return [] }
+    try {
+      const link = shell.readShortcutLink(path)
+      const target = /\.exe$/i.test(link.target) && !/\\Installer\\\{/i.test(link.target) ? link.target : installerTarget(path) || link.target
+      return appOf(win32.basename(path, '.lnk'), path, { ...link, target }) ?? []
+    } catch { return [] }
   })
   last = { at: Date.now(), apps: [...apps, ...more] }
   return last.apps

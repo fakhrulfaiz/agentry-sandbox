@@ -36,7 +36,7 @@ export class CannotShare extends Error {}
  * @param {{
  *   electron: typeof import('electron'), WebSocket: any, brand?: string, removedNote: string,
  *   driver: { path: string, home: string },
- *   keep: { settings(): { front: boolean, paste: boolean, apps: boolean }, set(change: object): void },
+ *   keep: { settings(): { front: boolean, paste: boolean, apps: boolean }, set(change: object): void, programs?: { read(): object[], write(list: object[]): void } },
  *   ownConnection?: boolean,
  *   connect?(address: string, code: string): Promise<string | undefined>,
  *   onLeave?(): void, onRemoved?(): void,
@@ -85,7 +85,7 @@ export async function createSharing({
   let lookedAt = 0
   const capture = side.video ? hidden() : undefined
   const mayApps = () => side.apps !== undefined && keep.settings().apps
-  const apps = side.apps && createApps({ side: side.apps, shares, on: mayApps, stopped: () => paused, refresh: look })
+  const apps = side.apps && createApps({ side: side.apps, shares, on: mayApps, stopped: () => paused, refresh: look, programs: keep.programs })
   const watching = createWatching({
     source: (id) => (displays.has(id) ? (control.sees(id) ? displays.source(id) : undefined) : shares.source(id)),
     start: (id, source) => capture.webContents.send('start', id, source, powerMonitor.isOnBatteryPower() ? 15 : 30),
@@ -150,6 +150,9 @@ export async function createSharing({
       await look()
       apps?.used(window)
       answer = await acting.act(window, action ?? {})
+      await apps?.tend()
+      const opened = apps?.openedIn(window) ?? []
+      if (opened.length > 0) answer.note = `${answer.note ?? ''} It opened ${opened.join(' and ')}, a program of its own that you do not see yet. Ask for it with computer_app.`.trim()
     } catch (error) {
       if (!(error instanceof Refused)) console.error('an action failed:', error?.message)
       answer = { problem: error instanceof Refused ? error.message : 'It was broken off: the window did not answer, or the person stopped sharing. Read the window again before you repeat anything.' }

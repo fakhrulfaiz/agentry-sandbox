@@ -278,7 +278,7 @@ describe('a program an agent asks for', () => {
       const m = JSON.parse(String(data))
       if (m.type !== 'app') return
       wishes.push(m)
-      if (m.app === undefined) return pc.app.say({ type: 'answer', ask: m.ask, apps: [EXCEL, { name: 'Paint', app: 'mspaint.exe' }] })
+      if (m.app === undefined) return pc.app.say({ type: 'answer', ask: m.ask, apps: [EXCEL, { name: 'Paint', app: 'mspaint.exe' }, { name: 'Grid', app: 'grid.exe', by: 'Launcher', open: true }] })
       pc.app.say({ type: 'windows', stops: 0, apps: true, windows: [{ ...WINDOW, asked: 'Excel' }] })
       pc.app.say({ type: 'answer', ask: m.ask, windows: [WINDOW.id] })
     })
@@ -287,7 +287,7 @@ describe('a program an agent asks for', () => {
 
   it('is asked about on the computer, unless Agentry says that it asked', async () => {
     const { id, wishes } = await withApps()
-    expect((await ask(`/computers/${id}/apps`)).body.data).toMatchObject([EXCEL, { name: 'Paint', each: false }])
+    expect((await ask(`/computers/${id}/apps`)).body.data).toMatchObject([EXCEL, { name: 'Paint', each: false }, { name: 'Grid', each: false, by: 'Launcher', open: true }])
     expect((await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' })).body.data).toMatchObject([{ id: WINDOW.id, asked: 'Excel' }])
     await ask(`/computers/${id}/apps`, 'POST', { app: 'Excel' }, { 'x-agentry-asked': 'yes' })
     const key = await mint()

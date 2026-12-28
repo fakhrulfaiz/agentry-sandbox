@@ -3,14 +3,16 @@
 // to (apps.mjs; `of` names it). The dialogs of a shared window come and go with it.
 import { randomBytes } from 'node:crypto'
 
+/** A window can be hidden for a moment by its own program; one that stays so was closed to the icons by the clock. */
+const HIDDEN_MS = 2_000
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789'
 const newId = () => `win_${Array.from(randomBytes(8), (b) => LETTERS[b % LETTERS.length]).join('')}`
 
 /**
- * @typedef {{ open: boolean, pid: number, exe: string | null, title: string, minimized: boolean, width: number, height: number }} Look
+ * @typedef {{ open: boolean, pid: number, exe: string | null, title: string, minimized: boolean, hidden?: boolean, width: number, height: number }} Look
  * @param {{ look(handle: number): Look, dialogsOf?(handles: number[]): { handle: number, of: number }[], onChange(): void }} deps `look` asks the system about a window as it is now.
  */
-export function createShares({ look, dialogsOf = () => [], onChange }) {
+export function createShares({ look, dialogsOf = () => [], onChange, clock = Date.now }) {
   /** @type {Map<string, { id: string, handle: number, source: string, pid: number, exe: string, title: string, minimized: boolean, parent?: string, of?: string }>} */
   const shared = new Map()
   /** The window of a share, or undefined when it is closed, or its number belongs to another program by now. */
@@ -25,7 +27,7 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
   const drop = (id) => { if (remove(id)) onChange() }
   function add(handle, source, parent, of) {
     const w = look(handle)
-    if (!w.open || !w.exe) return false
+    if (!w.open || !w.exe || w.hidden) return false
     const id = newId()
     shared.set(id, { id, handle, source, pid: w.pid, exe: w.exe, title: w.title, minimized: w.minimized, ...(parent ? { parent } : {}), ...(of ? { of } : {}) })
     return true
@@ -45,7 +47,8 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
       let changed = false
       for (const s of [...shared.values()]) {
         const w = now(s)
-        if (!w) {
+        s.hiddenAt = w?.hidden ? s.hiddenAt ?? clock() : undefined
+        if (!w || (w.hidden && clock() - s.hiddenAt >= HIDDEN_MS)) {
           remove(s.id)
           changed = true
         } else if (w.title !== s.title || w.minimized !== s.minimized) {
@@ -64,7 +67,7 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
       const s = shared.get(id)
       const w = s && now(s)
       if (s && !w) drop(id)
-      return w && { handle: s.handle, pid: w.pid, title: w.title, app: w.exe, minimized: w.minimized, width: w.width, height: w.height }
+      return !w || w.hidden ? undefined : { handle: s.handle, pid: w.pid, title: w.title, app: w.exe, minimized: w.minimized, width: w.width, height: w.height }
     },
     /** What to show for a share, checked at this moment; undefined when there is nothing to show. */
     source(id) {
@@ -72,7 +75,7 @@ export function createShares({ look, dialogsOf = () => [], onChange }) {
       if (!s) return undefined
       const w = now(s)
       if (!w) return void drop(id)
-      return w.minimized ? undefined : s.source
+      return w.minimized || w.hidden ? undefined : s.source
     },
     stop() {
       if (shared.size === 0) return

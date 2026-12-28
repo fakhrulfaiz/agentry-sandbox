@@ -6,6 +6,7 @@ import { join } from 'node:path'
 export function createKeep({ dir, safeStorage }) {
   const file = join(dir, 'connection.json')
   const other = join(dir, 'settings.json')
+  const programs = join(dir, 'programs.json')
   /**
    * `front`: a window may come to the front for a moment when it takes a click or key only there.
    * `paste`: an agent may paste what the person copied. `apps`: an agent may ask for a program.
@@ -21,6 +22,14 @@ export function createKeep({ dir, safeStorage }) {
       settings = { ...settings, ...changed }
       mkdirSync(dir, { recursive: true })
       writeFileSync(other, JSON.stringify(settings))
+    },
+    /** Programs that others opened, for apps.mjs. */
+    programs: {
+      read() { try { return JSON.parse(readFileSync(programs, 'utf8')) } catch { return [] } },
+      write(list) {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(programs, JSON.stringify(list))
+      },
     },
     read() {
       try {

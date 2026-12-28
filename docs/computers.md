@@ -46,6 +46,7 @@ You are not at the laptop, or do not want to open and tick each window? Turn on 
 - The program opens if it is not open yet, and **all its windows** are shared, also those with your own work, and new ones that open later. Nothing else is.
 - Browsers, mail and chat programs have no "Always allow": they are asked about in each chat, because they are signed in as you.
 - Known terminals, code editors, system tools, remote control programs and password managers are refused. A list cannot know every such program, so read the name before you allow one.
+- A program that another one opens, such as a game from its launcher, is not shared by that. The agent hears its name and has to ask you for it. Link remembers on this computer what opens it, so the next time the agent knows where to begin. (Agentry Link 0.4.0 on Windows.)
 - Sharing ends when you untick one of its windows, press **Stop sharing**, restart the app, or when no agent used the program for an hour.
 - Some programs of the Microsoft Store, such as Calculator and Settings, cannot be asked for.
 

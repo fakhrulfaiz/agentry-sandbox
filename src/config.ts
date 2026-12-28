@@ -194,7 +194,7 @@ export function loadConfig(env: Env): SandboxConfig {
     envdImage: env.AGENTRY_SANDBOX_ENVD_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-envd:envd-v0.6.13',
     vmImage: env.AGENTRY_SANDBOX_VM_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-vm:1',
     vmDiskGb: integer(env, 'AGENTRY_SANDBOX_VM_DISK_GB', 20, 2),
-    dshRuntimeImage: env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() === 'none' ? '' : env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.3.0-rc.4',
+    dshRuntimeImage: env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() === 'none' ? '' : env.AGENTRY_SANDBOX_DSH_RUNTIME_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-dsh-runtime:0.4.0-rc.1',
     defaultImage: env.AGENTRY_SANDBOX_DEFAULT_IMAGE?.trim() || 'ghcr.io/fakhrulfaiz/agentry-sandbox:1',
     idleStopMinutes: integer(env, 'AGENTRY_SANDBOX_IDLE_MINUTES', 30),
     pauseMinutes: integer(env, 'AGENTRY_SANDBOX_PAUSE_MINUTES', 5, 0),

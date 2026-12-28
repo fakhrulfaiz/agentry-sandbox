@@ -5,9 +5,9 @@ import { createWatching } from '../watching.mjs'
 
 function desk() {
   const windows = new Map([[11, { pid: 1, exe: 'EXCEL.EXE', title: 'budget', minimized: false }], [22, { pid: 2, exe: 'OUTLOOK.EXE', title: 'Inbox', minimized: false }]])
-  const seen = { changes: 0 }
+  const seen = { changes: 0, time: 0 }
   const look = (h) => (windows.has(h) ? { open: true, ...windows.get(h) } : { open: false, pid: 0, exe: null, title: '', minimized: false })
-  const shares = createShares({ look, onChange: () => { seen.changes++ } })
+  const shares = createShares({ look, onChange: () => { seen.changes++ }, clock: () => seen.time })
   return { windows, shares, seen }
 }
 
@@ -70,4 +70,23 @@ test('a watched window: started, paused while minimized, tried again when the ca
   watching.update(shares.list())
   assert.deepEqual(did.splice(0), ['end'])
   assert.deepEqual(watching.ids(), [])
+})
+
+test('a window that went to the icons by the clock is closed, one hidden for a moment is not', () => {
+  const { shares, windows, seen } = desk()
+  shares.tick(11, 'window:11:0')
+  const { id } = shares.list()[0]
+  windows.get(11).hidden = true
+  assert.equal(shares.source(id), undefined)
+  assert.equal(shares.target(id), undefined)
+  shares.refresh()
+  windows.get(11).hidden = false
+  seen.time = 1_500
+  shares.refresh()
+  assert.equal(shares.target(id).app, 'EXCEL.EXE')
+  windows.get(11).hidden = true
+  shares.refresh()
+  seen.time += 2_000
+  shares.refresh()
+  assert.deepEqual(shares.list(), [])
 })
